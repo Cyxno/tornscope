@@ -30,8 +30,22 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.10.0",
+    version: "2.10.1",
     current: true,
+    summary:
+      "A reliability patch for Proactive Alerts and Web Push. New alert pushes could be permanently starved by older ones, and stale pushes could arrive hours after the fact. This release adds a persistent push cursor, a central wire-level TTL/urgency policy, honest expiry for late deliveries, stable cooldown episodes, and push health on Sync Status. No new triggers, no schema migration, no new environment variables.",
+    changes: [
+      { kind: "Fixed", text: "Web Push starvation: the alert→push bridge re-read every committed alert since push activation on each tick, ordered oldest-first with a 20-row cap. Once a profile had more than 20 alerts, those oldest rows (already deduped) filled every batch and a new cooldown push never went out. The bridge now keeps a cursor in the existing NotificationState state, keyed on commit time, so backlogs drain across ticks. On upgrade the cursor starts at now(): existing history is not replayed, so there are no duplicate pushes." },
+      { kind: "Fixed", text: "No more mosterd na de maaltijd: deferred flushes and bounded retries now share one expiry gate. A push whose usefulness has passed is recorded as expired in the delivery ledger (never silently dropped, never delivered late), and a retry is never scheduled beyond its expiry instant." },
+      { kind: "Fixed", text: "Wire-level push options were missing entirely: web-push silently applied a four-week TTL and normal urgency to every message. A central policy, generated from the existing notification registry, now sets Urgency, TTL and topic per type — actionable triggers (cooldown ready, OC ready, travel landed, bank matured, energy full) get high urgency and a one-hour TTL; informational ones get normal urgency and 12 hours." },
+      { kind: "Fixed", text: "Cooldown episodes now use a stable per-kind occurrence id in rule state instead of the reconstructed timer end, which drifted with every live fetch. A new cooldown always opens a fresh episode; a fluctuating end cannot mint a second one. Upgrade seeding keeps existing in-flight cooldowns on the same dedupe key, so no duplicate push appears after deploy." },
+      { kind: "Added", text: "Sync Status shows Web Push health — waiting, deferred (quiet hours) and failed event counts, last error category, last successful push and the age of the oldest unfinished event — without digging through logs." },
+      { kind: "Technical", text: "No Prisma migration: the push cursor and cooldown occurrence ids live in existing JSON state columns. No new env vars, no Compose changes, no new triggers. Quiet hours still defer (never drop) and episode closing on real recovery is unchanged. README, .env.example pin, docs/ALERTS.md, docs/NOTIFICATIONS.md and the release notes are back in line with the code." },
+    ],
+  },
+  {
+    version: "2.10.0",
+    current: false,
     summary:
       "Proactive Alerts, production-ready: the trigger catalogue grows from 8 to 16 triggers — each with its own category, severity, dedupe scope and confidence label; every alert now carries a provenance object (where the fact came from); the Alerts page moves under Intelligence with filters, snooze and an explanation panel; and every alert can now also trigger a Web Push — per trigger on/off, with thresholds editable inline in Settings → Notifications. Quiet hours defer instead of dropping. Unavailable data stays \"—\" — never 0.",
     changes: [

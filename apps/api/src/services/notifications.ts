@@ -8,7 +8,9 @@ import {
   normalizeTypeConfig,
   normalizeTypeToggles,
   providerRejectionReason,
+  pushDeliveryOptions,
   type NotificationHistoryResponse,
+  type PushDeliveryOptions,
   type PushSendOutcome,
 } from "@tornscope/shared";
 import { env, logger } from "../env.js";
@@ -332,7 +334,10 @@ export interface PushPayload {
  */
 export async function sendToSubscription(
   sub: { id?: string; endpoint: string; p256dh: string; auth: string },
-  payload: PushPayload
+  payload: PushPayload,
+  /** 2.10.1: registry-driven wire options. Defaults to the explicit-test
+   *  policy (high urgency, short TTL) because the user is waiting for it. */
+  options: PushDeliveryOptions = pushDeliveryOptions("test")
 ): Promise<PushSendOutcome> {
   if (!checkPushEndpoint(sub.endpoint).allowed) {
     logger.warn({ subscriptionId: sub.id ?? null, endpointHost: safeEndpointHost(sub.endpoint), outcome: "gone", reasonCode: "endpoint_failed_ssrf_guard" }, "push send blocked");
@@ -340,9 +345,12 @@ export async function sendToSubscription(
   }
   try {
     const wp = configuredWebPush();
+    // 2.10.1: pass TTL / Urgency / Topic as the THIRD argument. Without it
+    // web-push keeps a message for up to 4 weeks at "normal" urgency.
     await wp.sendNotification(
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-      JSON.stringify(payload)
+      JSON.stringify(payload),
+      { TTL: options.ttlSeconds, urgency: options.urgency, topic: options.topic }
     );
     return "sent";
   } catch (err) {

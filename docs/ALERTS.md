@@ -193,21 +193,53 @@ pins this guarantee across the whole catalog.
 - **Test notification** (`POST /api/alerts/channels/:id/test`): the same
   sender, clearly labeled as a test, no rule state or cooldown touched;
   `verifiedAt` updates only after Discord accepted.
-- **Web Push (2.10.0)**: after the push-activation boundary, every committed
-  alert delivery is offered to the existing notification ingest as type
-  `alert_<triggerType>` (one generated type per catalog trigger), group
-  `alerts`, dedupe key `alert:<episode dedupeKey>`. Result: exactly ONE push
-  per episode — ever — across ticks, restarts and multiple profiles; the
-  episode does not re-push after recovery or on later ticks. Urgency mapping:
-  severity info → normal, warning/critical → time-sensitive (never critical).
+- **Web Push (2.10.0, hardened in 2.10.1)**: after the push-activation
+  boundary, every committed alert delivery is offered to the existing
+  notification ingest as type `alert_<triggerType>` (one generated type per
+  catalog trigger), group `alerts`, dedupe key `alert:<episode dedupeKey>`.
+  Result: exactly ONE push per episode — ever — across ticks, restarts and
+  multiple profiles; the episode does not re-push after recovery or on later
+  ticks.
+
+  **Cursor (2.10.1).** The bridge keeps `alertPushCursorAtSec` in the existing
+  `NotificationState.systemState` JSON slice and reads only `AlertDelivery`
+  rows with `createdAt > cursor` (commit order, not fact time). Before 2.10.1
+  it re-read every row since `enabledAt` with `take: 20` oldest-first, so a
+  profile with more than 20 committed alerts starved every new alert. On the
+  first 2.10.1 tick the cursor is seeded at `now()` and **no history is
+  replayed** — no deploy-time duplicates. Backlogs larger than one batch drain
+  across ticks; the `NotificationEvent` unique constraint keeps any overlap
+  idempotent.
+
+  **Stable cooldown episodes (2.10.1).** `cooldown_ready` keeps a per-kind
+  occurrence id in `AlertRule.lastState.cooldownOccurrences`. It is seeded
+  from the first observation of an active cooldown, kept while the timer runs
+  and **retired when the cooldown becomes ready**, so the next cooldown of the
+  same kind opens a genuinely fresh episode. This replaces the reconstructed
+  `prevEndSec` (`now + remaining` on each `/user` call), which drifted with
+  fetch latency. Upgrade seeding inherits the existing `prevEnd`, so an
+  in-flight cooldown keeps its dedupe key and produces no duplicate push.
+
+  **Wire-level policy (2.10.1).** `TTL`, `Urgency` and `topic` are now passed
+  to `web-push` from the central `PUSH_DELIVERY_POLICY` (see
+  [NOTIFICATIONS.md](NOTIFICATIONS.md#3-urgency-model)). Actionable triggers
+  (cooldown ready, OC ready, travel landed, bank matured, …) get `high` urgency
+  and a 1-hour TTL; informational triggers get `normal` and 12 hours. This
+  replaces the library's silent four-week / `normal` default. Deferred and
+  retried pushes expire at `effectiveExpiresAt` and are recorded as `expired`
+  in the ledger rather than delivered hours late.
+
   Quiet hours defer through the existing `NotificationEvent` deferral
   mechanism with `deliverAtSec` visible in the history ledger as "deferred
-  until …". Thresholds are NOT duplicated into the notification-type config:
-  the settings UI edits the alert-rule config (single source of truth) and
-  creates the rule when missing. Delivery correctness is ledger-based: if
-  ingest is down, no event is recorded and the delivery is re-offered on a
-  later tick (at-least-once at the ingest boundary, exactly-once at the
-  user-visible level via the dedupe key).
+  until …". Push health (waiting / deferred / failed / last error / last
+  success) is visible on **Sync Status**; the Alerts Inbox shows the
+  rule-level "Deferred until …" chip for the in-app/Discord leg. Thresholds
+  are NOT duplicated into the notification-type config: the settings UI edits
+  the alert-rule config (single source of truth) and creates the rule when
+  missing. Delivery correctness is ledger-based: if ingest is down, no event
+  is recorded and the delivery is re-offered on a later tick (at-least-once at
+  the ingest boundary, exactly-once at the user-visible level via the dedupe
+  key).
 
 ## UI surfaces
 

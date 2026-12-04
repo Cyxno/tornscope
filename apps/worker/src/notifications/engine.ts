@@ -11,8 +11,10 @@ import {
   normalizeTypeToggles,
   normalizeTypeConfig,
   providerRejectionReason,
+  pushDeliveryOptions,
   travelLandingPreAlert,
   type LiveTimerState,
+  type PushDeliveryOptions,
   type QuietHoursSettings,
   type ResolvedTypeConfig,
 } from "@tornscope/shared";
@@ -257,7 +259,7 @@ async function deliverToSubscriptions(
     } catch {
       continue; // already delivered/attempted for this device
     }
-    const outcome = await sendToSubscriptionRow(sub, payload);
+    const outcome = await sendToSubscriptionRow(sub, payload, pushDeliveryOptions(draft.type));
     if (outcome === "sent") {
       await db.notificationDelivery.update({
         where: { id: deliveryId },
@@ -292,7 +294,8 @@ async function deliverToSubscriptions(
 
 async function sendToSubscriptionRow(
   sub: { id: string; endpoint: string; p256dh: string; auth: string },
-  payload: string
+  payload: string,
+  options: PushDeliveryOptions
 ): Promise<"sent" | "gone" | "error"> {
   // SSRF guard (defense in depth — endpoints are validated at subscribe
   // time): a stored endpoint pointing at loopback/private space is never
@@ -300,7 +303,15 @@ async function sendToSubscriptionRow(
   if (!checkPushEndpoint(sub.endpoint).allowed) return "gone";
   try {
     const wp = webpushClient();
-    await wp.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+    // 2.10.1: the registry-driven options are the ONLY place TTL / Urgency /
+    // Topic reach the push service. Without them web-push defaults to a
+    // 4-week TTL and "normal" urgency, which is what let a stale cooldown
+    // arrive hours (or days) after it stopped being useful.
+    await wp.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      payload,
+      { TTL: options.ttlSeconds, urgency: options.urgency, topic: options.topic }
+    );
     return "sent";
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode;
@@ -337,6 +348,47 @@ function safeEndpointHost(endpoint: string): string | null {
 /* Ticks: deferral flush + bounded retry                                       */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Effective expiry of a logical event (2.10.1).
+ *
+ * - Deferred events already carry `expiresAt` (= occurredAt + the registry's
+ *   maxDeferralAgeSeconds), written by ingest().
+ * - Events that were NEVER deferred have no `expiresAt`. Before 2.10.1 their
+ *   retries could still be delivered hours later by the 5/25/125-minute
+ *   backoff ladder. We derive a bounded fallback from the wire-level policy
+ *   TTL so a retry is only attempted while the fact is still useful.
+ *
+ * WHY `>=` / `>` against `now`: an event expires the INSTANT its usefulness
+ * window closes; using a strict `<` left a one-tick race where a just-expired
+ * push still went out.
+ */
+function effectiveExpiresAt(event: { expiresAt: Date | null; occurredAt: Date; type: string }): Date {
+  if (event.expiresAt !== null) return event.expiresAt;
+  const ttlSec = pushDeliveryOptions(event.type).ttlSeconds;
+  return new Date(event.occurredAt.getTime() + ttlSec * 1000);
+}
+
+/**
+ * Retire an event whose usefulness has expired. The ledger is updated HONESTLY
+ * (status `expired`, reason `expired`) and its still-failed device rows are
+ * closed too, so nothing silently disappears and no later retry can resurrect
+ * it. Never deletes rows — the delivery history stays explainable.
+ */
+async function expireEvent(db: ReturnType<typeof getPrismaClient>, eventId: string): Promise<void> {
+  await db.notificationEvent.update({
+    where: { id: eventId },
+    data: { status: "expired", reason: "expired" },
+  }).catch(() => undefined);
+  await db.notificationDelivery.updateMany({
+    // `expired` is an EVENT-level status (NOTIFICATION_EVENT_STATUSES);
+    // device rows use the documented DELIVERY_STATUSES vocabulary, so they
+    // become `suppressed` with the machine reason `expired`. No silent drop:
+    // the reason is visible in Settings → Recent deliveries.
+    where: { eventId, status: { in: ["pending", "failed"] } },
+    data: { status: "suppressed", reason: "expired", nextAttemptAt: null },
+  }).catch(() => undefined);
+}
+
 /** Deliver due deferred events; expire stale ones instead of sending them. */
 export async function flushDeferredForUser(userId: string, ctx: IngestContext): Promise<void> {
   const db = getPrismaClient();
@@ -347,8 +399,9 @@ export async function flushDeferredForUser(userId: string, ctx: IngestContext): 
     take: MAX_EVENTS_PER_TICK,
   });
   for (const event of due) {
-    if (event.expiresAt !== null && event.expiresAt < now) {
-      await db.notificationEvent.update({ where: { id: event.id }, data: { status: "expired", reason: "expired" } }).catch(() => undefined);
+    // 2.10.1: same expiry gate as the retry path — one rule, no drift.
+    if (now > effectiveExpiresAt(event)) {
+      await expireEvent(db, event.id);
       continue;
     }
     await deliverEvent(userId, event.id, {
@@ -373,6 +426,13 @@ export async function retryFailedForUser(userId: string): Promise<void> {
     take: MAX_EVENTS_PER_TICK,
   });
   for (const event of events) {
+    // 2.10.1 (P3): an overdue retry is WORSE than no delivery for a
+    // time-bound trigger ("cooldown was ready 2h ago" is spam). Retire it in
+    // the ledger instead of delivering it or leaving it pending forever.
+    if (now > effectiveExpiresAt(event)) {
+      await expireEvent(db, event.id);
+      continue;
+    }
     const pending = await db.notificationDelivery.findMany({
       where: { eventId: event.id, status: "failed", nextAttemptAt: { lte: now }, attempts: { lt: RETRY_BACKOFF_MINUTES.length } },
       include: { subscription: true },
@@ -389,7 +449,8 @@ export async function retryFailedForUser(userId: string): Promise<void> {
         icon: "/icons/tornscope-notifications-192.png",
         badge: "/icons/tornscope-badge-monochrome.png",
       });
-      const outcome = await sendToSubscriptionRow(delivery.subscription, payload);
+      const options = pushDeliveryOptions(event.type);
+      const outcome = await sendToSubscriptionRow(delivery.subscription, payload, options);
       if (outcome === "sent") {
         await db.notificationDelivery.update({
           where: { id: delivery.id },
@@ -402,9 +463,18 @@ export async function retryFailedForUser(userId: string): Promise<void> {
       } else {
         const attempts = delivery.attempts + 1;
         const next = RETRY_BACKOFF_MINUTES[attempts];
+        // Never schedule a retry past the event's usefulness window: the next
+        // tick would otherwise expire it (or, worse, deliver it borderline).
+        const nextAt = next ? new Date(Date.now() + next * 60_000) : null;
+        const capped = nextAt !== null && nextAt > effectiveExpiresAt(event);
         await db.notificationDelivery.update({
           where: { id: delivery.id },
-          data: { attempts, nextAttemptAt: next ? new Date(Date.now() + next * 60_000) : null, lastError: "transient" },
+          data: {
+            attempts,
+            nextAttemptAt: capped ? null : nextAt,
+            lastError: capped ? "expired" : "transient",
+            ...(capped ? { status: "suppressed", reason: "expired" } : {}),
+          },
         });
       }
     }
@@ -606,26 +676,72 @@ async function evaluateUser(userId: string, timezone: string): Promise<void> {  
 }
 
 /**
- * Proactive alerts → Web Push. Every AlertDelivery committed for this user at
- * or after the push activation boundary is offered to the canonical ingest
- * path under its `alert_<trigger>` notification type: user toggle, profile
- * dedupe (NotificationEvent unique on (userId, dedupeKey) with
- * `alert:<alertDedupeKey>` — ONE push per alert episode, ever), quiet-hours
- * DEFER (never silently drop; the NotificationEvent ledger records the
- * deliverAt instant), per-device ledger with bounded retries. Re-ticks and
- * worker restarts re-offer the same rows — every constraint makes that
- * idempotent. Deliveries older than the push stale bound are skipped by
- * ingest itself, and retired trigger types (no registry entry) are ignored.
+ * Proactive alerts → Web Push (2.10.1 cursor fix).
+ *
+ * ROOT CAUSE THIS FIXES: the 2.10.0 implementation re-read EVERY
+ * AlertDelivery since `enabledAt` on every tick, ordered oldest-first with
+ * `take: 20`. Once a profile had >20 committed alerts, those 20 oldest rows
+ * (all absorbed as `duplicate` by ingest) permanently occupied the whole
+ * batch — a NEW cooldown alert never reached push again.
+ *
+ * CURSOR: stored in the EXISTING `NotificationState.systemState` Json slice
+ * (the same slice every other producer uses) as `alertPushCursorAtSec`.
+ * No Prisma migration, no new column, no new table. We cursor on `createdAt`
+ * (commit order), NOT `occurredAt` (fact time): a late commit can legitimately
+ * carry an old `occurredAt`, and a fact-time cursor would skip it forever.
+ *
+ * UPGRADE BEHAVIOR (backward compatibility is sacred): when the cursor key is
+ * absent — every existing install on the first 2.10.1 tick — we initialize it
+ * to `now()` and RETURN WITHOUT offering any historical row. No deploy-time
+ * spam, no inbox-history rewrite, no duplicate push. Only alerts committed
+ * AFTER the upgrade are eligible. The cursor then advances to the last
+ * processed row's `createdAt` (not `now()`), so a backlog larger than one
+ * batch drains across ticks instead of being skipped; ingest's unique
+ * (userId, dedupeKey) constraint makes any overlap idempotent.
+ *
+ * `enabledAt` remains a defensive lower bound (ingest enforces it anyway),
+ * and retired trigger types are still ignored.
  */
+const ALERT_PUSH_CURSOR_KEY = "alertPushCursorAtSec";
+
 export async function evaluateAlertDeliveriesForPush(userId: string, ctx: IngestContext): Promise<void> {
   const db = getPrismaClient();
-  const since = new Date((ctx.enabledAtSec - 60) * 1000);
-  const rows = await db.alertDelivery.findMany({
-    where: { userId, occurredAt: { gte: since } },
-    orderBy: { occurredAt: "asc" },
-    take: MAX_EVENTS_PER_TICK,
-    select: { triggerType: true, dedupeKey: true, occurredAt: true, title: true, message: true },
+  const state = await db.notificationState.findUnique({
+    where: { userId },
+    select: { systemState: true },
   });
+  const systemState = (state?.systemState ?? null) as Record<string, unknown> | null;
+  const storedCursor = systemState?.[ALERT_PUSH_CURSOR_KEY];
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // First run after upgrade: seed at "now" and deliberately process NOTHING.
+  // Without this guard, seeding at 0 would replay the entire alert history.
+  if (typeof storedCursor !== "number" || !Number.isFinite(storedCursor)) {
+    await db.notificationState.upsert({
+      where: { userId },
+      create: { userId, lastTimelineSeq: 0n, systemState: { [ALERT_PUSH_CURSOR_KEY]: nowSec } as never },
+      update: { systemState: { ...(systemState ?? {}), [ALERT_PUSH_CURSOR_KEY]: nowSec } as never },
+    }).catch(() => undefined);
+    return;
+  }
+
+  const cursorAt = new Date(storedCursor * 1000);
+  const enabledSince = new Date((ctx.enabledAtSec - 60) * 1000);
+  const rows = await db.alertDelivery.findMany({
+    where: {
+      userId,
+      createdAt: { gt: cursorAt },
+      occurredAt: { gte: enabledSince },
+    },
+    orderBy: { createdAt: "asc" },
+    take: MAX_EVENTS_PER_TICK,
+    select: {
+      triggerType: true, dedupeKey: true, occurredAt: true,
+      createdAt: true, title: true, message: true,
+    },
+  });
+  if (rows.length === 0) return;
+
   for (const row of rows) {
     if (!notificationType(`alert_${row.triggerType}`)) continue; // trigger retired from the registry
     await ingest(userId, {
@@ -637,6 +753,21 @@ export async function evaluateAlertDeliveriesForPush(userId: string, ctx: Ingest
       clickPath: "/alerts",
     }, ctx);
   }
+
+  // Advance to the last COMMITTED row, so a >20-row backlog drains on the
+  // next ticks. Merge over the current slice to preserve other producers' keys
+  // (a concurrent producer write must not be clobbered by this cursor update).
+  const fresh = (await db.notificationState.findUnique({ where: { userId }, select: { systemState: true } }))?.systemState ?? {};
+  const lastCreatedAtSec = Math.floor(rows[rows.length - 1]!.createdAt.getTime() / 1000);
+  await db.notificationState.update({
+    where: { userId },
+    data: {
+      systemState: {
+        ...(fresh as Record<string, unknown>),
+        [ALERT_PUSH_CURSOR_KEY]: Math.max(storedCursor, lastCreatedAtSec),
+      } as never,
+    },
+  }).catch(() => undefined);
 }
 
 /**

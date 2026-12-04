@@ -84,9 +84,14 @@ worker source (`evaluateAlertDeliveriesForPush`) offers each committed
 `AlertDelivery` past the push-activation boundary to the ingest documented
 here as generated types `alert_<triggerType>` (group `alerts`, one type per
 catalog trigger, toggles in Settings → Notifications). Dedupe key
-`alert:<episode key>` gives exactly one push per episode, ever; severity maps
-info → normal and warning/critical → time-sensitive (never critical). See
-docs/ALERTS.md for trigger semantics, episode rules and the deferred
+`alert:<episode key>` gives exactly one push per episode, ever; the registry
+severity maps info → `normal` and warning/critical → `time_sensitive` (never
+`critical`) for **quiet-hours policy** — the wire-level `Urgency`/`TTL` is a
+separate, centrally defined policy (§3, 2.10.1). Since 2.10.1 the bridge uses
+a persistent cursor (`NotificationState.systemState.alertPushCursorAtSec`) so
+a backlog of older alerts can never starve a new one; on upgrade it seeds at
+`now()` and replays no history. See [ALERTS.md](ALERTS.md) for trigger
+semantics, stable cooldown occurrence ids, episode rules and the deferred
 quiet-hours delivery record.
 
 ### Intentionally omitted types
@@ -103,12 +108,40 @@ quiet-hours delivery record.
 
 ## 3. Urgency model
 
-`critical` is reserved for TornScope's own delivery health
-(`capability_lost`). Ordinary game events are `time_sensitive` (useful soon:
-travel, cooldowns, energy), `normal` (deferrable: mail, milestones, summary,
-economy) or `low` (informational, default OFF: sync recovery). Nothing
-business-as-usual is critical, so nothing business-as-usual wakes you up
-unless you enabled it and it is not quiet hours.
+Two DISTINCT vocabularies — they must never be confused:
+
+**Registry urgency** (`critical` / `time_sensitive` / `normal` / `low`) is
+TornScope's internal classification. `critical` is reserved for TornScope's
+own delivery health (`capability_lost`). Ordinary game events are
+`time_sensitive` (useful soon: travel, cooldowns, energy), `normal`
+(deferrable: mail, milestones, summary, economy) or `low` (informational,
+default OFF: sync recovery). Nothing business-as-usual is critical, so
+nothing business-as-usual wakes you up unless you enabled it and it is not
+quiet hours. This field drives `decideQuietHours()` only.
+
+**Wire-level policy (2.10.1)** is what the push service actually receives.
+`PUSH_DELIVERY_POLICY` in `@tornscope/shared` is generated from
+`NOTIFICATION_TYPES` and passed as the **third argument** to
+`web-push.sendNotification()` on every send path (first delivery, deferral
+flush, retry, API test push). Before 2.10.1 no options were passed at all, so
+every message inherited the library default of a **four-week TTL** and
+`normal` urgency — the reason a stale cooldown could arrive hours or days
+after it stopped being useful.
+
+| Class | Examples | `Urgency` header | `TTL` | `topic` |
+| --- | --- | --- | --- | --- |
+| Actionable / time-bound | `alert_cooldown_ready`, `alert_oc_ready`, `alert_travel_landed`, `alert_bank_matured`, `energy_full`, `travel_arrival` | `high` | 3600 s | `ts-<type>` |
+| Informational / digest | `alert_bar_capped`, `mail`, `daily_summary_ready`, `significant_insight` | `normal` | 43200 s | `ts-<type>` |
+| Explicit test push | `POST /api/notifications/test` | `high` | 300 s | `ts-test` |
+
+`topic` is deterministic, ≤32 URL-safe characters and scoped **per type**
+(never per episode), so a burst can be coalesced without merging two distinct
+cooldown occurrences. A bare trigger id (e.g. `cooldown_ready`) resolves to
+the same policy as its generated `alert_cooldown_ready` type. Unknown or
+retired types get a bounded fallback (12 h / `normal`), never the four-week
+default and never `undefined`. `maxDeferralAgeSeconds` governs OUR deferral
+queue; `ttlSeconds` governs THE PROVIDER's retention — both must stay short
+for actionable events, or the "late push" path reopens at the provider.
 
 ## 4. Quiet hours & deferral
 
@@ -131,8 +164,12 @@ The decision is centralized in `decideQuietHours`:
 When quiet hours end the worker flushes due deferred events. An event whose
 `expiresAt` has passed is marked `expired` (reason `expired`) instead of
 delivered — an "energy full" from 23:40 is useless at 07:30 and is never
-sent as if new. Quiet hours no longer silently destroy events: everything
-that happens to them is visible in the delivery history.
+sent as if new. Since 2.10.1 the SAME `effectiveExpiresAt()` gate also guards
+the retry path: events that were never deferred have no `expiresAt`, so their
+usefulness window falls back to the wire-level policy TTL. Quiet hours no
+longer silently destroy events: everything that happens to them is visible in
+the delivery history, and the deferred count is shown on Sync Status
+(`pushHealth`).
 
 ## 5. Dedupe, rate limits, coalescing
 
@@ -192,6 +229,19 @@ literal IPs and internal hostnames) are revoked, never POSTed. At subscribe
 time the guard is defense-in-depth: structural validation **plus** a DNS
 resolution check (`assertPublicEndpoint`) that refuses endpoints resolving
 to non-public addresses.
+
+**Expiry beats retry (2.10.1).** Before 2.10.1 a `failed` event had no
+expiry check at all, so the backoff ladder could deliver a cooldown push more
+than two hours after the fact. Both `flushDeferredForUser()` and
+`retryFailedForUser()` now start with `now > effectiveExpiresAt(event)`:
+deferred events use their stored `expiresAt`, non-deferred failures use
+`occurredAt + policy TTL`. An expired event is retired **honestly** —
+`NotificationEvent.status = "expired"`, `reason = "expired"`, and its still
+unfinished device rows become `suppressed` / `expired` — never silently
+dropped and never delivered late. A retry is never scheduled beyond the
+expiry instant; the delivery row is closed with `lastError = "expired"`
+instead. Waiting / deferred / failed counts, the last error and the last
+successful push are visible on Sync Status (`pushHealth`).
 
 ## 9. Privacy model
 

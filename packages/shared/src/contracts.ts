@@ -2118,6 +2118,25 @@ export const SyncHealthResponseSchema = z.object({
       }),
     })
   ),
+  /**
+   * 2.10.1 Web Push health — lightweight delivery-ledger summary, derived
+   * from the caller's OWN NotificationEvent/NotificationDelivery rows.
+   * No BullMQ reads, no infrastructure topology, no new schema.
+   */
+  pushHealth: z.object({
+    /** Events not yet in a terminal state (pending / deferred / failed). */
+    pendingCount: z.number(),
+    deferredCount: z.number(),
+    failedCount: z.number(),
+    /** Machine reason of the most recent failed event (DELIVERY_REASONS). */
+    lastError: z.string().nullable(),
+    /** Last error category from the per-device ledger, when available. */
+    lastDeviceError: z.string().nullable(),
+    /** Unix seconds of the most recent successfully delivered push. */
+    lastSuccessAt: z.number().nullable(),
+    /** Unix seconds of the oldest still-unfinished event (queue age). */
+    oldestPendingAt: z.number().nullable(),
+  }),
 });
 export type SyncHealthResponse = z.infer<typeof SyncHealthResponseSchema>;
 

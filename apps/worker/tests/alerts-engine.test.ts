@@ -132,6 +132,43 @@ suite("proactive alerts engine", () => {
     expect(deliveries).toHaveLength(1);
   });
 
+  it("cooldown_ready: a fluctuating reconstructed endSec cannot re-open the same episode, and a NEW cooldown opens a fresh one", async () => {
+    await db.alertDelivery.deleteMany({ where: { userId } });
+    const firstEnd = NOW + 3600;
+    const ruleId = await createRule({ triggerType: "cooldown_ready" });
+
+    // Baseline: cooldown active, end reconstructed as `now + remaining`.
+    liveState = { cooldownDrugEndsAt: firstEnd };
+    await evaluate();
+    // A later fetch reconstructs a SLIGHTLY DIFFERENT end (fetch latency /
+    // Torn whole-second rounding) while the cooldown is still running.
+    liveState = { cooldownDrugEndsAt: firstEnd + 3 };
+    await evaluate();
+    expect(await db.alertDelivery.count({ where: { userId, triggerType: "cooldown_ready" } })).toBe(0);
+
+    // Ready transition → exactly ONE delivery, keyed by the STABLE occurrence
+    // id seeded from the first observation, NOT by the drifting endSec.
+    liveState = { cooldownDrugEndsAt: null };
+    await evaluate();
+    const first = await db.alertDelivery.findMany({ where: { userId, triggerType: "cooldown_ready" } });
+    expect(first).toHaveLength(1);
+    expect(first[0]!.dedupeKey).toBe(`cooldown_ready:cooldown_drug:${firstEnd}`);
+    const rule = await db.alertRule.findUnique({ where: { id: ruleId } });
+    // Episode CLOSED: the occurrence id is retired on recovery.
+    expect((rule!.lastState as { cooldownOccurrences?: Record<string, number> }).cooldownOccurrences?.drug).toBeUndefined();
+
+    // A BRAND NEW cooldown starts (user takes another drug): fresh episode.
+    const secondEnd = NOW + 7200;
+    liveState = { cooldownDrugEndsAt: secondEnd };
+    await evaluate();
+    liveState = { cooldownDrugEndsAt: null };
+    await evaluate();
+    const all = await db.alertDelivery.findMany({ where: { userId, triggerType: "cooldown_ready" } });
+    expect(all).toHaveLength(2);
+    expect(new Set(all.map((d) => d.dedupeKey)).size).toBe(2);
+    expect(all.some((d) => d.dedupeKey === `cooldown_ready:cooldown_drug:${secondEnd}`)).toBe(true);
+  });
+
   it("cooldown_ready: a snoozed rule is skipped WITHOUT touching lastState (episode memory survives the snooze)", async () => {
     await db.alertDelivery.deleteMany({ where: { userId } }); // scope assertions to THIS test
     const endSec = NOW + 3600;

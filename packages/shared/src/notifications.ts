@@ -297,6 +297,137 @@ export function notificationType(id: string): NotificationTypeMeta | undefined {
   return NOTIFICATION_TYPES.find((t) => t.id === id);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Wire-level push delivery policy (2.10.1)                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Wire-level Web Push options, passed as the THIRD argument to
+ * web-push's `sendNotification()`. This is deliberately a SEPARATE vocabulary
+ * from `NotificationTypeMeta.urgency`: the registry urgency is TornScope's
+ * internal quiet-hours/severity classification, while this is the RFC 8030
+ * `Urgency` header the push service (FCM/APNs/Mozilla autopush) actually sees.
+ *
+ * WHY A SINGLE TABLE: before 2.10.1 no options were passed at all, so every
+ * trigger inherited web-push's default (TTL = 4 weeks, urgency = normal).
+ * That is exactly the "a stale cooldown arrives hours later" symptom: a push
+ * service may retain a low-urgency message for days and deliver it whenever
+ * the device reconnects. Actionable, time-bound triggers must expire with the
+ * usefulness of their fact, not with the provider default.
+ *
+ * `topic` follows the Web Push topic contract (max 32 URL/filename-safe
+ * Base64 chars). It is scoped PER TYPE, never per episode: the push service
+ * may coalesce a burst of the same kind, but two distinct cooldown
+ * occurrences must never collapse into one notification.
+ */
+export type PushUrgency = "very-low" | "low" | "normal" | "high";
+
+export interface PushDeliveryOptions {
+  /** Seconds the push service may retain the message (RFC 8030 `TTL`). */
+  ttlSeconds: number;
+  /** RFC 8030 `Urgency` header. */
+  urgency: PushUrgency;
+  /** Coalescing key (<= 32 URL-safe chars). */
+  topic: string;
+}
+
+/**
+ * Actionable triggers: the fact is only useful for a short window after it
+ * happens. 1h TTL is long enough to survive a typical quiet-hours deferral
+ * or a transient provider outage, short enough that an overnight push is
+ * never delivered as if fresh. `high` urgency asks the push service to deliver
+ * immediately instead of batching for device power savings.
+ *
+ * NOTE: `maxDeferralAgeSeconds` (registry) governs OUR deferral queue;
+ * `ttlSeconds` here governs THE PROVIDER's retention. Both must be short for
+ * actionable events or the "mosterd na de maaltijd" path reopens at the
+ * provider. The two are intentionally kept in sync below.
+ */
+export const ACTIONABLE_PUSH_TYPES = [
+  "cooldown_ready",
+  "oc_ready",
+  "travel_landed",
+  "bank_matured",
+  "drug_cooldown",
+  "medical_cooldown",
+  "booster_cooldown",
+  "travel_arrival",
+  "hospital_release",
+  "jail_release",
+  "oc_ready_soon",
+  "travel_landing_soon",
+  "energy_full",
+  "energy_near_full",
+  "nerve_full",
+  "sync_degraded",
+  "capability_lost",
+] as const;
+
+const ACTIONABLE_SET = new Set<string>(ACTIONABLE_PUSH_TYPES);
+
+/** Short, honest retention for time-bound facts. */
+export const ACTIONABLE_PUSH_TTL_SECONDS = 3600;
+/** Longer retention for informational/digest facts (still bounded, never 4w). */
+export const DEFAULT_PUSH_TTL_SECONDS = 12 * 3600;
+
+function pushTopic(typeId: string): string {
+  // Deterministic, URL-safe, <= 32 chars. `alert_` prefixes are stripped so
+  // generated alert types share a readable topic with their canonical peers.
+  const base = typeId.replace(/^alert_/, "").replace(/[^A-Za-z0-9_-]/g, "-");
+  return `ts-${base}`.slice(0, 32);
+}
+
+/**
+ * THE single source of truth for wire-level push options. Generated from
+ * NOTIFICATION_TYPES so a newly added trigger automatically gets a sane
+ * default instead of silently falling back to the provider's 4-week TTL.
+ */
+export const PUSH_DELIVERY_POLICY: Record<string, PushDeliveryOptions> = Object.fromEntries(
+  NOTIFICATION_TYPES.map((t) => {
+    const actionable = ACTIONABLE_SET.has(t.id.replace(/^alert_/, "")) || ACTIONABLE_SET.has(t.id);
+    return [
+      t.id,
+      {
+        ttlSeconds: actionable ? ACTIONABLE_PUSH_TTL_SECONDS : DEFAULT_PUSH_TTL_SECONDS,
+        urgency: actionable ? ("high" as PushUrgency) : ("normal" as PushUrgency),
+        topic: pushTopic(t.id),
+      },
+    ];
+  })
+);
+
+/**
+ * Resolve the wire-level options for a notification type. Unknown/retired
+ * types get a conservative bounded default — NEVER the provider's 4-week
+ * default, and never `undefined` (which would reintroduce the bug silently).
+ *
+ * The explicit `test` type (API test-push) is not part of NOTIFICATION_TYPES
+ * but still needs a policy: the user is actively waiting for it, so it gets
+ * high urgency and a very short TTL.
+ */
+export const TEST_PUSH_OPTIONS: PushDeliveryOptions = {
+  ttlSeconds: 300,
+  urgency: "high",
+  topic: "ts-test",
+};
+
+export function pushDeliveryOptions(typeId: string): PushDeliveryOptions {
+  if (typeId === "test") return TEST_PUSH_OPTIONS;
+  // Canonical id wins. A bare trigger id (e.g. "cooldown_ready", used by
+  // callers that hold an AlertTriggerId rather than a notification type) must
+  // resolve to the SAME policy as its generated `alert_<trigger>` type —
+  // otherwise the bridge and the registry could disagree about urgency/TTL.
+  const direct = PUSH_DELIVERY_POLICY[typeId];
+  if (direct) return direct;
+  const generated = PUSH_DELIVERY_POLICY[`alert_${typeId}`];
+  if (generated) return generated;
+  return {
+    ttlSeconds: DEFAULT_PUSH_TTL_SECONDS,
+    urgency: "normal",
+    topic: pushTopic(typeId),
+  };
+}
+
 /** Defaults for every type toggle, keyed by type id. */
 export const DEFAULT_TYPE_TOGGLES: Record<string, boolean> = Object.fromEntries(
   NOTIFICATION_TYPES.map((t) => [t.id, t.defaultEnabled])

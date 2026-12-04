@@ -552,6 +552,20 @@ export interface AlertRuleState {
    *  fired for it ("YYYY-MM-DD" in the rule's quiet-hours tz, else UTC). */
   cappedSince?: Record<string, number | null>;
   cappedFiredDay?: Record<string, string>;
+  /**
+   * cooldown_ready (2.10.1): stable occurrence identity PER cooldown kind.
+   *
+   * `fetchLiveTimers` reconstructs a cooldown end as `now + remaining` on
+   * every /user call, so `prevEndSec` drifts with fetch latency and is NOT a
+   * safe episode identity. Each kind instead gets an occurrence id the first
+   * time that cooldown is observed ACTIVE; the id is kept while it stays
+   * active and cleared when the cooldown is ready again, so the NEXT
+   * cooldown of the same kind always opens a fresh episode.
+   *
+   * Keyed per kind because one rule can watch drug + booster + medical at
+   * once — a single global id would merge two concurrent cooldowns.
+   */
+  cooldownOccurrences?: Record<string, number>;
   /** goal_milestone: last notified fraction per goal id. */
   goalFractions?: Record<string, number>;
   /** Open condition episode (rehab_advice / training_stagnation):

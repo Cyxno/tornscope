@@ -15,6 +15,12 @@ const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, im
 const page = read("../src/routes/changelog/+page.svelte");
 const nav = read("../src/lib/nav.ts");
 const icon = read("../src/lib/components/Icon.svelte");
+/**
+ * 2.10.1: derive the running version from the root manifest instead of
+ * hardcoding it here. A patch bump should never fail this gate for the sole
+ * reason that the changelog correctly gained a new leading entry.
+ */
+const CURRENT_VERSION = JSON.parse(read("../../../package.json")).version as string;
 
 describe("changelog data source", () => {
   it("represents the real release history — every annotated tag, no inventions", () => {
@@ -23,13 +29,13 @@ describe("changelog data source", () => {
       expect(versions, `missing release ${required}`).toContain(required);
     }
     // latest-first: the running (in-progress, not-yet-tagged) release leads
-    expect(versions[0]).toBe("2.10.0");
+    expect(versions[0]).toBe(CURRENT_VERSION);
     expect(new Set(versions).size).toBe(versions.length);
   });
 
   it("marks the running release as current and stages every release", () => {
     expect(CHANGELOG.filter((r) => r.current)).toHaveLength(1);
-    expect(CHANGELOG.find((r) => r.current)?.version).toBe("2.10.0");
+    expect(CHANGELOG.find((r) => r.current)?.version).toBe(CURRENT_VERSION);
     for (const r of CHANGELOG) {
       expect(r.changes.length).toBeGreaterThan(0);
     }

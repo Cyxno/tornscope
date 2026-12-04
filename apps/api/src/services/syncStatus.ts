@@ -35,13 +35,71 @@ export async function getSyncHealth(userId: string): Promise<Awaited<ReturnType<
   return buildSyncHealth(userId);
 }
 
+/**
+ * 2.10.1 Web Push health for the Sync Status page.
+ *
+ * Follows the SAME pattern as buildSyncHealth: caller-scoped rows only,
+ * batched into one parallel pass, no BullMQ/Redis reads, no infrastructure
+ * topology, no new schema. Counts are REAL totals from `groupBy` (not a
+ * `take: 5` sample) so the numbers stay honest — the project's explicit
+ * "no fake numbers" value applies to operational health too.
+ */
+const PUSH_UNFINISHED_STATUSES = ["pending", "deferred", "failed"] as const;
+
+async function buildPushHealth(userId: string) {
+  const db = getPrismaClient();
+  const [grouped, oldest, lastFailure, lastSuccess, lastDeviceError] = await Promise.all([
+    db.notificationEvent.groupBy({
+      by: ["status"],
+      where: { userId, status: { in: [...PUSH_UNFINISHED_STATUSES] } },
+      _count: { _all: true },
+    }),
+    db.notificationEvent.findFirst({
+      where: { userId, status: { in: [...PUSH_UNFINISHED_STATUSES] } },
+      orderBy: { occurredAt: "asc" },
+      select: { occurredAt: true },
+    }),
+    db.notificationEvent.findFirst({
+      where: { userId, status: "failed" },
+      orderBy: { occurredAt: "desc" },
+      select: { reason: true, type: true },
+    }),
+    db.notificationEvent.findFirst({
+      where: { userId, status: "delivered" },
+      orderBy: { occurredAt: "desc" },
+      select: { occurredAt: true },
+    }),
+    db.notificationDelivery.findFirst({
+      where: { userId, lastError: { not: null } },
+      orderBy: { sentAt: "desc" },
+      select: { lastError: true },
+    }),
+  ]);
+
+  const countOf = (status: string): number =>
+    grouped.find((g) => g.status === status)?._count._all ?? 0;
+  const sec = (d: Date | null | undefined): number | null =>
+    d ? Math.floor(d.getTime() / 1000) : null;
+
+  return {
+    pendingCount: countOf("pending"),
+    deferredCount: countOf("deferred"),
+    failedCount: countOf("failed"),
+    lastError: lastFailure?.reason ?? null,
+    lastDeviceError: lastDeviceError?.lastError ?? null,
+    lastSuccessAt: sec(lastSuccess?.occurredAt),
+    oldestPendingAt: sec(oldest?.occurredAt),
+  };
+}
+
 async function buildSyncHealth(userId: string) {
   const db = getPrismaClient();
   const states: SyncStateRow[] = await getSyncStates(db, userId);
 
-  const [credential, user] = await Promise.all([
+  const [credential, user, pushHealth] = await Promise.all([
     db.apiCredential.findUnique({ where: { userId }, select: { revokedAt: true, capabilities: true, accessLevel: true } }),
     db.user.findUnique({ where: { id: userId }, select: { isDemo: true } }),
+    buildPushHealth(userId),
   ]);
   const caps = credential && !credential.revokedAt
     ? normalizeCapabilitiesWithFallback(credential.capabilities, credential.accessLevel)
@@ -193,6 +251,9 @@ async function buildSyncHealth(userId: string) {
       })),
       scheduleSummary: summarizeSchedule(categoryStates.get(s.resource) ?? [], nowSec),
     })),
+    /** 2.10.1: Web Push delivery health — same page, same pattern, no new
+     *  route and no infrastructure details in a user-facing payload. */
+    pushHealth,
     /** Requested history window (worker env default) — coverage is judged against it. */
     requestedHistoryDays: Number(process.env.TORN_SYNC_INITIAL_HISTORY_DAYS ?? 180),
   };

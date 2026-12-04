@@ -8,7 +8,7 @@ TornScope is a self-hostable [Torn](https://www.torn.com) analytics and history 
 
 | | |
 | --- | --- |
-| **Version** | 2.5.1 — [Live instance](https://tornscope.cyxno.eu) |
+| **Version** | 2.10.1 — [Live instance](https://tornscope.cyxno.eu) |
 | **CI** | [GitHub Actions](.github/workflows/ci.yml): lint, typecheck, svelte-check, tests, build, Docker smoke |
 | **Docker images** | [![Docker images on GHCR](https://img.shields.io/badge/images-ghcr.io%2Fcyxno-2088FF)](https://github.com/Cyxno?tab=packages&repo_name=tornscope) published per release — web / api / worker |
 | **Runtime** | Docker Compose (Node ≥ 20.19, PostgreSQL, Redis) |
@@ -69,7 +69,7 @@ Wealth-first dashboard: official net worth with extended wealth, historical char
 ### Proactive Alerts (2.9.0 engine, 2.10.0 catalog & push)
 **Sixteen honest triggers** (cooldown ready, OC ready, education done, bank matured/maturing, travel landed, net-worth drop & 7d drawdown, bar capped, goal milestones, rehab advice, overdose spike vs your own baseline, training stagnation, sync health) — each with category, severity, episode semantics (an episode only closes on real recovery) and a provenance object stating exactly where the fact came from. Unavailable data renders as "—", never a fabricated zero.
 **Inbox & snooze** — filter by category/severity, per-trigger snooze that pauses evaluation without losing state, quiet hours that DEFER (with a visible "deferred until" record) instead of dropping, and Discord delivery with encrypted webhooks, SSRF-guarded URLs and honest retry/failure states.
-**Web Push (2.10.0)** — every trigger has its own push type, toggled per trigger in Settings → Notifications with rule thresholds editable inline; exactly one push per episode, quiet-hours-aware, time-sensitive urgency for warning/critical severities.
+**Web Push (2.10.0, hardened in 2.10.1)** — every trigger has its own push type, toggled per trigger in Settings → Notifications with rule thresholds editable inline; exactly one push per episode, quiet hours defer instead of dropping, and a central push policy sets an explicit `Urgency`, `TTL` and `topic` per type (actionable triggers such as cooldown ready get high urgency and a one-hour TTL instead of the provider's four-week default). The alert→push bridge uses a persistent cursor so a backlog of older alerts can never starve a new one, and stale pushes expire in the delivery ledger rather than arriving hours late. Push health (waiting / deferred / failed / last error) is visible on Sync Status.
 
 ### Today
 The live current-state view: bars with regen and full-at times, cooldown countdowns, travel state, city-bank investment maturity, education progress, hospital/jail notices, and a merged upcoming-events timeline. State changes are handled server-side so the same payload renders identically on every page.
@@ -133,7 +133,8 @@ A dedicated synthetic demo profile with 180+ days of populated history, kept str
 | Combat & Crimes | Attack and crime history from your logs |
 | Timeline | Unified chronological ledger |
 | Intelligence | Goals & projections, insights, training & wealth intelligence, system health |
-| Notifications | Web Push (incl. iOS PWA), quiet hours, devices, ledger, goal/OC/insight rules |
+| Notifications | Web Push (incl. iOS PWA), quiet-hours deferral, per-profile/device ledger, explicit TTL & urgency policy, bounded retries with expiry |
+| Alerts | 16 built-in triggers, inbox/snooze, Discord delivery with encrypted webhooks, per-trigger Web Push (cursor-backed, starvation-safe) |
 | Demo | Synthetic populated account, no real data |
 
 ## How it works
@@ -182,14 +183,14 @@ PostgreSQL and Redis intentionally keep their official upstream images — TornS
 
 | Tag | Meaning |
 | --- | --- |
-| `2.2.0` | Exact release — **recommended**, pin it via `TORNSCOPE_VERSION` in `.env` |
-| `2.0.6` | Previous release |
-| `1` / `1.0` | Rolling major / minor line — moves with new releases |
-| `latest` | Current stable release |
+| `<exact-version>` (e.g. `2.10.1`) | Exact release — **recommended**. The current stable is pinned as `TORNSCOPE_VERSION` in [`.env.example`](.env.example); copy that value into your `.env`. Exact tags are immutable in practice and never re-pointed. |
+| `2.x` | Rolling minor line — moves with new 2.x patch releases |
+| `2` | Rolling major line — moves with new 2.x releases |
+| `latest` | Current stable release (tracks the highest 2.x.x tag) |
 | `<full-commit-sha>` | Built from exactly that commit — matches the API's `x-tornscope-build` header for exact reproducibility |
 
 - Multi-arch: images are built for **`linux/amd64` and `linux/arm64`** (x86 servers, ARM homelabs, Raspberry Pi-class hosts, Apple Silicon Linux VMs).
-- The floating tags (`latest`, `1`, `1.0`) only move after **all three** images of a release have published — `latest` is never a partially-released mix.
+- The floating tags (`latest`, `2`, `2.x`) only move after **all three** images of a release have published — `latest` is never a partially-released mix.
 - Published version tags are immutable in practice and never re-pointed.
 
 ## Quick Start
@@ -378,12 +379,13 @@ tornscope/
 - **Single-node Compose** design; not a horizontally scaled deployment.
 - Some figures are **estimated or inferred by nature** (travel profit, drug spend, training sessions) and are always labeled as such.
 - **Web Push on iOS/iPadOS** requires installing TornScope as a home-screen PWA (iOS 16.4+); browser tabs on iOS do not expose push.
+- **Quiet hours defer, never bypass** — an alert that lands inside your quiet window is delivered when the window ends (or expires if it is no longer useful). There is no per-alert "override quiet hours" switch yet.
 - Torn's **rate limits** (100 req/min) cap how fast history syncs; initial sync takes a few minutes.
 
 ## Changelog & releases
 
 - In-app: the **Changelog** page (`/changelog`) documents every release.
-- Repository: tagged releases and [docs/RELEASE-NOTES-1.0.0.md](docs/RELEASE-NOTES-1.0.0.md).
+- Repository: tagged releases and the [release notes in `docs/`](docs/) (`RELEASE-NOTES-*.md`), including [2.10.1](docs/RELEASE-NOTES-2.10.1.md).
 
 ## Development
 
@@ -402,9 +404,13 @@ pnpm check:web  # svelte-check
 
 Dev URL: http://localhost:5173 — `/api/*` is proxied to the Fastify server on :3000.
 
-## Roadmap
+## Current focus / Next up
 
-See the repository's [issue tracker](https://github.com/Cyxno/tornscope/issues) for the current backlog.
+The current focus is **stabilizing the Proactive Alerts and Web Push delivery pipeline** (the v2.10.x patch line): reliable, on-time pushes, honest expiry of stale ones, and delivery health that is visible without digging through logs.
+
+Directions being considered afterwards, with no dates or guarantees: optional instance-level access control for private self-hosts, and importing historical data from external exports. Neither is in the current release.
+
+For bugs or self-hosting questions, open a GitHub Issue or contact Cyxno on Torn (below).
 
 ## Contact & support
 

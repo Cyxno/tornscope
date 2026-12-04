@@ -298,11 +298,87 @@ function evaluateCooldownReady(
   nowSec: number,
   maxGapSeconds: number
 ): RuleEvaluation {
-  const kinds = cooldownKindsFromConfig(config).map((k) => `cooldown_${k}` as TimerKind);
-  return evaluateTimerTransitions(previous, live, kinds, "cooldown_ready", nowSec, maxGapSeconds, () => ({
-    title: "Cooldown ready",
-    message: "The cooldown finished — you can use it again.",
-  }), LIVE_TIMER_PROVENANCE);}
+  const kinds = cooldownKindsFromConfig(config);
+  const timerKinds = kinds.map((k) => `cooldown_${k}` as TimerKind);
+
+  // Reuse the shared transition detector directly (same freshness /
+  // anti-fabrication contract as the other timer triggers), but keep the raw
+  // TimerEvent so we have `kind` + `endSec` for the occurrence identity.
+  if (live === null) return { drafts: [], nextState: null, needsLive: true };
+  if (previous === null || nowSec - previous.observedAt > maxGapSeconds) {
+    return { drafts: [], nextState: { observedAt: nowSec, timers: live }, needsLive: true };
+  }
+  const events = diffAlertTimers(
+    { observedAt: previous.observedAt, timers: previous.timers ?? {} },
+    live,
+    nowSec,
+    timerKinds,
+    maxGapSeconds
+  );
+
+  /* ---- Stable per-kind occurrence identity (2.10.1) ---------------------- */
+  const COOLDOWN_END_KEY: Record<string, keyof AlertTimerState> = {
+    drug: "cooldownDrugEndsAt",
+    booster: "cooldownBoosterEndsAt",
+    medical: "cooldownMedicalEndsAt",
+  };
+  const prevTimers = previous.timers ?? {};
+
+  // Seed from the PREVIOUS observation. On the first 2.10.1 tick an existing
+  // rule has `timers` but no `cooldownOccurrences`: we inherit its prevEnd as
+  // the occurrence id instead of minting a new one. That is the UPGRADE
+  // GUARANTEE — no duplicate push for a cooldown that was already in flight
+  // when the patch deployed.
+  const occurrences: Record<string, number> = { ...(previous.cooldownOccurrences ?? {}) };
+  for (const kind of kinds) {
+    if (occurrences[kind] !== undefined) continue;
+    const prevEnd = prevTimers[COOLDOWN_END_KEY[kind]!] ?? null;
+    if (typeof prevEnd === "number" && prevEnd > previous.observedAt) occurrences[kind] = prevEnd;
+  }
+
+  const drafts: AlertDraft[] = [];
+  for (const e of events) {
+    const kind = e.kind.replace("cooldown_", "");
+    const curEnd = live[COOLDOWN_END_KEY[kind]!] ?? null;
+    const isActiveNow = typeof curEnd === "number" && curEnd > nowSec;
+
+    // THE STABLE ID: whatever the occurrence was while the cooldown ran.
+    // `e.endSec` (prevEnd, reconstructed per fetch) is only a fallback for
+    // legacy rows with no seeded id — never the primary identity.
+    let occurrenceId = occurrences[kind];
+    if (occurrenceId === undefined) {
+      occurrenceId = isActiveNow && typeof curEnd === "number" ? curEnd : e.endSec;
+      if (isActiveNow) occurrences[kind] = occurrenceId;
+    }
+
+    // EPISODE CLOSE: the cooldown is ready now. Retire the id so the NEXT
+    // cooldown of the same kind opens a genuinely fresh episode. This is the
+    // recovery condition the old code never had (it relied solely on
+    // prevEnd <= prevObservedAt).
+    if (!isActiveNow) delete occurrences[kind];
+
+    // `e.endSec` stays the FACT timestamp (occurredAt); only the dedupe key
+    // uses the stable occurrence id, so a fluctuating reconstruction can
+    // neither mint a second episode nor keep an old one open.
+    drafts.push({
+      triggerType: "cooldown_ready",
+      dedupeKey: `cooldown_ready:${e.kind}:${occurrenceId}`,
+      occurredAt: e.endSec,
+      title: "Cooldown ready",
+      message: "The cooldown finished — you can use it again.",
+      provenance: LIVE_TIMER_PROVENANCE,
+      clickPath: alertTrigger("cooldown_ready")?.clickPath ?? "/today",
+    });
+  }
+
+  // Persist the occurrence map alongside the timer baseline. The caller's
+  // merge preserves all other slices (openEpisode, cappedSince, ...).
+  return {
+    drafts,
+    nextState: { observedAt: nowSec, timers: live, cooldownOccurrences: occurrences },
+    needsLive: true,
+  };
+}
 
 function evaluateTravelLanded(
   previous: AlertRuleState | null,

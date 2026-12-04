@@ -15,14 +15,16 @@ import { getPrismaClient } from "@tornscope/database";
 
 vi.mock("web-push", () => {
   type Behavior = "ok" | "transient" | "gone404" | "gone410";
-  const state: { behavior: Behavior; calls: Array<{ endpoint: string; payload: string }> } = {
+  /** 2.10.1: capture the THIRD argument so tests can assert TTL/urgency/topic. */
+  type Options = { TTL?: number; urgency?: string; topic?: string } | undefined;
+  const state: { behavior: Behavior; calls: Array<{ endpoint: string; payload: string; options: Options }> } = {
     behavior: "ok",
     calls: [],
   };
   const webpush = {
     setVapidDetails: () => undefined,
-    sendNotification: async (sub: { endpoint: string }, payload: string) => {
-      state.calls.push({ endpoint: sub.endpoint, payload });
+    sendNotification: async (sub: { endpoint: string }, payload: string, options?: Options) => {
+      state.calls.push({ endpoint: sub.endpoint, payload, options });
       if (state.behavior === "transient") {
         const err = new Error("queue overflow") as Error & { statusCode?: number };
         err.statusCode = 500;
@@ -49,7 +51,10 @@ vi.mock("web-push", () => {
 // ingest/deliver/flush directly so pushReady() is not required — but the
 // mocked module needs to exist for import.
 const webpushMock = (await import("web-push")).default as unknown as {
-  state: { behavior: "ok" | "transient" | "gone404" | "gone410"; calls: Array<{ endpoint: string; payload: string }> };
+  state: {
+    behavior: "ok" | "transient" | "gone404" | "gone410";
+    calls: Array<{ endpoint: string; payload: string; options: { TTL?: number; urgency?: string; topic?: string } | undefined }>;
+  };
 };
 
 import {
@@ -71,7 +76,7 @@ import {
   evaluateEconomyProducer,
   evaluateDailySummaryProducer,
 } from "../src/notifications/producers.js";
-import { nextWallClockOccurrence, localMinutesInZone, normalizeTypeToggles } from "@tornscope/shared";
+import { nextWallClockOccurrence, localMinutesInZone, normalizeTypeToggles, pushDeliveryOptions } from "@tornscope/shared";
 
 const dbUrl = process.env.TEST_DATABASE_URL ?? "";
 const suite = dbUrl ? describe : describe.skip;
@@ -133,6 +138,23 @@ async function ctxFor(userId: string, overrides: Partial<IngestContext> = {}): P
     config: { nearFullThreshold: 135, cashThreshold: 50_000_000, networthThreshold: 100_000_000, summaryTimeMin: 480 },
     ...overrides,
   };
+}
+
+/**
+ * 2.10.1: seed the persistent alert→push cursor. `makeProfile` deliberately
+ * creates NO NotificationState, so without this helper the first
+ * evaluateAlertDeliveriesForPush() call is the documented "first run after
+ * upgrade" path — it seeds at now() and processes NOTHING (no deploy spam).
+ * Tests that want to exercise delivery must simulate an already-upgraded
+ * profile by seeding a cursor in the past.
+ */
+const ALERT_PUSH_CURSOR_KEY = "alertPushCursorAtSec";
+async function seedAlertPushCursor(userId: string, cursorSec: number): Promise<void> {
+  await db.notificationState.upsert({
+    where: { userId },
+    create: { userId, lastTimelineSeq: 0n, systemState: { [ALERT_PUSH_CURSOR_KEY]: cursorSec } },
+    update: { systemState: { [ALERT_PUSH_CURSOR_KEY]: cursorSec } },
+  });
 }
 
 function draft(overrides: Partial<NotificationDraft> = {}): NotificationDraft {
@@ -747,6 +769,9 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     process.env.VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY ?? "test-vapid-public";
     process.env.VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY ?? "test-vapid-private";
     const userId = await makeProfile({ devices: 2, toggles: { alert_bar_capped: true } });
+    // Simulate an already-upgraded profile: without the seeded cursor this is
+    // the deliberate first-run no-op (no historical replay on deploy).
+    await seedAlertPushCursor(userId, nowSec - 10);
     await alertDeliveryRow(userId, "bar_capped", "barcapped:energy:1750000000");
     const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
 
@@ -776,6 +801,7 @@ suite("2.10.0 proactive alerts → Web Push", () => {
 
     // Toggle OFF: dropped without anything recorded — the user decided.
     const offUser = await makeProfile({ devices: 1, toggles: { alert_bar_capped: false } });
+    await seedAlertPushCursor(offUser, nowSec - 10);
     await alertDeliveryRow(offUser, "bar_capped", "off:1");
     await evaluateAlertDeliveriesForPush(offUser, await ctxFor(offUser));
     expect(await db.notificationEvent.count({ where: { userId: offUser } })).toBe(0);
@@ -788,6 +814,7 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     const startMin = (utcMin + 30) % 1440;
     const endMin = startMin;
     const quietUser = await makeProfile({ devices: 1, toggles: { alert_bar_capped: true }, quiet: { start: startMin, end: endMin } });
+    await seedAlertPushCursor(quietUser, nowSec - 10);
     await alertDeliveryRow(quietUser, "bar_capped", "quiet:1");
     webpushMock.state.calls.length = 0;
     await evaluateAlertDeliveriesForPush(quietUser, await ctxFor(quietUser, { quiet: { startMin, endMin, bypassCritical: true } }));
@@ -797,5 +824,158 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     expect(events[0]!.deliverAt).not.toBeNull();
     expect(events[0]!.expiresAt).not.toBeNull();
     expect(webpushMock.state.calls.length).toBe(0); // nothing fires during the window
+  });
+
+  it("first run after 2.10.1 seeds the cursor at now() and replays NO history (no deploy spam)", async () => {
+    const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
+    const userId = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready: true } });
+    // Old committed alerts from before the upgrade.
+    await alertDeliveryRow(userId, "cooldown_ready", "cooldown_ready:cooldown_drug:1", nowSec - 7200);
+    await alertDeliveryRow(userId, "cooldown_ready", "cooldown_ready:cooldown_drug:2", nowSec - 3600);
+    // Deliberately DO NOT seed a cursor — this is the upgrade path.
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(userId, await ctxFor(userId));
+    expect(await db.notificationEvent.count({ where: { userId } })).toBe(0);
+    expect(webpushMock.state.calls.length).toBe(0);
+
+    const state = await db.notificationState.findUnique({ where: { userId }, select: { systemState: true } });
+    const cursor = (state?.systemState as Record<string, unknown> | null)?.[ALERT_PUSH_CURSOR_KEY];
+    expect(typeof cursor).toBe("number");
+  });
+
+  it("processes a NEW alert even when >20 older alerts exist (2.10.1 cursor fix)", async () => {
+    const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
+    const userId = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready: true, alert_oc_ready: true } });
+    const now = Math.floor(Date.now() / 1000);
+    // Cursor BEFORE the backlog: every old row is genuinely eligible, so the
+    // engine must DRAIN the backlog across ticks instead of starving the new
+    // alert behind the same 20 oldest rows forever (the 2.10.0 bug).
+    await seedAlertPushCursor(userId, now - 7200);
+    const rule = await db.alertRule.upsert({
+      where: { userId_triggerType: { userId, triggerType: "oc_ready" } },
+      create: { userId, triggerType: "oc_ready" },
+      update: {},
+    });
+    const oldRows = Array.from({ length: 25 }).map((_, i) => ({
+      userId,
+      ruleId: rule.id,
+      triggerType: "oc_ready",
+      dedupeKey: `old:${i}`,
+      occurredAt: new Date((now - 3600 + i) * 1000),
+      createdAt: new Date((now - 3600 + i) * 1000),
+      title: "Old",
+      message: "Old",
+    }));
+    await db.alertDelivery.createMany({ data: oldRows });
+    await db.alertDelivery.create({
+      data: {
+        userId,
+        ruleId: rule.id,
+        triggerType: "cooldown_ready",
+        dedupeKey: "new:1",
+        occurredAt: new Date(now * 1000),
+        createdAt: new Date(now * 1000),
+        title: "New Cooldown",
+        message: "Ready",
+      },
+    });
+
+    const ctx = await ctxFor(userId);
+    // Tick 1 drains the first 20; tick 2 reaches the remaining old rows AND
+    // the new cooldown. A 2.10.0 engine would re-read the same 20 forever.
+    await evaluateAlertDeliveriesForPush(userId, ctx);
+    await evaluateAlertDeliveriesForPush(userId, ctx);
+
+    const ingested = await db.notificationEvent.findFirst({
+      where: { userId, dedupeKey: "alert:new:1" },
+    });
+    expect(ingested).not.toBeNull();
+    expect(ingested?.type).toBe("alert_cooldown_ready");
+  });
+
+  it("registry-driven TTL / urgency / topic reach the push provider", async () => {
+    const userId = await makeProfile({ devices: 1 });
+    webpushMock.state.calls.length = 0;
+    const d = draft({ type: "energy_full", dedupeKey: `energy:full:${randomUUID()}` });
+    await ingest(userId, d, await ctxFor(userId));
+    const options = webpushMock.state.calls[0]?.options;
+    expect(options).toEqual(pushDeliveryOptions("energy_full"));
+    expect(options?.TTL).toBe(3600);
+    expect(options?.urgency).toBe("high");
+    expect(options?.topic).toMatch(/^ts-/);
+  });
+});
+
+suite("2.10.1 push expiry (no mosterd na de maaltijd)", () => {
+  it("marks a deferred event past expiresAt as expired and never delivers it", async () => {
+    const userId = await makeProfile({ devices: 1 });
+    const past = new Date(Date.now() - 25 * 3600_000);
+    const event = await db.notificationEvent.create({
+      data: {
+        userId,
+        type: "alert_cooldown_ready",
+        dedupeKey: `alert:expired:deferred:${randomUUID()}`,
+        occurredAt: past,
+        // flushDeferredForUser selects on deliverAt <= now — set it explicitly.
+        deliverAt: past,
+        expiresAt: past,
+        status: "deferred",
+        title: "Old cooldown",
+        body: "Old",
+      },
+    });
+    webpushMock.state.calls.length = 0;
+    await flushDeferredForUser(userId, await ctxFor(userId));
+
+    const updated = await db.notificationEvent.findUnique({ where: { id: event.id } });
+    expect(updated?.status).toBe("expired");
+    expect(updated?.reason).toBe("expired");
+    expect(webpushMock.state.calls.length).toBe(0);
+  });
+
+  it("marks a FAILED event past its policy TTL as expired instead of retrying late", async () => {
+    const userId = await makeProfile({ devices: 1 });
+    const past = new Date(Date.now() - 25 * 3600_000);
+    const event = await db.notificationEvent.create({
+      data: {
+        userId,
+        type: "alert_cooldown_ready",
+        dedupeKey: `alert:expired:failed:${randomUUID()}`,
+        occurredAt: past,
+        status: "failed",
+        title: "Old cooldown",
+        body: "Old",
+      },
+    });
+    const sub = await db.pushSubscription.create({
+      data: {
+        userId,
+        endpoint: `https://fcm.googleapis.com/fcm/send/expired-${randomUUID()}`,
+        p256dh: "k".repeat(90),
+        auth: "a".repeat(20),
+      },
+    });
+    await db.notificationDelivery.create({
+      data: {
+        userId,
+        subscriptionId: sub.id,
+        eventKey: event.dedupeKey,
+        notificationType: "alert_cooldown_ready",
+        eventId: event.id,
+        status: "failed",
+        attempts: 1,
+        nextAttemptAt: new Date(Date.now() - 60_000), // due NOW — would retry in 2.10.0
+      },
+    });
+    webpushMock.state.calls.length = 0;
+    await retryFailedForUser(userId);
+
+    const updated = await db.notificationEvent.findUnique({ where: { id: event.id } });
+    expect(updated?.status).toBe("expired");
+    expect(updated?.reason).toBe("expired");
+    expect(webpushMock.state.calls.length).toBe(0); // no late push
+    const device = await db.notificationDelivery.findFirst({ where: { eventId: event.id } });
+    expect(device?.status).toBe("suppressed");
+    expect(device?.reason).toBe("expired");
   });
 });

@@ -366,6 +366,44 @@
       </section>
     {/if}
 
+    <!-- 2.10.1: Web Push health — same page, no new route. Queue depth,
+         last success, last error category and deferral count, straight from
+         the delivery ledger. No infrastructure/topology is exposed here. -->
+    <section class="section-rule" aria-label="Web Push health">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 class="text-[13px] font-medium text-fg">Web Push</h2>
+        <span class="text-[11px] {health.pushHealth.failedCount > 0 ? 'text-negative' : 'text-fg-faint'}">
+          {health.pushHealth.failedCount > 0 ? "Needs attention" : "Delivery healthy"}
+        </span>
+      </div>
+      <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <span class="text-fg-muted">
+          <span class="tnum font-medium">{health.pushHealth.pendingCount}</span> waiting
+        </span>
+        <span class="text-fg-muted">
+          <span class="tnum font-medium">{health.pushHealth.deferredCount}</span> deferred (quiet hours)
+        </span>
+        <span class={health.pushHealth.failedCount > 0 ? "text-negative" : "text-fg-muted"}>
+          <span class="tnum font-medium">{health.pushHealth.failedCount}</span> failed
+        </span>
+        <span class="text-fg-faint">
+          Last push: {health.pushHealth.lastSuccessAt !== null ? formatRelative(health.pushHealth.lastSuccessAt) : "—"}
+        </span>
+      </p>
+      {#if health.pushHealth.lastError !== null || health.pushHealth.lastDeviceError !== null || health.pushHealth.oldestPendingAt !== null}
+        <p class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-faint">
+          {#if health.pushHealth.lastError !== null}
+            <span>Last error: {health.pushHealth.lastError}</span>
+          {:else if health.pushHealth.lastDeviceError !== null}
+            <span>Last error: {health.pushHealth.lastDeviceError}</span>
+          {/if}
+          {#if health.pushHealth.oldestPendingAt !== null}
+            <span>Oldest unfinished: {formatRelative(health.pushHealth.oldestPendingAt)}</span>
+          {/if}
+        </p>
+      {/if}
+    </section>
+
     <!-- Resources -->
     <Panel title="Resources" caption="Manual syncs are queued and rate-limited to protect your Torn API budget">
       {#snippet actions()}
