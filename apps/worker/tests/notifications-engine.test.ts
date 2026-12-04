@@ -894,7 +894,7 @@ suite("2.10.0 proactive alerts → Web Push", () => {
   });
 
   it("registry-driven TTL / urgency / topic reach the push provider", async () => {
-    const userId = await makeProfile({ devices: 1 });
+    const userId = await makeProfile({ devices: 1, toggles: { energy_full: true } });
     webpushMock.state.calls.length = 0;
     const d = draft({ type: "energy_full", dedupeKey: `energy:full:${randomUUID()}` });
     await ingest(userId, d, await ctxFor(userId));
