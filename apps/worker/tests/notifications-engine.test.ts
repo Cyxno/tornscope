@@ -899,7 +899,11 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     const d = draft({ type: "energy_full", dedupeKey: `energy:full:${randomUUID()}` });
     await ingest(userId, d, await ctxFor(userId));
     const options = webpushMock.state.calls[0]?.options;
-    expect(options).toEqual(pushDeliveryOptions("energy_full"));
+    expect(options).toEqual({
+      TTL: pushDeliveryOptions("energy_full").ttlSeconds,
+      urgency: pushDeliveryOptions("energy_full").urgency,
+      topic: pushDeliveryOptions("energy_full").topic,
+    });
     expect(options?.TTL).toBe(3600);
     expect(options?.urgency).toBe("high");
     expect(options?.topic).toMatch(/^ts-/);
