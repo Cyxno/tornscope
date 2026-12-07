@@ -78,4 +78,16 @@ describe("operational state copy", () => {
     expect(PAGE_SOURCE).not.toMatch(/\{op\.reason\}/);
     expect(PAGE_SOURCE).not.toMatch(/\{row\.status\}/);
   });
+
+  it("B4/F4: the page NEVER dereferences health.pushHealth directly (rolling-deploy guard)", () => {
+    // The API response is cast without a runtime zod parse. A 2.10.2 web
+    // build may briefly receive a 2.10.1 payload with only the original 8
+    // `pushHealth` fields, so every new field MUST go through the normalized
+    // `push` view (all `??` defaults). No direct `health.pushHealth.*` access
+    // may remain in the template.
+    expect(PAGE_SOURCE).not.toMatch(/health\.pushHealth\./);
+    expect(PAGE_SOURCE).toContain("const push = $derived.by(");
+    expect(PAGE_SOURCE).toContain("failureCategories: raw?.failureCategories ?? []");
+    expect(PAGE_SOURCE).toContain("{#if push.failureCategories.length > 0}");
+  });
 });

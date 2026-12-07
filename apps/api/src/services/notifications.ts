@@ -181,11 +181,26 @@ export async function getNotificationHistory(user: SessionUser): Promise<Notific
       provenance: e.provenance,
       /** Quiet-hours deferral instant (unix sec) — "deferred until …". */
       deliverAtSec: e.deliverAt === null ? null : Math.floor(e.deliverAt.getTime() / 1000),
+      /** 2.10.2 event-level lifecycle — every instant is nullable for rows
+       *  written before the upgrade; NULL means "not recorded", never a guess. */
+      detectedAtSec: e.detectedAt === null ? null : Math.floor(e.detectedAt.getTime() / 1000),
+      scheduledAtSec: e.scheduledAt === null ? null : Math.floor(e.scheduledAt.getTime() / 1000),
+      evaluatedAtSec: e.evaluatedAt === null ? null : Math.floor(e.evaluatedAt.getTime() / 1000),
+      dispatchedAtSec: e.dispatchedAt === null ? null : Math.floor(e.dispatchedAt.getTime() / 1000),
+      providerAcceptedAtSec: e.providerAcceptedAt === null ? null : Math.floor(e.providerAcceptedAt.getTime() / 1000),
+      eventSource: e.eventSource,
+      expiresAtSec: e.expiresAt === null ? null : Math.floor(e.expiresAt.getTime() / 1000),
+      /** 2.10.2 (F14 fix): expose the deduplication identity and the machine
+       *  expiry reason so the ledger is genuinely self-explaining. */
+      dedupeKey: e.dedupeKey,
+      expiresAtReason: e.expiresAtReason,
       deliveries: e.deliveries.map((d) => ({
         status: d.status,
         reason: d.reason,
         attempts: d.attempts,
-        sentAt: d.status === "sent" ? Math.floor(d.sentAt.getTime() / 1000) : null,
+        sentAt: d.status === "sent" && d.sentAt ? Math.floor(d.sentAt.getTime() / 1000) : null,
+        /** Per-device provider acceptance (retry-only successes now set it). */
+        providerAcceptedAtSec: d.providerAcceptedAt === null ? null : Math.floor(d.providerAcceptedAt.getTime() / 1000),
         device: d.subscription ? currentDeviceLabel(d.subscription.userAgent, d.subscription.endpoint) : null,
       })),
     })),

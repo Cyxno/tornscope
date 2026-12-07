@@ -988,6 +988,18 @@ model NotificationEvent {
   expiresAt  DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+  /// 2.10.2 lifecycle observability (nullable — expand migration, old rows
+  /// simply have no timeline yet). Detected != scheduled != dispatched !=
+  /// provider-accepted. `providerAcceptedAt` proves acceptance, NEVER display.
+  detectedAt DateTime?
+  scheduledAt DateTime?
+  evaluatedAt DateTime?
+  dispatchedAt DateTime?
+  providerAcceptedAt DateTime?
+  /// Machine-readable why this event will never be delivered.
+  expiresAtReason String?
+  /// Where the fact came from: "torn-live" | "torn-stored" | "alert-rule" | ...
+  eventSource String?
 
   user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   deliveries NotificationDelivery[]
@@ -995,6 +1007,7 @@ model NotificationEvent {
   @@unique([userId, dedupeKey])
   @@index([userId, createdAt])
   @@index([status, deliverAt])
+  @@index([userId, status, detectedAt])
 }
 
 /// Per-device delivery attempt ledger. The unique constraint makes worker
@@ -1018,6 +1031,9 @@ model NotificationDelivery {
   /// Next bounded-retry instant for a transient failure.
   nextAttemptAt    DateTime?
   lastError        String?
+  /// 2.10.2: provider acceptance instant (per device). Honest: the push
+  /// service accepted the message; device presentation is NOT observable.
+  providerAcceptedAt DateTime?
 
   user User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)

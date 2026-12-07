@@ -229,6 +229,36 @@ pins this guarantee across the whole catalog.
   retried pushes expire at `effectiveExpiresAt` and are recorded as `expired`
   in the ledger rather than delivered hours late.
 
+  **Per-kind cooldown copy and push types (2.10.2).** Previously
+  `evaluateCooldownReady()` committed every `cooldown_ready` alert with one
+  generic "Cooldown ready" title/message and no structured payload, so drug,
+  medical and booster completions were indistinguishable across the inbox,
+  Discord and Web Push. In 2.10.2 the kind is preserved end to end:
+
+  | Layer | 2.10.2 behavior |
+  | --- | --- |
+  | Evaluation | `evaluateCooldownReady()` selects per-kind copy ("Drug cooldown ready" / "Medical cooldown ready" / "Booster cooldown ready" with distinct bodies) and commits `AlertDelivery.payload.cooldownKind` (`drug` / `medical` / `booster`) alongside the title/message |
+  | Push bridge | `evaluateAlertDeliveriesForPush` maps the payload to `alert_cooldown_ready_<kind>` (`COOLDOWN_ALERT_PUSH_TYPES`), so the kind survives title, body, preference toggle and dedupe; legacy rows without a payload fall back to the generic `alert_cooldown_ready` type |
+  | Result | three simultaneous cooldowns produce three independent events; a failure in one never suppresses another |
+
+  **Central composition module.** Both the canonical notification engine and
+  this Proactive Alerts engine read their titles/bodies from the same
+  `packages/shared/src/notification-compose.ts` (`COOLDOWN_COPY`,
+  `composeDrugCooldown`, `composeNotification`), so push, the delivery ledger,
+  the in-app inbox and diagnostics cannot disagree.
+
+  **Generic drug wording rule.** Torn's drug cooldown is a general cooldown —
+  the `/user` selection exposes only a remaining-seconds value and does not
+  identify which drug will be used next. Stored item history can contain a
+  last-used item id, but that is a historical fact, not a prediction.
+  Therefore the drug cooldown **never names a specific drug**: no hardcoded
+  drug-name mapping, no inference from the existence of a cooldown, no guess
+  from gameplay behavior. `composeDrugCooldown()` permits item-specific
+  wording only for an explicitly `authoritative: true`, catalogued Torn item
+  id plus its official catalog name — and no caller in 2.10.2 supplies one,
+  so unknown/missing/conflicting/inferred identity always falls back to the
+  generic "Drug cooldown ready" copy.
+
   Quiet hours defer through the existing `NotificationEvent` deferral
   mechanism with `deliverAtSec` visible in the history ledger as "deferred
   until …". Push health (waiting / deferred / failed / last error / last
@@ -312,6 +342,12 @@ demo data can never produce a real Discord request.
 
 The engine landed in **2.9.0** (MVP + audit fixes F1–F4); the catalog,
 provenance, episodes documentation and UI integration land in **2.10.0**.
-Per the release checklist, the version bump itself happens in the
-release-engineering commit ("version bump + changelog"), not in the feature
-commit.
+**2.10.1** hardened the Web Push leg (persistent `alertPushCursorAtSec`
+cursor, stable cooldown occurrence ids, registry-driven wire-level
+`TTL`/`Urgency`/`topic`, expiry-beats-retry and `pushHealth`) and is preserved
+unchanged. **2.10.2** adds per-kind `cooldown_ready` copy, the
+`payload.cooldownKind` field, the `alert_cooldown_ready_<kind>` push types and
+the shared central composition module for both engines (all documented in the
+Web Push section above). Per the release checklist, the version bump itself
+happens in the release-engineering commit ("version bump + changelog"), not in
+the feature commit.

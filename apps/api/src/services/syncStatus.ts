@@ -48,7 +48,7 @@ const PUSH_UNFINISHED_STATUSES = ["pending", "deferred", "failed"] as const;
 
 async function buildPushHealth(userId: string) {
   const db = getPrismaClient();
-  const [grouped, oldest, lastFailure, lastSuccess, lastDeviceError] = await Promise.all([
+  const [grouped, oldest, lastFailure, lastSuccess, lastDeviceError, lifecycle, reasonGroups, lastAccepted, pendingSchedule] = await Promise.all([
     db.notificationEvent.groupBy({
       by: ["status"],
       where: { userId, status: { in: [...PUSH_UNFINISHED_STATUSES] } },
@@ -74,12 +74,75 @@ async function buildPushHealth(userId: string) {
       orderBy: { sentAt: "desc" },
       select: { lastError: true },
     }),
+    // 2.10.2: honest lifecycle aggregate. Every count is a REAL total over
+    // the caller's own rows; no samples, no invented success rate. (The
+    // scheduling-delay mean is a real SQL AVG over the whole ledger, below.)
+    db.notificationEvent.groupBy({
+      by: ["status"],
+      where: { userId },
+      _count: { _all: true },
+    }),
+    // Failure categories for the "where did it go wrong?" view.
+    db.notificationEvent.groupBy({
+      by: ["reason"],
+      where: { userId, status: { in: ["failed", "expired", "suppressed"] }, reason: { not: null } },
+      _count: { _all: true },
+    }),
+    db.notificationEvent.findFirst({
+      where: { userId, providerAcceptedAt: { not: null } },
+      orderBy: { providerAcceptedAt: "desc" },
+      select: { providerAcceptedAt: true },
+    }),
+    db.notificationState.findUnique({
+      where: { userId },
+      select: { systemState: true },
+    }),
   ]);
 
   const countOf = (status: string): number =>
     grouped.find((g) => g.status === status)?._count._all ?? 0;
+  const lifecycleCount = (status: string): number =>
+    lifecycle.find((g) => g.status === status)?._count._all ?? 0;
   const sec = (d: Date | null | undefined): number | null =>
     d ? Math.floor(d.getTime() / 1000) : null;
+
+  // Average scheduling delay = actual dispatch minus DESIRED delivery, over
+  // EVERY event where both instants were recorded. F9 fix (2.10.2): this is a
+  // real DB-side aggregate over the whole caller-scoped ledger — never an
+  // unordered `take: 200` sample, never a fabricated estimate.
+  // The table is quoted because Prisma maps the model to that exact name.
+  const delayRows = await db.$queryRaw<Array<{ avg_delay: number | null }>>`
+    SELECT AVG(EXTRACT(EPOCH FROM ("dispatchedAt" - "scheduledAt"))) AS avg_delay
+    FROM "NotificationEvent"
+    WHERE "userId" = ${userId}
+      AND "scheduledAt" IS NOT NULL
+      AND "dispatchedAt" IS NOT NULL
+      AND "dispatchedAt" >= "scheduledAt"
+  `;
+  const avgDelay = delayRows[0]?.avg_delay;
+  const avgSchedulingDelaySec = avgDelay === null || avgDelay === undefined || !Number.isFinite(Number(avgDelay))
+    ? null
+    : Math.round(Number(avgDelay));
+
+  // F9 fix: `detectedCount` counts events with a recorded DETECTION instant,
+  // not every row in the ledger (the old value was a total-row count). The
+  // other counts are derived from the same honest lifecycle columns.
+  const [detectedCount, dispatchedCount, acceptedCount] = await Promise.all([
+    db.notificationEvent.count({ where: { userId, detectedAt: { not: null } } }),
+    db.notificationEvent.count({ where: { userId, dispatchedAt: { not: null } } }),
+    db.notificationEvent.count({ where: { userId, providerAcceptedAt: { not: null } } }),
+  ]);
+
+  // Persisted deadline schedule (2.10.2): how many future warnings are armed
+  // and when the next one is due. Purely local state, no extra Torn call.
+  const slice = (pendingSchedule?.systemState ?? null) as Record<string, unknown> | null;
+  const { parseTravelSchedule, TRAVEL_SCHEDULE_KEY } = await import("@tornscope/shared");
+  const schedule = parseTravelSchedule(slice?.[TRAVEL_SCHEDULE_KEY]);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nextDue = schedule.pending
+    .map((d) => d.desiredDeliveryAt)
+    .filter((t) => t > nowSec)
+    .sort((a, b) => a - b)[0] ?? null;
 
   return {
     pendingCount: countOf("pending"),
@@ -89,6 +152,21 @@ async function buildPushHealth(userId: string) {
     lastDeviceError: lastDeviceError?.lastError ?? null,
     lastSuccessAt: sec(lastSuccess?.occurredAt),
     oldestPendingAt: sec(oldest?.occurredAt),
+    // ---- 2.10.2 aggregate diagnostics ------------------------------------
+    detectedCount,
+    dispatchedCount,
+    acceptedCount,
+    expiredCount: lifecycleCount("expired"),
+    suppressedCount: lifecycleCount("suppressed"),
+    failureCategories: reasonGroups.map((g) => ({ reason: g.reason ?? "unknown", count: g._count._all })),
+    avgSchedulingDelaySec,
+    lastProviderAcceptedAt: sec(lastAccepted?.providerAcceptedAt),
+    // F12: a just-due deadline is persisted for one tick as an "armed" marker;
+    // only FUTURE deadlines count as armed warnings for the operator.
+    scheduledDeadlines: schedule.pending.filter((d) => d.desiredDeliveryAt > nowSec).length,
+    nextDeadlineAt: nextDue,
+    /** Honest: provider acceptance is NOT device presentation. */
+    deliveryConfirmation: "provider-acceptance-only",
   };
 }
 

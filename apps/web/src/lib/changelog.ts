@@ -30,8 +30,21 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.10.1",
+    version: "2.10.2",
     current: true,
+    summary:
+      "A delivery-correctness patch for travel warnings, timer transitions and notification copy. Travel landing heads-ups are now scheduled against persisted deadlines instead of chance evaluation ticks, timer-transition notifications that a regression had computed but never delivered are ingested again, drug/medical/booster cooldown alerts are distinct, and notification events record lifecycle instants where they are actually observed. A safe EXPAND migration adds nullable observability columns and must be applied before the 2.10.2 app starts.",
+    changes: [
+      { kind: "Fixed", text: "Travel landing warnings are deadline-scheduled rather than left to a generic evaluation tick: independent T-10, T-5 and T-2 pre-landing thresholds plus a distinct actual-landing event are persisted against the observed landing timestamp and reconciled on every fresh observation. A missed or quiet-hours-deferred deadline expires at its honest usefulness instant (never past landing) instead of producing a late heads-up, and a failed or partial observation leaves the schedule untouched rather than fabricating a landing." },
+      { kind: "Fixed", text: "Timer-transition delivery restored: a regression had computed diffTimerTransitions() events and then discarded them, silently dropping cooldown, release, education, bank and nerve notifications. Those transitions are now ingested through the canonical notification path again." },
+      { kind: "Fixed", text: "Drug, medical and booster cooldown alerts are now distinct events with their own copy. Drug cooldown copy never names a specific drug: the Torn cooldown selection exposes only a remaining-seconds value, and stored item history is not an authoritative prediction of the next use, so the wording stays generic." },
+      { kind: "Added", text: "Notification events record lifecycle instants when they are actually observed (detected, scheduled, evaluated, dispatched, provider-accepted), plus event source, expiry reason and the stable dedupe key. Delivery history exposes these fields; aggregate push health is derived from real ledger totals and a whole-ledger SQL average. Provider acceptance is reported as acceptance only — never as a device display receipt." },
+      { kind: "Technical", text: "EXPAND-ONLY migration: the new lifecycle columns are nullable and existing history is untouched. The 2.10.2 migration MUST be applied before the 2.10.2 api/worker start (both fail fast with an actionable error otherwise); docker-compose.unraid.yml enforces this via the one-shot migrate service. The deadline schedule itself lives in the existing NotificationState.systemState JSON column and needs no migration." },
+    ],
+  },
+  {
+    version: "2.10.1",
+    current: false,
     summary:
       "A reliability patch for Proactive Alerts and Web Push. New alert pushes could be permanently starved by older ones, and stale pushes could arrive hours after the fact. This release adds a persistent push cursor, a central wire-level TTL/urgency policy, honest expiry for late deliveries, stable cooldown episodes, and push health on Sync Status. No new triggers, no schema migration, no new environment variables.",
     changes: [

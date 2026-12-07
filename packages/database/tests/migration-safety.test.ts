@@ -112,6 +112,39 @@ describe("migration upgrade safety (roadmap #5)", () => {
     }
   });
 
+  it("2.10.2 lifecycle migration is plain CREATE INDEX with HONEST lock wording", () => {
+    const name = "20261207120000_notification_event_lifecycle";
+    expect(all).toContain(name);
+    const sql = migrationSql(name);
+    // No destructive statement, no CONCURRENTLY (Prisma wraps migrations in a
+    // transaction, where CONCURRENTLY is illegal). A plain CREATE INDEX takes
+    // a SHARE lock and briefly blocks writes — the comment must say so.
+    expect(sql).not.toMatch(/CREATE\s+INDEX\s+CONCURRENTLY/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS/);
+    expect(sql).toMatch(/SHARE/i);
+    // The ORIGINAL misleading claim was "non-blocking on PostgreSQL". The
+    // corrected comment must explicitly deny it and warn about the window.
+    expect(sql).not.toMatch(/non-blocking on PostgreSQL/i);
+    expect(sql).toMatch(/is NOT non-blocking/i);
+    expect(sql).toMatch(/LOW-TRAFFIC/i);
+    // It backs the diagnostics aggregate, NOT a deadline scan.
+    expect(sql).toMatch(/diagnostic/i);
+  });
+
+  describe("startup schema compatibility guard (B4/F4)", () => {
+    const dbUrl = process.env.TEST_DATABASE_URL ?? "";
+    const suite = dbUrl ? describe : describe.skip;
+
+    suite("against the migrated throwaway database", () => {
+      it("checkNotificationLifecycleSchema() reports all 8 required columns present", async () => {
+        const { checkNotificationLifecycleSchema } = await import("../src/schema-compat.js");
+        const result = await checkNotificationLifecycleSchema();
+        expect(result.ok).toBe(true);
+        expect(result.missing).toEqual([]);
+      });
+    });
+  });
+
   describe("live deploy check (TEST_DATABASE_URL)", () => {
     const dbUrl = process.env.TEST_DATABASE_URL ?? "";
     const suite = dbUrl ? describe : describe.skip;

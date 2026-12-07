@@ -72,6 +72,9 @@ export interface NotificationTypeMeta {
   provenance: "exact" | "derived" | "estimated" | "inferred";
   /** Inline configuration fields this type supports (see TypeConfig). */
   config: Array<"nearFullThreshold" | "cashThreshold" | "networthThreshold" | "summaryTimeMin" | "ocSoonMinutes" | "travelPreMin">;
+  /** 2.10.2: retired type kept only so existing stored preferences still
+   *  resolve. Deprecated types are hidden from Settings and never emitted. */
+  deprecated?: boolean;
 }
 
 /**
@@ -125,14 +128,41 @@ const CANONICAL_NOTIFICATION_TYPES: NotificationTypeMeta[] = [
   },
   /* ---- Travel & timers (live-state transitions — exact) ------------------- */
   {
-    id: "travel_arrival", label: "Travel landed", group: "timers", defaultEnabled: true,
-    description: "Your trip landed and you can act. Fires once per trip.",
+    id: "travel_landed", label: "Actual landing", group: "timers", defaultEnabled: true,
+    description: "Your flight has landed. Fires once per flight, separately from the pre-landing warnings.",
     urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 6 * 3600,
     requires: "canReadUserTravel", clickPath: "/travel", provenance: "exact", config: [],
   },
   {
-    id: "travel_landing_soon", label: "Travel landing soon", group: "timers", defaultEnabled: false,
-    description: "A heads-up push shortly before your flight lands (threshold configurable in Heads-up thresholds below).",
+    id: "travel_landing_10m", label: "Landing in 10 minutes", group: "timers", defaultEnabled: false,
+    description: "A heads-up 10 minutes before your flight lands. Scheduled against the observed landing time.",
+    urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 1 * 3600,
+    requires: "canReadUserTravel", clickPath: "/today", provenance: "exact", config: [],
+  },
+  {
+    id: "travel_landing_5m", label: "Landing in 5 minutes", group: "timers", defaultEnabled: false,
+    description: "A heads-up 5 minutes before your flight lands. Scheduled against the observed landing time.",
+    urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 1 * 3600,
+    requires: "canReadUserTravel", clickPath: "/today", provenance: "exact", config: [],
+  },
+  {
+    id: "travel_landing_2m", label: "Landing in 2 minutes", group: "timers", defaultEnabled: true,
+    description: "A heads-up 2 minutes before your flight lands. Scheduled against the observed landing time, never blocked by a general polling throttle.",
+    urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 1 * 3600,
+    requires: "canReadUserTravel", clickPath: "/today", provenance: "exact", config: [],
+  },
+  /* `travel_arrival` is retained as a legacy id: existing preferences and
+     historical NotificationEvent rows use it. The canonical engine now emits
+     `travel_landed`; both resolve to the same composition. */
+  {
+    id: "travel_arrival", label: "Travel landed", group: "timers", defaultEnabled: false, deprecated: true,
+    description: "Legacy landing type — superseded by Actual landing.",
+    urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 6 * 3600,
+    requires: "canReadUserTravel", clickPath: "/travel", provenance: "exact", config: [],
+  },
+  {
+    id: "travel_landing_soon", label: "Travel landing soon", group: "timers", defaultEnabled: false, deprecated: true,
+    description: "Legacy single-threshold heads-up — superseded by the independent 10/5/2-minute warnings.",
     urgency: "time_sensitive", quietHours: "defer", maxDeferralAgeSeconds: 1 * 3600,
     requires: "canReadUserTravel", clickPath: "/today", provenance: "exact", config: ["travelPreMin"],
   },
@@ -290,7 +320,30 @@ const ALERT_NOTIFICATION_TYPES: NotificationTypeMeta[] = ALERT_TRIGGERS.map((t) 
   config: [],
 }));
 
-export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [...CANONICAL_NOTIFICATION_TYPES, ...ALERT_NOTIFICATION_TYPES];
+/**
+ * 2.10.2: per-kind cooldown push types generated from the single
+ * `cooldown_ready` alert trigger. The alert evaluator preserves the kind in
+ * `AlertDelivery.payload.cooldownKind`; the push bridge maps it here so the
+ * title, body, preference toggle and dedupe remain distinct end-to-end.
+ * The generic `alert_cooldown_ready` type remains for legacy rows whose
+ * payload predates 2.10.2.
+ */
+const COOLDOWN_ALERT_PUSH_TYPES: NotificationTypeMeta[] = (["drug", "medical", "booster"] as const).map((kind) => ({
+  id: `alert_cooldown_ready_${kind}`,
+  label: `${kind === "drug" ? "Drug" : kind === "medical" ? "Medical" : "Booster"} cooldown ready (alert)`,
+  description: `A Proactive Alert fired because your ${kind} cooldown finished.`,
+  group: "alerts",
+  defaultEnabled: true,
+  urgency: "time_sensitive",
+  quietHours: "defer",
+  maxDeferralAgeSeconds: 24 * 3600,
+  requires: null,
+  clickPath: "/alerts",
+  provenance: "exact",
+  config: [],
+}));
+
+export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [...CANONICAL_NOTIFICATION_TYPES, ...ALERT_NOTIFICATION_TYPES, ...COOLDOWN_ALERT_PUSH_TYPES];
 export const NOTIFICATION_TYPE_IDS = NOTIFICATION_TYPES.map((t) => t.id) as [string, ...string[]];
 
 export function notificationType(id: string): NotificationTypeMeta | undefined {
@@ -345,6 +398,9 @@ export interface PushDeliveryOptions {
  */
 export const ACTIONABLE_PUSH_TYPES = [
   "cooldown_ready",
+  "alert_cooldown_ready_drug",
+  "alert_cooldown_ready_medical",
+  "alert_cooldown_ready_booster",
   "oc_ready",
   "travel_landed",
   "bank_matured",
@@ -352,6 +408,9 @@ export const ACTIONABLE_PUSH_TYPES = [
   "medical_cooldown",
   "booster_cooldown",
   "travel_arrival",
+  "travel_landing_10m",
+  "travel_landing_5m",
+  "travel_landing_2m",
   "hospital_release",
   "jail_release",
   "oc_ready_soon",
@@ -439,7 +498,11 @@ export const DEFAULT_TYPE_TOGGLES: Record<string, boolean> = Object.fromEntries(
  * `attention` was a dead toggle (no producer ever emitted it) and drops.
  */
 const LEGACY_TOGGLE_MAP: Record<string, string[]> = {
-  travel: ["travel_arrival"],
+  // F6 fix (2.10.2): the legacy `travel` key meant "ALL travel pushes". It
+  // must also fan out to the three new pre-landing warning ids, otherwise a
+  // user who stored `{ travel: false }` in 2.10.1 silently inherits the
+  // default-ON T-2 warning they explicitly opted out of.
+  travel: ["travel_arrival", "travel_landed", "travel_landing_10m", "travel_landing_5m", "travel_landing_2m"],
   hospital_jail: ["hospital_release", "jail_release"],
   cooldowns: ["drug_cooldown", "medical_cooldown", "booster_cooldown"],
   education: ["education_complete"],
@@ -677,9 +740,31 @@ export const DELIVERY_STATUSES = [
 ] as const;
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
-/** Event-level lifecycle (one logical event per profile, not per device). */
+/**
+ * Event-level lifecycle (one logical event per profile, not per device).
+ * These are the states actually PERSISTED in `NotificationEvent.status`.
+ * Provider acceptance is recorded in `providerAcceptedAt`, NOT as a status —
+ * a push service accepting a message never proves device presentation.
+ */
 export const NOTIFICATION_EVENT_STATUSES = ["pending", "deferred", "delivered", "failed", "suppressed", "expired"] as const;
 export type NotificationEventStatus = (typeof NOTIFICATION_EVENT_STATUSES)[number];
+
+/**
+ * 2.10.2 conceptual lifecycle vocabulary, used in diagnostics and docs.
+ * `Detected → Scheduled → Due → Dispatched → Accepted / Failed / Expired`,
+ * with `Deferred`, `Suppressed`, `Cancelled`, `Duplicate` and
+ * `Invalid subscription` as explicit outcomes. Not every conceptual state is
+ * a separate DB row: detection/scheduling/dispatch are recorded as nullable
+ * timestamps on the event, deadline cancellation as a machine outcome in the
+ * persisted schedule, and a duplicate as `ingest()`'s `"duplicate"` result
+ * (no second row, by the unique `(userId, dedupeKey)` constraint).
+ */
+export const NOTIFICATION_LIFECYCLE_STATES = [
+  "detected", "scheduled", "due", "deferred", "dispatched", "accepted",
+  "delivered", "failed", "expired", "suppressed", "cancelled", "duplicate",
+  "invalid_subscription",
+] as const;
+export type NotificationLifecycleState = (typeof NOTIFICATION_LIFECYCLE_STATES)[number];
 
 /* -------------------------------------------------------------------------- */
 /* Attention classifier (timeline titles → drafts)                             */
@@ -884,6 +969,15 @@ export interface LiveTimerState {
   cooldownMedicalEndsAt?: number | null;
   cooldownBoosterEndsAt?: number | null;
   travelLandsAt?: number | null;
+  /**
+   * 2.10.2 (F13 fix): whether the travel selection was actually present in
+   * the Torn response. A partial / permission-limited response has NO travel
+   * data; `travelLandsAt: null` from such a response means "NOT OBSERVED",
+   * not "the flight landed". Consumers must not emit `travel_landed` or cancel
+   * deadlines when this is false. Undefined is treated as observed for
+   * backwards compatibility with hand-built fixtures.
+   */
+  travelObserved?: boolean;
   hospitalizedUntil?: number | null;
   jailedUntil?: number | null;
   educationEndsAt?: number | null;
@@ -892,8 +986,11 @@ export interface LiveTimerState {
   nerveFullAt?: number | null;
 }
 
+/** Numeric timer keys only — `travelObserved` is metadata, never a rule. */
+type TimerKey = Exclude<keyof LiveTimerState, "travelObserved">;
+
 interface TimerRule {
-  key: keyof LiveTimerState;
+  key: TimerKey;
   type: string;
   label: string;
   readyLabel: string;
@@ -906,15 +1003,20 @@ interface TimerRule {
  *  bars-snapshot producer (fresh 5-minute snapshots + explicit re-arm
  *  hysteresis). Nerve stays on this live-timer path: one notification path
  *  per bar, never both. */
+/**
+ * 2.10.2: copy comes from the central composition module so the exact same
+ * title/body reaches push, the delivery ledger and the diagnostics view.
+ * `travel_arrival` is a legacy id: the engine now emits `travel_landed`.
+ */
 export const TIMER_RULES: TimerRule[] = [
-  { key: "travelLandsAt", type: "travel_arrival", label: "Travel landed", readyLabel: "Travel landed — welcome home." },
-  { key: "hospitalizedUntil", type: "hospital_release", label: "Hospital", readyLabel: "You have been released from hospital." },
-  { key: "jailedUntil", type: "jail_release", label: "Jail", readyLabel: "You have been released from jail." },
-  { key: "cooldownDrugEndsAt", type: "drug_cooldown", label: "Drug cooldown", readyLabel: "Your drug cooldown is ready." },
-  { key: "cooldownMedicalEndsAt", type: "medical_cooldown", label: "Medical cooldown", readyLabel: "Your medical cooldown is ready." },
-  { key: "cooldownBoosterEndsAt", type: "booster_cooldown", label: "Booster cooldown", readyLabel: "Your booster cooldown is ready." },
-  { key: "educationEndsAt", type: "education_complete", label: "Education", readyLabel: "Your education course has completed." },
-  { key: "bankMaturesAt", type: "bank_matured", label: "Bank investment", readyLabel: "Your bank investment has matured.", clickPath: "/money" },
+  { key: "travelLandsAt", type: "travel_landed", label: "You have landed", readyLabel: "Your flight has landed. You can act again." },
+  { key: "hospitalizedUntil", type: "hospital_release", label: "Hospital release", readyLabel: "You have been released from hospital." },
+  { key: "jailedUntil", type: "jail_release", label: "Jail release", readyLabel: "You have been released from jail." },
+  { key: "cooldownDrugEndsAt", type: "drug_cooldown", label: "Drug cooldown ready", readyLabel: "Your drug cooldown has finished. You can use drugs again." },
+  { key: "cooldownMedicalEndsAt", type: "medical_cooldown", label: "Medical cooldown ready", readyLabel: "Your medical cooldown has finished. You can use medical items again." },
+  { key: "cooldownBoosterEndsAt", type: "booster_cooldown", label: "Booster cooldown ready", readyLabel: "Your booster cooldown has finished. You can use boosters again." },
+  { key: "educationEndsAt", type: "education_complete", label: "Education completed", readyLabel: "Your education course has completed." },
+  { key: "bankMaturesAt", type: "bank_matured", label: "Bank investment matured", readyLabel: "Your bank investment has matured.", clickPath: "/money" },
   { key: "nerveFullAt", type: "nerve_full", label: "Nerve full", readyLabel: "Your nerve is full." },
 ];
 
@@ -934,11 +1036,24 @@ export interface TimerTransitionEvent {
  * ledger can dedupe restarts and re-evaluations. Also returns the soonest
  * active end (+grace) so callers sleep until something can change.
  */
+/**
+ * 2.10.2: `occurrences` is an OPTIONAL persisted map (rule.key → stable
+ * episode id). `fetchLiveTimers` reconstructs each end as `now + remaining`,
+ * so the raw end drifts by fetch latency. When the caller supplies the map,
+ * the STABLE id (recorded while the timer was active) is used for the dedupe
+ * key instead of the drifting reconstruction. The map is updated by
+ * `trackTimerOccurrences()` below and persisted by the engine.
+ *
+ * Without the map (legacy callers / pure tests) behavior is unchanged: the
+ * key falls back to `prevEnd`, which the NotificationEvent unique constraint
+ * still dedupes for a single observation.
+ */
 export function diffTimerTransitions(
   previous: LiveTimerState | null,
   current: LiveTimerState,
   nowSec: number,
-  graceSeconds = 45
+  graceSeconds = 45,
+  occurrences?: Record<string, number> | null
 ): { events: TimerTransitionEvent[]; nextEligibleAt: number | null } {
   const events: TimerTransitionEvent[] = [];
   let nextEligibleAt: number | null = null;
@@ -947,12 +1062,14 @@ export function diffTimerTransitions(
     const curEnd = current[rule.key] ?? null;
     if (prevEnd !== null && curEnd === null && prevEnd <= nowSec + graceSeconds) {
       const meta = notificationType(rule.type);
+      const stable = occurrences?.[rule.key];
+      const identity = typeof stable === "number" && Number.isFinite(stable) ? stable : prevEnd;
       events.push({
         type: rule.type,
         urgency: meta?.urgency ?? "time_sensitive",
         title: rule.label,
         body: rule.readyLabel,
-        eventKey: `${rule.key}:ended:${prevEnd}`,
+        eventKey: `${rule.key}:ended:${identity}`,
         clickPath: rule.clickPath ?? meta?.clickPath ?? "/today",
       });
     }
@@ -962,6 +1079,34 @@ export function diffTimerTransitions(
     }
   }
   return { events, nextEligibleAt };
+}
+
+/**
+ * Maintain stable per-timer episode ids from a fresh observation.
+ *
+ * An id is OPENED the first time a timer is observed active and KEPT while it
+ * stays active (so a reconstructed end drifting by a few seconds cannot mint a
+ * second episode). It is CLOSED when the timer is no longer active, so the
+ * next cooldown of the same kind opens a genuinely new episode. Seeding from
+ * an existing active timer keeps in-flight episodes stable across upgrades
+ * and worker restarts.
+ */
+export function trackTimerOccurrences(
+  previous: Record<string, number> | null | undefined,
+  current: LiveTimerState,
+  nowSec: number
+): Record<string, number> {
+  const next: Record<string, number> = { ...(previous ?? {}) };
+  for (const rule of TIMER_RULES) {
+    const end = current[rule.key] ?? null;
+    const active = typeof end === "number" && end > nowSec;
+    if (active) {
+      if (next[rule.key] === undefined) next[rule.key] = end!;
+    } else {
+      delete next[rule.key];
+    }
+  }
+  return next;
 }
 
 /* -------------------------------------------------------------------------- */

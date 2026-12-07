@@ -1,4 +1,6 @@
 export * from "./client.js";
+export { checkNotificationLifecycleSchema, assertNotificationLifecycleSchema } from "./schema-compat.js";
+export type { SchemaCompatResult } from "./schema-compat.js";
 export * from "./security/encryption.js";
 export * from "./normalizers/extract.js";
 export * from "./normalizers/logs.js";

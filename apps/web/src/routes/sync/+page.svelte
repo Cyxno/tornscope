@@ -34,6 +34,36 @@
   /** Operational states where the safe "Retry now" action makes sense. */
   const RETRYABLE_STATES = new Set(["retrying", "failed", "degraded", "delayed"]);
 
+  /**
+   * 2.10.2 (B4/F4 fix): the API response is cast without a runtime zod parse,
+   * so a 2.10.2 web build may briefly receive a 2.10.1 payload with only the
+   * original 8 `pushHealth` fields. Normalize EVERY new field to a safe
+   * default here; the page must never dereference an absent field directly.
+   */
+  const push = $derived.by(() => {
+    const raw = health?.pushHealth;
+    return {
+      pendingCount: raw?.pendingCount ?? 0,
+      deferredCount: raw?.deferredCount ?? 0,
+      failedCount: raw?.failedCount ?? 0,
+      lastError: raw?.lastError ?? null,
+      lastDeviceError: raw?.lastDeviceError ?? null,
+      lastSuccessAt: raw?.lastSuccessAt ?? null,
+      oldestPendingAt: raw?.oldestPendingAt ?? null,
+      detectedCount: raw?.detectedCount ?? 0,
+      dispatchedCount: raw?.dispatchedCount ?? 0,
+      acceptedCount: raw?.acceptedCount ?? 0,
+      expiredCount: raw?.expiredCount ?? 0,
+      suppressedCount: raw?.suppressedCount ?? 0,
+      failureCategories: raw?.failureCategories ?? [],
+      avgSchedulingDelaySec: raw?.avgSchedulingDelaySec ?? null,
+      lastProviderAcceptedAt: raw?.lastProviderAcceptedAt ?? null,
+      scheduledDeadlines: raw?.scheduledDeadlines ?? 0,
+      nextDeadlineAt: raw?.nextDeadlineAt ?? null,
+      deliveryConfirmation: raw?.deliveryConfirmation ?? null,
+    };
+  });
+
   function toggleSet(set: Set<string>, key: string): Set<string> {
     const next = new Set(set);
     if (next.has(key)) next.delete(key);
@@ -372,33 +402,68 @@
     <section class="section-rule" aria-label="Web Push health">
       <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 class="text-[13px] font-medium text-fg">Web Push</h2>
-        <span class="text-[11px] {health.pushHealth.failedCount > 0 ? 'text-negative' : 'text-fg-faint'}">
-          {health.pushHealth.failedCount > 0 ? "Needs attention" : "Delivery healthy"}
+        <span class="text-[11px] {push.failedCount > 0 ? 'text-negative' : 'text-fg-faint'}">
+          {push.failedCount > 0 ? "Needs attention" : "Delivery healthy"}
         </span>
       </div>
       <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <span class="text-fg-muted">
-          <span class="tnum font-medium">{health.pushHealth.pendingCount}</span> waiting
+          <span class="tnum font-medium">{push.pendingCount}</span> waiting
         </span>
         <span class="text-fg-muted">
-          <span class="tnum font-medium">{health.pushHealth.deferredCount}</span> deferred (quiet hours)
+          <span class="tnum font-medium">{push.deferredCount}</span> deferred (quiet hours)
         </span>
-        <span class={health.pushHealth.failedCount > 0 ? "text-negative" : "text-fg-muted"}>
-          <span class="tnum font-medium">{health.pushHealth.failedCount}</span> failed
+        <span class={push.failedCount > 0 ? "text-negative" : "text-fg-muted"}>
+          <span class="tnum font-medium">{push.failedCount}</span> failed
         </span>
         <span class="text-fg-faint">
-          Last push: {health.pushHealth.lastSuccessAt !== null ? formatRelative(health.pushHealth.lastSuccessAt) : "—"}
+          Last push: {push.lastSuccessAt !== null ? formatRelative(push.lastSuccessAt) : "—"}
         </span>
       </p>
-      {#if health.pushHealth.lastError !== null || health.pushHealth.lastDeviceError !== null || health.pushHealth.oldestPendingAt !== null}
+      <!-- 2.10.2 aggregate lifecycle diagnostics. Every number is a real
+           count over this profile's own notification rows; absent fields from
+           an older API render as 0 / empty, never as `undefined` or a crash. -->
+      <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.detectedCount}</span> detected</span>
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.dispatchedCount}</span> dispatched</span>
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.acceptedCount}</span> provider-accepted</span>
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.expiredCount}</span> expired</span>
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.suppressedCount}</span> suppressed</span>
+        <span class="text-fg-muted"><span class="tnum font-medium">{push.scheduledDeadlines}</span> armed deadlines</span>
+      </p>
+      <p class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-faint">
+        {#if push.avgSchedulingDelaySec !== null}
+          <span>Avg scheduling delay: {push.avgSchedulingDelaySec}s</span>
+        {/if}
+        {#if push.nextDeadlineAt !== null}
+          <span>Next deadline: {formatRelative(push.nextDeadlineAt)}</span>
+        {/if}
+        {#if push.lastProviderAcceptedAt !== null}
+          <span>Last provider acceptance: {formatRelative(push.lastProviderAcceptedAt)}</span>
+        {/if}
+      </p>
+      {#if push.failureCategories.length > 0}
+        <p class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fg-faint">
+          <span class="font-medium">Failure categories:</span>
+          {#each push.failureCategories as cat (cat.reason)}
+            <span>{cat.reason} ×{cat.count}</span>
+          {/each}
+        </p>
+      {/if}
+      <p class="mt-1 text-[11px] text-fg-faint">
+        {push.deliveryConfirmation === "provider-acceptance-only"
+          ? "Provider acceptance is not a display receipt — TornScope cannot observe whether a device showed the notification."
+          : "Delivery confirmation is reported by the server as provider acceptance only; device display cannot be observed."}
+      </p>
+      {#if push.lastError !== null || push.lastDeviceError !== null || push.oldestPendingAt !== null}
         <p class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-faint">
-          {#if health.pushHealth.lastError !== null}
-            <span>Last error: {health.pushHealth.lastError}</span>
-          {:else if health.pushHealth.lastDeviceError !== null}
-            <span>Last error: {health.pushHealth.lastDeviceError}</span>
+          {#if push.lastError !== null}
+            <span>Last error: {push.lastError}</span>
+          {:else if push.lastDeviceError !== null}
+            <span>Last error: {push.lastDeviceError}</span>
           {/if}
-          {#if health.pushHealth.oldestPendingAt !== null}
-            <span>Oldest unfinished: {formatRelative(health.pushHealth.oldestPendingAt)}</span>
+          {#if push.oldestPendingAt !== null}
+            <span>Oldest unfinished: {formatRelative(push.oldestPendingAt)}</span>
           {/if}
         </p>
       {/if}

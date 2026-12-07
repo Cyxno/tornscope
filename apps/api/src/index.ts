@@ -1,12 +1,17 @@
 import { buildServer } from "./server.js";
 import { env, logger, validateVapidConfig } from "./env.js";
 import { getApiContext } from "./context.js";
+import { assertNotificationLifecycleSchema } from "@tornscope/database";
 
 /** API entry point. */
 async function main(): Promise<void> {
   if (!env.databaseUrl) {
     throw new Error("DATABASE_URL is required");
   }
+  // 2.10.2 (B4/F4): the history endpoint reads the new lifecycle columns.
+  // Refuse to serve against an un-migrated database instead of failing on
+  // the first user request with an opaque Prisma error.
+  await assertNotificationLifecycleSchema();
   // Validate the encryption master key at boot (fail fast).
   getApiContext();
   // Push configuration: shape problems warn loudly here instead of

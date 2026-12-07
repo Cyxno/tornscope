@@ -17,7 +17,7 @@ notification behavior is configured. Each entry declares:
 |---|---|
 | `id` | Stable id; the key stored in the user's preference toggles |
 | `label` / `description` | Settings copy — every toggle explains itself |
-| `group` | Settings grouping (Torn activity / Travel & timers / Energy & nerve / Account & progression / Economy / System) |
+| `group` | Settings grouping (Torn activity / Travel & timers / Energy & nerve / Account & progression / Economy / System / Proactive alerts) — 7 groups in `NOTIFICATION_GROUPS` |
 | `defaultEnabled` | Toggle default (noisy or inference-adjacent types default OFF) |
 | `urgency` | `critical` / `time_sensitive` / `normal` / `low` (see §3) |
 | `quietHours` | `defer` or `suppress` during quiet hours (see §4) |
@@ -40,15 +40,27 @@ dropped (no producer ever emitted it).
 from real stored Torn titles.
 
 **Travel & timers** (exact, live-state transitions from one bounded Torn
-`/user` fetch): `travel_arrival`, `hospital_release`, `jail_release`,
-`drug_cooldown`, `medical_cooldown`, `booster_cooldown`,
-`education_complete`, `bank_matured`, `nerve_full`.
+`/user` fetch): `travel_landed` (actual landing), `travel_landing_10m`,
+`travel_landing_5m`, `travel_landing_2m` (independent pre-landing warnings —
+see §2a), `hospital_release`, `jail_release`, `drug_cooldown`,
+`medical_cooldown`, `booster_cooldown` (three independent cooldowns — see
+§2b), `education_complete`, `nerve_full`, and `oc_ready_soon` (OC almost ready
+within your chosen window). `bank_matured` belongs to **Account & progression**,
+not this group.
+
+`travel_arrival` and `travel_landing_soon` are **retired/deprecated** ids: they
+remain in the registry so existing stored preferences and historical
+`NotificationEvent` rows still resolve, but they are hidden from Settings and
+are never emitted by the canonical engine (see §2a).
 
 The browser-local heads-up cues (Overview, thresholds in Settings →
 Notifications) project from the cockpit snapshot's cached timestamps (2.0.7):
 a landing T-2m cue fires without any Torn call, so a rate-limited upstream
-never silences the warning layer. Push notifications (this document's
-delivery path) are unchanged.
+never silences the warning layer. In 2.10.2 `travelPreMin` and the other
+heads-up threshold selects drive **ONLY these on-screen cockpit cues** — the
+push warnings are the independent T-10 / T-5 / T-2 toggles above and their
+persisted deadline schedule. The legacy `travel_landing_soon` single-threshold
+pre-alert is retained for compatibility only.
 
 **Energy & nerve** (exact, from fresh 5-minute `BarsSnapshot` data):
 `energy_full`, `energy_near_full` (configurable `nearFullThreshold`).
@@ -62,14 +74,19 @@ Stale snapshots (> `BARS_MAX_AGE_SECONDS` = 15 min) never drive alerts.
 `summaryTimeMin`, once per LOCAL day), `progression_milestone` (threshold
 crossings with honest crossing windows — "passed 10M between 18:00 and
 19:00" — permanently deduped by `progression:<stat>:<threshold>`),
-`level_up` (once per level identity), `bank_matured`.
+`level_up` (once per level identity), `goal_achieved` (a goal reached its
+target, once per goal ever), `goal_milestone` (a goal crossed 50% / 75% /
+90% of its target, once per milestone ever), `bank_matured` (city-bank
+investment reached its maturity date).
 
 **Economy** (default OFF — thresholds, never spam): `major_cash_movement`
 (configurable `cashThreshold`; per-event dedupe `cash:<source>:<sourceRef>`;
 item-sale categories are worded as **asset sales — a conversion, not
 earnings**), `networth_movement` (configurable `networthThreshold`; official
 snapshot delta, explicitly **not a profit figure**; deltas across gaps > 48h
-update the cursor silently instead of alarming).
+update the cursor silently instead of alarming), `significant_insight` (one
+high-confidence insight per day at most — only findings that clear the
+significance gates).
 
 **System**: `sync_degraded` (a resource needs ≥ `SYNC_DEGRADED_MIN_ERRORS`
 consecutive failed runs; multiple failures coalesce into ONE grouped
@@ -93,6 +110,94 @@ a backlog of older alerts can never starve a new one; on upgrade it seeds at
 `now()` and replays no history. See [ALERTS.md](ALERTS.md) for trigger
 semantics, stable cooldown occurrence ids, episode rules and the deferred
 quiet-hours delivery record.
+
+### 2a. Deadline-aware travel warnings (2.10.2)
+
+Before 2.10.2 a travel heads-up was evaluated only when a generic 120 s
+notification tick happened to run while the flight was inside its T-N window,
+so a T-2 warning could be skipped entirely, and nothing about a future
+warning survived a worker restart. The 2.10.2 scheduler
+(`packages/shared/src/deadline-scheduler.ts`, `reconcileTravelDeadlines`) makes
+these warnings **persisted deadlines** rather than polling accidents.
+
+| Fact | Behavior |
+| --- | --- |
+| Persisted state | `NotificationState.systemState.travelDeadlines` (`TRAVEL_SCHEDULE_KEY`), a versioned JSON slice in the existing column — no new table |
+| Desired delivery | `landsAt − N minutes` (`travelDeadlineAt`) for each enabled threshold |
+| Independent toggles & defaults | T-10 `travel_landing_10m` **off**, T-5 `travel_landing_5m` **off**, T-2 `travel_landing_2m` **on**, actual landing `travel_landed` **on** |
+| Stable identity | `travel:<landsAt>:T-<minutes>` — also the `NotificationEvent` dedupe key |
+| Bounded polling | `MIN_POLL_SECONDS = 20`, `MAX_POLL_SECONDS = 600` (`boundedNextWake`); never relies exclusively on in-memory timers |
+| Due deadlines | `hasDueTravelDeadline()` is a DB-only check that forces an evaluation tick even inside the 120 s throttle — no extra Torn call |
+| API failure | observation `null` keeps the previous schedule untouched: no landing fabricated, no warning cancelled, no 600 s deadline-blind blackout |
+| Flight change / cancel | a changed `landsAt` invalidates all pending deadlines (`flight_changed`); a cancelled flight invalidates them (`flight_cancelled`); disabled toggles cancel them (`threshold_disabled`) |
+| Missed deadlines | cancel as `expired` and **never deliver late** — a "lands in 2 minutes" push after landing would be a lie. Each warning's usefulness window is bounded by `travelLateToleranceSeconds()` (`max(90 s, min(half the advertised window, 120 s))` — one 60 s scheduler tick plus jitter, capped at 2 minutes) and **never past landing** |
+| Actual landing | **never scheduled in advance**: emitted only when a fresh `/user` observation confirms the flight is no longer in progress, with its own identity, so a warning and the landing event cannot collide |
+| Worker restart | the schedule is persisted, so a due deadline is delivered on the first tick after recovery; the unique `(userId, dedupeKey)` constraint prevents duplicates |
+| Destination-identity limitation | the `/user` selection exposes no destination id, so a changed landing timestamp is the flight-change signal; a destination change leaving `landsAt` unchanged cannot be distinguished and deliberately produces no duplicate |
+
+Multiple thresholds crossed in one evaluation window all become due; each is
+composed centrally (composeTravelWarning) and ingested independently.
+
+### 2b. Cooldowns and the drug identity rule (2.10.2)
+
+`drug_cooldown`, `medical_cooldown`, `booster_cooldown` are **three independent
+registry types, three independent toggles, three independent dedupe identities
+and three distinct titles/bodies** end to end: "Drug cooldown ready" /
+"Medical cooldown ready" / "Booster cooldown ready", each with its own body.
+Copy comes from the shared composition module
+(`packages/shared/src/notification-compose.ts`), used by both the canonical
+engine and the Proactive Alerts engine. A `cooldown_ready` Proactive Alert
+carries `AlertDelivery.payload.cooldownKind`; the push bridge
+(`evaluateAlertDeliveriesForPush`) maps it to one of
+`alert_cooldown_ready_drug` / `_medical` / `_booster` (`COOLDOWN_ALERT_PUSH_TYPES`),
+so the kind survives push ingestion, the title, the preference toggle and the
+dedupe. Legacy rows without a payload fall back to the generic (still honest)
+`alert_cooldown_ready` type. A failure in one cooldown never suppresses
+another: each event is ingested independently and deduped per event.
+
+**Drug identity rule.** Torn's drug cooldown is a general cooldown; it does not
+identify which drug will be used next. The `/user` cooldowns selection exposes
+only a remaining-seconds value. Stored item history can contain a last-used
+drug's item id, but that is a historical fact, not a prediction of the next
+use. Therefore the always-safe generic wording
+"Drug cooldown ready" / "Your drug cooldown has finished. You can use drugs
+again." is shipped. A specific drug name is **never** hardcoded, inferred from
+the existence of a cooldown, or guessed from gameplay behavior; there is no
+fragile hardcoded drug-name mapping. `composeDrugCooldown()` permits
+item-specific wording **only** when a caller supplies an explicitly
+`authoritative: true`, catalogued Torn item id plus its official catalog name —
+and **no caller in 2.10.2 does**, so unknown, missing, conflicting, inferred
+or estimated identity always falls back to generic wording.
+
+### 2c. Timer transitions and stable occurrence ids (2.10.2)
+
+`diffTimerTransitions()` (in `packages/shared/src/notifications.ts`) diffs the
+previous and current live-timer snapshots — `TIMER_RULES` now maps
+`travelLandsAt` to `travel_landed` — and returns `{ events, nextEligibleAt }`.
+
+**The ingest loop is restored.** Between 2.0.5 and 2.10.1 the canonical
+engine destructured `events` and **silently discarded them**: cooldown,
+release, education, bank, landing and nerve transitions were computed and
+then delivered to nothing. In 2.10.2 `evaluateTimerAndDeadlines()` iterates
+every event through the single canonical `ingest()` path. Each event's copy
+comes from the **central composition module**
+(`packages/shared/src/notification-compose.ts`, `composeNotification` /
+`composeTravelLanded` / `composeDrugCooldown`) so the same title and body
+reach push, the delivery ledger and diagnostics — no scattered per-rule
+strings. The actual landing uses its own stable identity and is distinct
+from any pre-landing warning.
+
+`fetchLiveTimers()` reconstructs each timer end as `now + remaining`, so the
+raw end drifts with fetch latency. `diffTimerTransitions()` now takes a 5th
+optional `occurrences` parameter and `trackTimerOccurrences()` maintains a
+stable per-timer id that is **opened** the first time a timer is observed
+active, **kept** while it stays active, and **retired** when it becomes
+ready. When supplied, the stable occurrence id is used for the dedupe key
+instead of the drifting reconstruction; the map is persisted in
+`NotificationState.systemState` and seeded from the first active observation,
+so in-flight episodes survive worker restarts and upgrades. Legacy callers
+without the map fall back to `prevEnd`, which the unique constraint still
+dedupes for a single observation.
 
 ### Intentionally omitted types
 
@@ -130,7 +235,7 @@ after it stopped being useful.
 
 | Class | Examples | `Urgency` header | `TTL` | `topic` |
 | --- | --- | --- | --- | --- |
-| Actionable / time-bound | `alert_cooldown_ready`, `alert_oc_ready`, `alert_travel_landed`, `alert_bank_matured`, `energy_full`, `travel_arrival` | `high` | 3600 s | `ts-<type>` |
+| Actionable / time-bound | `alert_cooldown_ready_drug` / `_medical` / `_booster`, `drug_cooldown` / `medical_cooldown` / `booster_cooldown`, `travel_landed`, `travel_landing_10m` / `_5m` / `_2m`, `alert_oc_ready`, `alert_travel_landed`, `alert_bank_matured`, `energy_full` (2.10.1 example `travel_arrival` survives as a retired id) | `high` | 3600 s | `ts-<type>` |
 | Informational / digest | `alert_bar_capped`, `mail`, `daily_summary_ready`, `significant_insight` | `normal` | 43200 s | `ts-<type>` |
 | Explicit test push | `POST /api/notifications/test` | `high` | 300 s | `ts-test` |
 
@@ -176,9 +281,14 @@ the delivery history, and the deferred count is shown on Sync Status
 - **Profile-level**: `NotificationEvent.userId + dedupeKey` is UNIQUE — the
   same logical event can never exist twice, no matter how many devices,
   ticks, restarts or re-evaluations occur. Keys are deterministic per type
-  (e.g. `travelLandsAt:ended:<end>`, `cash:<source>:<sourceRef>`,
-  `progression:<stat>:<threshold>`, `daily-summary:<localDate>`), never
-  message text.
+  (e.g. `travel:<landsAt>:T-<minutes>` for 2.10.2 deadline warnings,
+  `travel:landed:<landsAt>` for the actual landing,
+  `cash:<source>:<sourceRef>`, `progression:<stat>:<threshold>`,
+  `daily-summary:<localDate>`), never message text.
+  The `travelLandsAt:ended:<stable-occurrence-id>` form is an INTERNAL
+  timer-transition event key; the engine overrides it with the single
+  canonical `travel:landed:<landsAt>` dedupe key before persisting
+  (one landing format only, 2.10.2 F17 fix).
 - **Device-level**: `NotificationDelivery.subscriptionId + eventKey +
   notificationType` is UNIQUE — restarts and retries cannot double-push to
   one device.
@@ -207,12 +317,24 @@ Event statuses: `pending` → `deferred` / `delivered` / `failed` /
 `suppressed` / `expired`. Delivery statuses: `pending` → `sent` / `failed`
 (bounded retry) / `invalid_subscription`. "sent" means the push service
 **accepted** the payload — browser-level display is never claimed.
+`NotificationEvent` gained nullable 2.10.2 lifecycle columns
+(`detectedAt`, `scheduledAt`, `evaluatedAt`, `dispatchedAt`,
+`providerAcceptedAt`, `expiresAtReason`, `eventSource`) so detection,
+scheduling, dispatch and acceptance are distinct steps — a detected event is
+not automatically delivered, and an in-app record is not a successful push.
+
+**2.10.2 lifecycle states** (shown in delivery history):
+`Detected → Scheduled → Due → Dispatched → Accepted / Failed / Expired`, plus
+`Deferred`, `Suppressed`, `Cancelled`, `Duplicate` and `Invalid subscription`.
+Pre-2.10.2 rows read NULL on the new instants and the API omits those fields
+rather than fabricating a timeline.
 
 Machine reasons (`DELIVERY_REASONS`) with friendly labels
 (`DELIVERY_REASON_LABELS`): `quiet_hours`, `disabled_by_user`,
 `missing_capability`, `insufficient_confidence`, `duplicate`, `rate_limited`,
 `expired`, `demo_suppressed`, `invalid_subscription`, `device_disabled`,
-`stale_event`, `unsupported_browser`. A type disabled by the user records
+`stale_event`, `unsupported_browser`, `provider_rejected` (present since
+2.10.1 — the push service refused the delivery). A type disabled by the user records
 nothing (the user decided); every other non-delivery is recorded with its
 reason and is visible in Settings → Recent deliveries with a per-row
 disclosure (body, provenance, per-device outcomes).
@@ -274,10 +396,13 @@ Settings UI can be explored safely.
   (`TypeConfigSchema`-validated, merged over stored values).
 - `GET /api/notifications/history` — the 50 most recent logical events with
   per-device delivery outcomes (user-scoped).
-- `POST /api/notifications/subscribe` / `unsubscribe` /
-  `disable-device` — device lifecycle (rate-limited: 20/10min per IP).
+- `POST /api/notifications/subscribe` — device lifecycle, **20 / 10 min per
+  IP** (the only per-IP notification limiter; endpoint registration is the one
+  push action that writes a subscription row).
+- `POST /api/notifications/unsubscribe` / `disable-device` /
+  `preferences` — **30 / 10 min per user** (shared `notif-write` bucket).
 - `POST /api/notifications/test` — real pipeline, this device only,
-  5/min per user, labeled "TornScope test", recorded in the ledger.
+  **5 / min per user**, labeled "TornScope test", recorded in the ledger.
 - `GET /api/notifications/vapid-public-key` — browser subscription bootstrap.
 
 ## 12. Device model
@@ -300,8 +425,42 @@ arbitrary URL injection surface. There is deliberately no offline cache.
 
 Maintenance (daily, canonical scheduler/maintenance path) purges delivery
 ledger rows and revoked subscriptions after 30 days and logical events after
-90 days. Observability is aggregate-only: the worker logs a per-tick summary
-(users evaluated, failures); no private payload browsing exists anywhere.
+90 days. The worker logs a per-tick summary (users evaluated, failures); it
+never logs raw payloads, endpoint URLs, VAPID keys or webhook URLs — only
+endpoint hosts and machine error kinds. This is aggregate/worker logging, not
+a statement about the user's own data: the **owning user's own delivery
+history** (Settings → Recent deliveries, `GET /api/notifications/history`) is
+user-scoped and **does** show titles and bodies by design, with per-device
+outcomes.
+
+**2.10.2 observability.** Two layers, both derived from the caller's OWN rows:
+
+- **Event-level lifecycle timeline (delivery history).** Each entry now carries
+  nullable lifecycle instants — `detectedAtSec`, `scheduledAtSec`,
+  `evaluatedAtSec`, `dispatchedAtSec`, `providerAcceptedAtSec`, `eventSource`,
+  `expiresAtSec` — plus the stable `dedupeKey`, the machine-readable
+  `expiresAtReason`, and per-device `providerAcceptedAtSec`
+  (`NotificationHistoryResponseSchema`). Pre-2.10.2 rows have NULL / absent
+  lifecycle fields and are rendered as "not recorded", never fabricated.
+- **Aggregate `pushHealth` (Sync Status → Web Push, `GET /api/sync/health`).**
+  Extended in 2.10.2 beyond the 2.10.1 waiting/deferred/failed counts with
+  real `groupBy` totals and a real SQL `AVG` over the WHOLE ledger:
+  `detectedCount` (events with a recorded detection instant),
+  `dispatchedCount` (events with a recorded dispatch instant),
+  `acceptedCount` (events with provider acceptance), `expiredCount`,
+  `suppressedCount`, `failureCategories` (reason + count),
+  `avgSchedulingDelaySec`, `lastProviderAcceptedAt`, `scheduledDeadlines`
+  (armed FUTURE warnings) and `nextDeadlineAt`. All 11 new fields are
+  OPTIONAL for deploy-order tolerance: a 2.10.2 web build talking to a
+  2.10.1 API defaults them to 0 / empty / null instead of crashing.
+  No BullMQ/Redis reads, no infrastructure topology in a user-facing payload.
+
+**Honest delivery reporting.** Application detection, application dispatch,
+provider acceptance and actual device presentation are kept strictly
+separate. The payload carries
+`deliveryConfirmation: "provider-acceptance-only"` — TornScope does **not**
+claim that any device displayed a notification. Provider acceptance is not a
+display receipt; Web Push has no read receipts.
 
 ## 15. Known limitations
 
@@ -310,9 +469,20 @@ ledger rows and revoked subscriptions after 30 days and logical events after
 - Rate limiting is in-memory per process (single-node deployment); the
   documented horizontal-scaling caveat applies.
 - The worker evaluates stored data at most every 120s — "energy full" can
-  lag a bars snapshot by up to ~2 minutes plus collection cadence.
+  lag a bars snapshot by up to ~2 minutes plus collection cadence. Due travel
+  deadlines (2.10.2) bypass this throttle via a DB-only check (§2a), so a
+  T-2 warning is not quantized away. The check pages through EVERY
+  non-demo profile with an active device (filtered + ordered, no arbitrary
+  500-row cap), and a just-due deadline is armed for one tick so a worker
+  restart during the window still forces an evaluation.
 - Nerve notifications still require the live-timer fetch (nerve is not in
   stored bar snapshots).
+- **Destination identity (2.10.2):** the `/user` selection exposes no
+  destination id, so a changed landing timestamp is the flight-change signal;
+  a destination change leaving `landsAt` unchanged cannot be distinguished
+  and deliberately produces no duplicate (§2a).
+- Timer ends are reconstructed as `now + remaining`, so absolute instants
+  drift by fetch latency; stable occurrence ids absorb the drift (§2c).
 - The current-device identification query parameter (endpoint in the GET
   URL) is a known trade-off documented in the audit; it never appears in
   logs or the ledger.

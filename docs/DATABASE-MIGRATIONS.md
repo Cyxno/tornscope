@@ -217,3 +217,45 @@ the existing `metadata` column; no table, column or migration changes.
 
 None. The hardening pass changes aggregation semantics, parsing guards and
 diagnostics only — no schema change.
+
+## 2.10.2 migration delta (2.10.1 → 2.10.2)
+
+| Migration | Classification | Notes |
+|---|---|---|
+| `20261207120000_notification_event_lifecycle` | SAFE EXPAND (nullable add + index) | Notification reliability & observability (2.10.2). Adds nullable lifecycle timestamps to `NotificationEvent` (`detectedAt`, `scheduledAt`, `evaluatedAt`, `dispatchedAt`, `providerAcceptedAt`), a machine-readable `expiresAtReason` / `eventSource`, and a nullable `NotificationDelivery.providerAcceptedAt`. Adds a non-unique `(userId, status, detectedAt)` index for the diagnostics aggregate. **Additive only**: no existing column, row, default or constraint is touched; all pre-2.10.2 rows read NULL. Deadline schedules, stable timer occurrence ids and diagnostics counters live in the EXISTING `NotificationState.systemState` JSON — no further schema change. |
+
+**Deployment contract (migrate-first, enforced at startup).** Old (2.10.1)
+app code CAN run against the expanded schema, but NEW (2.10.2) app code
+CANNOT run against the un-migrated 2.10.1 schema: the worker writes the new
+columns on every `ingest()` (an unknown-column error there used to be
+swallowed as a duplicate, silently dropping notifications), and the API
+history endpoint reads `expiresAtReason`. Both entry points now call
+`assertNotificationLifecycleSchema()` at boot and fail fast with an
+actionable error listing the missing columns. In
+`docker-compose.unraid.yml` the one-shot `migrate` service enforces the
+order (`api` / `worker` depend on `migrate: service_completed_successfully`).
+**A rolling deploy mixing a new worker with an un-migrated DB is NOT
+supported** — see the operator runbook in `docs/RELEASE-NOTES-2.10.2.md`
+for the controlled stop-and-upgrade sequence. A 2.10.2 web build is tolerant
+of a 2.10.1 API (all 11 new `pushHealth` fields are optional), but all app
+containers should come from the same commit.
+
+**Deployment:** `prisma migrate deploy` is idempotent (a second run is a
+no-op). No data backfill: historical events legitimately have no lifecycle
+timeline and are rendered as "not recorded" rather than fabricated. **No
+replay of historical notifications occurs** — the worker's first observation
+for a profile establishes the timeline cursor at the current high-water mark
+without interpreting existing timeline rows as new (2.10.2 B2/F1 fix,
+covered by a real-PostgreSQL regression test).
+
+**Index lock:** the plain `CREATE INDEX` takes a `SHARE` lock and briefly
+blocks writes on `NotificationEvent` while it builds. It is NOT
+non-blocking; the concurrent variant cannot run inside Prisma's migration
+transaction. Schedule the deploy in a LOW-TRAFFIC window.
+
+**Rollback:** no rollback SQL is shipped. The added columns are nullable and
+read-only for 2.10.1 code; if a rollback of the application is required,
+leaving the columns in place is harmless (they remain NULL for any row
+written by the older worker). Removing them would require a separate,
+explicitly reviewed destructive migration — deliberately out of scope for
+this release.

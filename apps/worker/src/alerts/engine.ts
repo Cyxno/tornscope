@@ -22,6 +22,9 @@ import {
   parseAlertRuleState,
   sendDiscordWebhook,
   syncIncidentSignature,
+  composeDrugCooldown,
+  composeTravelLanded,
+  COOLDOWN_COPY,
   type AlertDraft,
   type AlertQuietHours,
   type AlertRuleState,
@@ -360,12 +363,25 @@ function evaluateCooldownReady(
     // `e.endSec` stays the FACT timestamp (occurredAt); only the dedupe key
     // uses the stable occurrence id, so a fluctuating reconstruction can
     // neither mint a second episode nor keep an old one open.
+    // 2.10.2: PRESERVE the cooldown kind from evaluation all the way through
+    // creation, push ingestion and delivery. `e.kind` is one of
+    // cooldown_drug / cooldown_medical / cooldown_booster; `e.label` carries
+    // the correct human title from the shared TIMER_LABELS. The generic
+    // "Cooldown ready" copy was the reported bug (repeated identical alerts).
+    const cooldownKind = e.kind.replace("cooldown_", "");
+    const generic = { title: e.label, body: "The cooldown finished — you can use it again." };
+    const copy = cooldownKind === "drug"
+      ? composeDrugCooldown()
+      : COOLDOWN_COPY[cooldownKind as "medical" | "booster"] ?? generic;
     drafts.push({
       triggerType: "cooldown_ready",
       dedupeKey: `cooldown_ready:${e.kind}:${occurrenceId}`,
       occurredAt: e.endSec,
-      title: "Cooldown ready",
-      message: "The cooldown finished — you can use it again.",
+      title: copy.title,
+      message: copy.body,
+      // Structured context so the inbox/API/diagnostics can recover the kind
+      // without parsing a dedupe key. NEVER names a specific drug item.
+      payload: { cooldownKind },
       provenance: LIVE_TIMER_PROVENANCE,
       clickPath: alertTrigger("cooldown_ready")?.clickPath ?? "/today",
     });
@@ -387,10 +403,13 @@ function evaluateTravelLanded(
   nowSec: number,
   maxGapSeconds: number
 ): RuleEvaluation {
-  return evaluateTimerTransitions(previous, live, ["travel"], "travel_landed", nowSec, maxGapSeconds, () => ({
-    title: "Travel landed",
-    message: "Your flight landed — welcome home.",
-  }), LIVE_TIMER_PROVENANCE);}
+  // F10 fix (2.10.2): the SAME copy as the canonical notification engine.
+  // A user with both engines enabled must never see two differently-worded
+  // "landed" notifications for one flight.
+  return evaluateTimerTransitions(previous, live, ["travel"], "travel_landed", nowSec, maxGapSeconds, () => {
+    const copy = composeTravelLanded();
+    return { title: copy.title, message: copy.body };
+  }, LIVE_TIMER_PROVENANCE);}
 
 function evaluateEducationDone(
   previous: AlertRuleState | null,

@@ -58,7 +58,12 @@ proves the tree is internally coherent whatever it is).
 - [ ] Version bumped in root + all workspace `package.json` files (one
       value, enforced by `scripts/version-check.mjs`).
 - [ ] Upgrade/upgrade-checklist docs for operators updated when behavior,
-      env vars or migrations changed.
+      env vars or migrations changed. **2.10.2:** the complete operator
+      upgrade / backup / verification / rollback / partial-deployment-recovery
+      runbook is §10 of
+      [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md). It is written for
+      the ACTUAL Unraid production topology (local builds, one-shot `migrate`
+      service, `GIT_SHA` build identity — NOT GHCR / `TORNSCOPE_VERSION`).
 - [ ] `.env.example` `TORNSCOPE_VERSION` updated to the release version.
 
 ## 6. Container image publication

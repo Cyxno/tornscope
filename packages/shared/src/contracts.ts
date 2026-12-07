@@ -2119,9 +2119,10 @@ export const SyncHealthResponseSchema = z.object({
     })
   ),
   /**
-   * 2.10.1 Web Push health — lightweight delivery-ledger summary, derived
-   * from the caller's OWN NotificationEvent/NotificationDelivery rows.
-   * No BullMQ reads, no infrastructure topology, no new schema.
+   * 2.10.1 Web Push health, extended in 2.10.2 with event-level lifecycle
+   * aggregates. Derived ONLY from the caller's OWN notification rows and
+   * persisted schedule — no BullMQ/Redis reads, no infrastructure topology.
+   * Provider acceptance is reported as acceptance, NEVER as device display.
    */
   pushHealth: z.object({
     /** Events not yet in a terminal state (pending / deferred / failed). */
@@ -2136,6 +2137,31 @@ export const SyncHealthResponseSchema = z.object({
     lastSuccessAt: z.number().nullable(),
     /** Unix seconds of the oldest still-unfinished event (queue age). */
     oldestPendingAt: z.number().nullable(),
+    /**
+     * 2.10.2 lifecycle aggregates. ALL of them are OPTIONAL for deploy-order
+     * tolerance (B4/F4): a 2.10.2 web build may briefly talk to a 2.10.1 API
+     * that returns only the original 8 fields. The web MUST guard every one
+     * of them with a fallback (it casts responses without a runtime parse).
+     * `detectedCount` is the number of events with a recorded detection
+     * instant — NOT the total row count (that was the old, misleading value).
+     */
+    detectedCount: z.number().optional(),
+    dispatchedCount: z.number().optional(),
+    acceptedCount: z.number().optional(),
+    expiredCount: z.number().optional(),
+    suppressedCount: z.number().optional(),
+    /** Machine-readable failure categories with real counts. */
+    failureCategories: z.array(z.object({ reason: z.string(), count: z.number() })).optional(),
+    /** Mean of (dispatchedAt - scheduledAt) over ALL recorded events. */
+    avgSchedulingDelaySec: z.number().nullable().optional(),
+    /** Last provider acceptance instant (NOT device presentation). */
+    lastProviderAcceptedAt: z.number().nullable().optional(),
+    /** Number of persisted FUTURE travel deadlines currently armed. */
+    scheduledDeadlines: z.number().optional(),
+    /** Unix seconds of the next due travel deadline, or null. */
+    nextDeadlineAt: z.number().nullable().optional(),
+    /** Honest capability statement — never a fabricated display receipt. */
+    deliveryConfirmation: z.literal("provider-acceptance-only").optional(),
   }),
 });
 export type SyncHealthResponse = z.infer<typeof SyncHealthResponseSchema>;
@@ -2217,12 +2243,26 @@ export const NotificationHistoryResponseSchema = z.object({
       provenance: z.string(),
       /** Quiet-hours deferral instant (unix sec) — shown as "deferred until …". */
       deliverAtSec: z.number().nullable().optional(),
+      /** 2.10.2 event lifecycle instants (NULL on pre-upgrade rows). */
+      detectedAtSec: z.number().nullable().optional(),
+      scheduledAtSec: z.number().nullable().optional(),
+      evaluatedAtSec: z.number().nullable().optional(),
+      dispatchedAtSec: z.number().nullable().optional(),
+      providerAcceptedAtSec: z.number().nullable().optional(),
+      eventSource: z.string().nullable().optional(),
+      expiresAtSec: z.number().nullable().optional(),
+      /** 2.10.2 (F14 fix): the stable profile-level deduplication identity
+       *  and the machine-readable reason an event will never be delivered. */
+      dedupeKey: z.string().optional(),
+      expiresAtReason: z.string().nullable().optional(),
       deliveries: z.array(
         z.object({
           status: z.string(),
           reason: z.string().nullable(),
           attempts: z.number(),
           sentAt: z.number().nullable(),
+          /** 2.10.2 (F14 fix): provider acceptance per device, when recorded. */
+          providerAcceptedAtSec: z.number().nullable().optional(),
           /** Coarse device label — NEVER the raw endpoint URL. */
           device: z.string().nullable(),
         })

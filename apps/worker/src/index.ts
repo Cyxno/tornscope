@@ -1,6 +1,6 @@
 import { enqueueDueSyncs } from "./scheduler.js";
 import { maybeRunDailyMaintenance } from "./maintenance.js";
-import { maybeTopUpDemoData } from "@tornscope/database";
+import { maybeTopUpDemoData, assertNotificationLifecycleSchema } from "@tornscope/database";
 import { evaluateNotifications } from "./notifications/engine.js";
 import { evaluateAlerts } from "./alerts/engine.js";
 import { runResourceSync } from "./sync/runner.js";
@@ -28,6 +28,10 @@ const HEARTBEAT_TTL_SECONDS = 180;
 
 async function main(): Promise<void> {
   if (!env.databaseUrl) throw new Error("DATABASE_URL is required");
+  // 2.10.2 (B4/F4): fail fast if the lifecycle migration was not applied.
+  // Without this, ingest() silently swallows unknown-column errors and the
+  // worker appears healthy while dropping every notification.
+  await assertNotificationLifecycleSchema();
   // Never log credentials possibly embedded in the URL (redis://:pass@host).
   const sanitizedRedisUrl = (() => {
     try {

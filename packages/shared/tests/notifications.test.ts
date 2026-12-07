@@ -129,7 +129,10 @@ describe("notification type registry", () => {
   it("defaults: high-value types on, noisy/noisy-inference types off", () => {
     expect(DEFAULT_TYPE_TOGGLES["mail"]).toBe(true);
     expect(DEFAULT_TYPE_TOGGLES["trades"]).toBe(true);
-    expect(DEFAULT_TYPE_TOGGLES["travel_arrival"]).toBe(true);
+    // 2.10.2: actual landing is the new canonical type; the legacy id is
+    // retired (deprecated) and must not be silently enabled.
+    expect(DEFAULT_TYPE_TOGGLES["travel_landed"]).toBe(true);
+    expect(DEFAULT_TYPE_TOGGLES["travel_arrival"]).toBe(false);
     expect(DEFAULT_TYPE_TOGGLES["capability_lost"]).toBe(true);
     expect(DEFAULT_TYPE_TOGGLES["sync_degraded"]).toBe(true);
     expect(DEFAULT_TYPE_TOGGLES["money"]).toBe(false);
@@ -139,6 +142,18 @@ describe("notification type registry", () => {
     expect(DEFAULT_TYPE_TOGGLES["major_cash_movement"]).toBe(false);
     expect(DEFAULT_TYPE_TOGGLES["networth_movement"]).toBe(false);
     expect(DEFAULT_TYPE_TOGGLES["sync_recovered"]).toBe(false);
+    // 2.10.2 independent travel warnings: only T-2 is on by default;
+    // T-10 and T-5 are opt-in (no accidental noisy enabling).
+    expect(DEFAULT_TYPE_TOGGLES["travel_landing_10m"]).toBe(false);
+    expect(DEFAULT_TYPE_TOGGLES["travel_landing_5m"]).toBe(false);
+    expect(DEFAULT_TYPE_TOGGLES["travel_landing_2m"]).toBe(true);
+  });
+
+  it("2.10.2: retired travel types are hidden from Settings, not deleted", () => {
+    expect(notificationType("travel_arrival")!.deprecated).toBe(true);
+    expect(notificationType("travel_landing_soon")!.deprecated).toBe(true);
+    expect(notificationType("travel_landed")!.deprecated).toBeUndefined();
+    expect(notificationType("travel_landing_2m")!.group).toBe("timers");
   });
 
   it("there is no dead toggle: every type documents a real delivery path", () => {
@@ -171,9 +186,17 @@ describe("notification type registry", () => {
       expect(meta!.provenance).toBe(trigger.confidenceLabel);
       expect(meta!.config).toEqual([]); // thresholds live in the alert RULE config
     }
-    // Every alert_* type resolves and nothing extra was invented.
+    // Every alert_* type resolves. 2.10.2 adds three per-kind cooldown push
+    // types on top of the one-per-trigger set so drug/medical/booster remain
+    // distinguishable through push ingestion and delivery.
     const alertTypes = NOTIFICATION_TYPES.filter((t) => t.id.startsWith("alert_"));
-    expect(alertTypes).toHaveLength(ALERT_TRIGGERS.length);
+    expect(alertTypes).toHaveLength(ALERT_TRIGGERS.length + 3);
+    for (const kind of ["drug", "medical", "booster"] as const) {
+      const meta = notificationType(`alert_cooldown_ready_${kind}`);
+      expect(meta, `alert_cooldown_ready_${kind}`).toBeDefined();
+      expect(meta!.group).toBe("alerts");
+      expect(meta!.defaultEnabled).toBe(true);
+    }
   });
 });
 
@@ -354,7 +377,9 @@ describe("timer transition diff", () => {
     const current: LiveTimerState = { travelLandsAt: null };
     const { events } = diffTimerTransitions(previous, current, now);
     expect(events).toHaveLength(1);
-    expect(events[0]!.type).toBe("travel_arrival");
+    // 2.10.2: actual landing is a distinct, canonical event type.
+    expect(events[0]!.type).toBe("travel_landed");
+    expect(events[0]!.title).toBe("You have landed");
     expect(events[0]!.eventKey).toBe(`travelLandsAt:ended:${now - 60}`);
     // Same diff again = same key = dedupe ledger rejects the resend.
     const again = diffTimerTransitions(previous, current, now);

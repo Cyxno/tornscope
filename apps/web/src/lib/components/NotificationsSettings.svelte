@@ -474,11 +474,13 @@
         </label>
       </div>
 
-      <!-- Heads-up thresholds (2.0.5): profile-level (typeConfig) — used by the
-           Overview cockpit AND push pre-alerts. Typed options only; 0 = off. -->
+      <!-- Heads-up thresholds (2.0.5): profile-level (typeConfig) — these drive
+           the ON-SCREEN cockpit cues only. Push travel warnings are controlled
+           by the independent Alert types toggles above (2.10.2). Typed options
+           only; 0 = off. -->
       <div class="mt-4 border-t border-border pt-3">
         <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-muted">Heads-up thresholds</p>
-        <p class="text-xs text-fg-faint">How shortly before each event the cockpit warns you. Push pre-alerts (travel) use the same threshold. 0 = only at the event.</p>
+        <p class="text-xs text-fg-faint">How shortly before each event the on-screen cockpit cue appears. Push travel warnings are set independently above. 0 = off.</p>
         <div class="mt-2 grid gap-x-6 gap-y-2 text-[13px] lg:grid-cols-2">
           {#each HEADSUP_ROWS as row (row.key)}
             <div class="flex items-center justify-between gap-3 py-0.5">
@@ -521,13 +523,22 @@
         </div>
       </div>
 
-      <!-- Grouped type toggles -->
+      <!-- Grouped type toggles. 2.10.2: retired types are hidden from the
+           control surface but remain in the registry so existing stored
+           preferences still resolve. -->
       {#each NOTIFICATION_GROUPS as group (group.id)}
         <div class="mt-4 border-t border-border pt-3">
           <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-muted">{group.label}</p>
           <p class="text-xs text-fg-faint">{group.description}</p>
+          {#if group.id === "timers"}
+            <p class="mt-1 text-xs text-fg-faint">
+              Travel warnings are scheduled against the observed landing time. Each threshold is independent and fires
+              at most once per flight. Actual landing is a separate notification — it is confirmed from live state,
+              never announced in advance.
+            </p>
+          {/if}
           <div class="mt-2 grid gap-x-6 gap-y-2 text-[13px] lg:grid-cols-2">
-            {#each NOTIFICATION_TYPES.filter((t) => t.group === group.id) as t (t.id)}
+            {#each NOTIFICATION_TYPES.filter((t) => t.group === group.id && !t.deprecated) as t (t.id)}
               {@const blocked = capabilityBlocked(t.requires)}
               <div class="flex items-start justify-between gap-3 py-0.5" class:opacity-50={blocked}>
                 <div class="min-w-0">
@@ -688,6 +699,23 @@
                 <!-- Full datetime in the display zone; the tooltip carries the
                      alternate zone so the fired-at moment is unambiguous. -->
                 <p title={td.alternateTimeTooltip(entry.occurredAt)}>Fact provenance: {entry.provenance}. Fired at {td.displayDateTime(entry.occurredAt)}.</p>
+                <!-- 2.10.2 lifecycle: exactly why an expected notification
+                     did or did not arrive. NULL instants are omitted (never
+                     guessed) for events recorded before the upgrade. -->
+                {#if entry.eventSource || entry.detectedAtSec || entry.scheduledAtSec || entry.dispatchedAtSec || entry.providerAcceptedAtSec || entry.expiresAtSec}
+                  <p class="font-mono text-[11px] text-fg-faint">
+                    {#if entry.eventSource}Source: {entry.eventSource}. {/if}
+                    {#if entry.detectedAtSec}Detected {td.displayTime(entry.detectedAtSec)}. {/if}
+                    {#if entry.scheduledAtSec}Due {td.displayTime(entry.scheduledAtSec)}. {/if}
+                    {#if entry.evaluatedAtSec}Evaluated {td.displayTime(entry.evaluatedAtSec)}. {/if}
+                    {#if entry.dispatchedAtSec}Dispatched {td.displayTime(entry.dispatchedAtSec)}. {/if}
+                    {#if entry.providerAcceptedAtSec}Provider accepted {td.displayTime(entry.providerAcceptedAtSec)}. {/if}
+                    {#if entry.expiresAtSec}Expires {td.displayTime(entry.expiresAtSec)}.{/if}
+                  </p>
+                  <p class="text-[11px] text-fg-faint">
+                    Provider acceptance confirms the push service took the message — it does not confirm that a device displayed it.
+                  </p>
+                {/if}
                 {#each entry.deliveries as d (d.device ?? "")}
                   <p>
                     → {d.device ?? "Device"}: {d.status.includes("_") ? DELIVERY_STATUS_LABELS[d.status as DeliveryStatus] ?? humanizeStatus(d.status) : d.status}{d.reason ? ` (${DELIVERY_REASON_LABELS[d.reason as DeliveryReason] ?? d.reason})` : ""}{d.sentAt ? ` · ${td.displayTime(d.sentAt)}` : ""}{d.attempts > 1 ? ` · ${d.attempts} attempts` : ""}
