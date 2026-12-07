@@ -491,21 +491,33 @@ that wording was overstated — corrected.)
 > authorization. Never run these steps against production credentials from a
 > test harness.
 
-### 10.0 Production architecture (verified — do not assume GHCR)
+### 10.0 Production architecture (verified 2026-12-07 — GHCR prebuilt images)
+
+> **CORRECTED 2026-12-07 (post-deployment docs-only commit).** The original
+> §10.0 described a local-build topology that no longer exists on the Unraid
+> host. The `/workspace/tornscope` source checkout was lost on 2026-11-24 and
+> the production Compose file was reconstructed to use published GHCR images.
+> `scripts/deploy-prod.sh` and `docker-compose.unraid.yml` describe the
+> **retired** topology and MUST NOT be used on this host.
 
 | Fact | Evidence |
 | --- | --- |
-| Compose file | `docker-compose.unraid.yml` (project `tornscope`) |
-| App images | **LOCAL BUILDS** — `build:` for `migrate`, `api`, `worker`, `web`; no `image:` for app services |
-| Version identity | the built git commit (`GIT_SHA` build arg), verified by `x-tornscope-build` |
-| `TORNSCOPE_VERSION` | has **NO effect** on this server; it appears only in the GHCR self-host compose and `.env.example`. Editing `.env` does NOT upgrade Unraid. |
+| Active compose | `/mnt/cache/appdata/tornscope/compose/docker-compose.yml` (project `tornscope`), reconstructed 2026-11-24; `.env` alongside it (mode 600) |
+| App images | **GHCR prebuilt** — `image: ${TORNSCOPE_REGISTRY:-ghcr.io/cyxno}/tornscope-{api,worker,web}:${TORNSCOPE_VERSION}`. No `build:` on this host. |
+| `migrate` service | Reuses the published **API image** with `working_dir: /app/packages/database`, `entrypoint: ["npx","prisma","migrate","deploy"]`, `depends_on: postgres: service_healthy` |
+| Version selector | `TORNSCOPE_VERSION` in `/mnt/cache/appdata/tornscope/compose/.env`. **Editing this value IS the upgrade.** GHCR publication of `v2.10.2` (via `.github/workflows/publish-images.yml`, run `47836102433`, head `717b1c5`) must succeed first. |
+| Build identity | Published images stamp `org.opencontainers.image.revision` / `.version`; the API emits `x-tornscope-build: <full SHA>`. No `GIT_SHA` build arg on this host. |
 | PostgreSQL | `postgres:16-alpine`, bind `/mnt/cache/appdata/tornscope/postgres:/var/lib/postgresql/data` (direct pool path — `scripts/preflight-postgres-path.sh` hard-aborts otherwise) |
 | Redis | `redis:7-alpine`, `--save "" --appendonly no` |
-| Migration | one-shot `migrate` service, `command: ["npx","prisma","migrate","deploy"]`, `depends_on: postgres: service_healthy` |
 | Ordering | `api` + `worker` depend on `migrate: service_completed_successfully`; `web` depends on `api: service_started` |
-| Only deploy path | `scripts/deploy-prod.sh` (guards: branch `main`, clean tree, `local == origin/main`, `.env` present, no dev-domain contamination, postgres bind preflight; then `build` → `up -d` → `/api/ready` 60×5 s → web 200 → build-identity check) |
+| Only deploy path | `cd /mnt/cache/appdata/tornscope/compose && docker compose -f docker-compose.yml up -d` after bumping `TORNSCOPE_VERSION` and pulling the verified images. Target `migrate` → `api worker` → `web` explicitly so `postgres`/`redis` are never recreated. |
 
-Because all four app containers are built from ONE commit and the migration
+NOTE: `tornscope-postgres-1` / `tornscope-redis-1` still carry the stale Compose
+label `/workspace/tornscope/docker-compose.unraid.yml` from before the
+reconstruction. This is a label artifact only; do not restart them as part of
+the upgrade.
+
+Because all app containers come from ONE published release and the migration
 is gated before them, this is a **controlled stop-and-upgrade**, NOT a
 rolling deploy. A mixed-version window (new worker / old DB, or new web / old
 API) is not a supported state; 2.10.2 additionally fails fast at startup
@@ -513,32 +525,40 @@ API) is not a supported state; 2.10.2 additionally fails fast at startup
 
 ### 10.1 Pre-upgrade checks (read-only)
 
-Run from the production checkout (`/workspace/tornscope` per
-`docs/ENVIRONMENTS.md`):
+Run from the **active production Compose directory** (NOT a source checkout —
+there is no tornscope checkout on this host):
 
 ```bash
-cd <prod-checkout>
-git rev-parse --abbrev-ref HEAD                 # expect: main
-git status --porcelain                         # expect: EMPTY
-git rev-parse HEAD && git rev-parse origin/main # expect: EQUAL
-git tag --list 'v2.10.2'                      # expect: present (or record absence)
-node scripts/version-check.mjs                 # expect: exit 0, all 9 versions == 2.10.2
+cd /mnt/cache/appdata/tornscope/compose        # contains docker-compose.yml + .env
 
-docker compose -f docker-compose.unraid.yml config --quiet   # expect: exit 0
-scripts/preflight-postgres-path.sh docker-compose.unraid.yml # HARD ABORT if bind wrong
-docker compose -f docker-compose.unraid.yml ps
+# Release identity (from a machine with the repo / GitHub access):
+git ls-remote <origin> refs/heads/main refs/tags/v2.10.2 'refs/tags/v2.10.2^{}'
+# expect main == tag-deref == 717b1c506dcd6a970d880a45ee856f2e792c9a31
+
+# GHCR publication is NOT implied by a pushed Git tag — verify explicitly:
+#   workflow run for v2.10.2: status=success, jobs build api/worker/web + promote
+#   docker manifest inspect ghcr.io/cyxno/tornscope-{api,worker,web}:2.10.2
+#   docker pull then docker inspect labels: revision == 717b1c5…, version == 2.10.2
+#   `migrate` reuses the api image — no separate image exists.
+
+# Current production state:
+grep '^TORNSCOPE_VERSION=' .env                 # expect: 2.10.1
+sha256sum docker-compose.yml .env              # record for change-control
+docker compose -f docker-compose.yml config --quiet   # expect: exit 0
+docker compose -f docker-compose.yml ps
 docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
 
-curl -s https://<prod>/api/ready              # expect {"status":"ready",...}
-curl -sI https://<prod>/ | head -1            # expect 200
-curl -sI https://<prod>/api/ready | grep -i x-tornscope-build   # RECORD current build SHA (v2.10.1 / 0dafc88…)
+curl -s http://127.0.0.1:3100/api/ready      # expect {"status":"ready",...}
+curl -sI http://127.0.0.1:5173/ | head -1    # expect 200
+curl -sI http://127.0.0.1:3100/api/ready | grep -i x-tornscope-build  # RECORD current SHA (v2.10.1 / 0dafc88…)
 ```
 
 Also confirm (names only, NEVER log values): `.env` contains
-`POSTGRES_*`, `API_KEY_ENCRYPTION_KEY`, `VAPID_*`, `REDIS_URL`,
-`TORN_*`, `DISCORD_*` as applicable. Confirm the DB server timezone is
-**UTC** (`SHOW timezone;`) — a non-UTC test server previously produced a
-false `xanax price freshness` failure; production should be UTC.
+`POSTGRES_*`, `API_KEY_ENCRYPTION_KEY`, `VAPID_*`, `TORN_*`, `DISCORD_*`
+and `TORNSCOPE_VERSION`/`TORNSCOPE_REGISTRY` as applicable. Confirm the DB
+server timezone is **UTC** (`SHOW timezone;`) — a non-UTC test server
+previously produced a false `xanax price freshness` failure; production
+should be UTC.
 
 Record baseline row counts for comparison after the upgrade:
 
@@ -563,7 +583,7 @@ docker exec tornscope-postgres-1 pg_dump -U tornscope -d tornscope -Fc \
   > /mnt/user/backups/tornscope/pre-2.10.2-${TS}.dump
 ls -lh /mnt/user/backups/tornscope/pre-2.10.2-${TS}.dump
 cp -a .env /mnt/user/backups/tornscope/env-2.10.1-${TS}           # chmod 600, never commit
-cp -a docker-compose.unraid.yml /mnt/user/backups/tornscope/compose-2.10.1-${TS}.yml
+cp -a docker-compose.yml /mnt/user/backups/tornscope/compose-2.10.1-${TS}.yml
 docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}' \
   > /mnt/user/backups/tornscope/images-2.10.1-${TS}.txt
 docker images --format '{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}' | grep -i tornscope \
@@ -584,39 +604,54 @@ idempotent second run, all legacy rows byte-identical (SHA256 A/B), all new
 columns NULL on pre-upgrade rows, and worker startup produces no replay and
 no duplicates. **Do not delete the dump.**
 
-### 10.3 Upgrade procedure (the ONLY production path)
+### 10.3 Upgrade procedure (the ONLY production path on this host)
 
-Preconditions: §10.1–10.2 green, all Phase 5 release gates green, 2.10.2
-changes committed / merged to `main` / pushed, `origin/main == local main`,
-and explicit written authorization.
+Preconditions: §10.1–10.2 green, GHCR `2.10.2` images published with build
+identity `717b1c5`, fresh verified backup, and explicit written authorization.
 
 ```bash
-cd <prod-checkout>
-scripts/deploy-prod.sh          # NEVER --no-build for a version upgrade
+cd /mnt/cache/appdata/tornscope/compose
+
+# 1. Change-control: back up .env, then change ONLY TORNSCOPE_VERSION.
+cp -a .env .env.bak-pre-2.10.2-$(date +%Y%m%d-%H%M%S)
+sed -i 's/^TORNSCOPE_VERSION=2\.10\.1$/TORNSCOPE_VERSION=2.10.2/' .env
+docker compose -f docker-compose.yml config --quiet   # resolves to :2.10.2
+
+# 2. Pull the VERIFIED images (allowed here; this host uses GHCR).
+docker pull ghcr.io/cyxno/tornscope-api:2.10.2
+docker pull ghcr.io/cyxno/tornscope-worker:2.10.2
+docker pull ghcr.io/cyxno/tornscope-web:2.10.2
+# STOP if revision != 717b1c5… or version != 2.10.2.
+
+# 3. Migration-first, explicit service order so postgres/redis are NEVER recreated.
+docker compose -f docker-compose.yml up -d migrate     # wait for Exited (0)
+docker compose -f docker-compose.yml up -d api worker # gated on migrate success
+docker compose -f docker-compose.yml up -d web        # depends on api
 ```
 
-What the script does, in order:
+What happens, in order:
 
-1. Guards (branch / clean tree / origin sync / `.env` / dev-domain / postgres bind).
-2. `docker compose -f docker-compose.unraid.yml build` — rebuilds
-   `migrate`, `api`, `worker`, `web` from the 2.10.2 commit (`GIT_SHA`).
-3. `docker compose -f docker-compose.unraid.yml up -d`:
-   - `postgres` healthy →
-   - `migrate` runs `prisma migrate deploy` (applies ONLY
-     `20261207120000_notification_event_lifecycle`; 33 already applied) and
-     exits 0 →
-   - `api` + `worker` start ONLY after `migrate: service_completed_successfully`
-     (both call `assertNotificationLifecycleSchema()` at boot and would fail
-     loudly if the migration were missing) →
-   - `web` starts after `api`.
-4. Polls `http://127.0.0.1:3100/api/ready` (60 × 5 s) for
-   `{"status":"ready"}`, checks `http://127.0.0.1:5173/` == 200, then
-   verifies `x-tornscope-build` equals the deployed commit.
+1. `postgres` stays healthy (already running) →
+2. `migrate` (published API image) runs `prisma migrate deploy`, applies ONLY
+   `20261207120000_notification_event_lifecycle` (33 already applied) and
+   exits 0 →
+3. `api` + `worker` start ONLY after `migrate: service_completed_successfully`
+   (both call `assertNotificationLifecycleSchema()` at boot and would fail
+   loudly if the migration were missing) →
+4. `web` starts after `api`.
+5. Poll `http://127.0.0.1:3100/api/ready` for `{"status":"ready"}`, check
+   `http://127.0.0.1:5173/` == 200, then verify `x-tornscope-build` equals
+   `717b1c506dcd6a970d880a45ee856f2e792c9a31`.
 
-**Do NOT** run migrations manually against production. **Do NOT** pull GHCR
-images for this server. **Do NOT** stop containers manually. Schedule the
-deploy in a LOW-TRAFFIC window: the plain `CREATE INDEX` takes a brief
-`SHARE` lock on `NotificationEvent`.
+**Do NOT** run migrations manually against production. **Do NOT** upgrade
+PostgreSQL or Redis. **Do NOT** stop containers manually, delete volumes or
+expose secrets. Schedule the deploy in a LOW-TRAFFIC window: the plain
+`CREATE INDEX` takes a brief `SHARE` lock on `NotificationEvent`.
+
+Rollback (critical verification failure only): restore `TORNSCOPE_VERSION=2.10.1`
+from the `.env` backup and re-run steps 2–3 with the `2.10.1` images. Keep the
+new nullable columns (EXPAND-only); do NOT restore the database backup unless
+data corruption is established and separately authorized.
 
 ### 10.4 Migration behavior (what to expect)
 
@@ -636,10 +671,11 @@ deploy in a LOW-TRAFFIC window: the plain `CREATE INDEX` takes a brief
 ### 10.5 Container health checks
 
 ```bash
-docker compose -f docker-compose.unraid.yml ps          # all 6 expected, healthy
-docker compose -f docker-compose.unraid.yml ps -a | grep migrate   # exited 0
-docker compose -f docker-compose.unraid.yml logs migrate | tail -30
-docker compose -f docker-compose.unraid.yml logs --since 10m worker | tail -100
+cd /mnt/cache/appdata/tornscope/compose
+docker compose -f docker-compose.yml ps          # all 6 expected, healthy
+docker compose -f docker-compose.yml ps -a | grep migrate   # exited 0
+docker compose -f docker-compose.yml logs migrate | tail -30
+docker compose -f docker-compose.yml logs --since 10m worker | tail -100
 # Expect: "notification tick complete", users>0, failed=0;
 # NO "unknown column detectedAt"; NO repeated Prisma P2002 unique errors.
 curl -s https://<prod>/api/ready                      # {"status":"ready"}
@@ -674,7 +710,7 @@ curl -s https://<prod>/api/sync/health | jq '.pushHealth.deliveryConfirmation'
    push each at `landsAt−600 / −300 / −120`, stable dedupe keys
    `travel:<landsAt>:T-<minutes>`, and no late heads-up. Confirm the
    ACTUAL landing event is distinct and separately configurable.
-8. **Worker restart:** `docker compose -f docker-compose.unraid.yml restart worker`
+8. **Worker restart:** `docker compose -f docker-compose.yml restart worker` (from `/mnt/cache/appdata/tornscope/compose`)
    mid-flight; compare event counts before/after (+0 or +1), no duplicate
    T-2, persisted `travelDeadlines` schedule intact.
 9. **Diagnostics:** `pushHealth` counts are real totals; `avgSchedulingDelaySec`
@@ -691,8 +727,8 @@ needed or shipped**.
 | Step | Action |
 | --- | --- |
 | 1 | If `/api/ready`, web, build identity, worker health or data integrity fails: **STOP the rollout**. Do not delete the §10.2 dump. |
-| 2 | Re-point `main` to the 2.10.1 commit `0dafc884f9e18b1e2eeba2e9e0d1385399573ca2` on a CLEAN tree (revert/reset the release commits), merge and push so `local == origin/main`. |
-| 3 | Re-run `scripts/deploy-prod.sh` — rebuilds 2.10.1 images. `migrate deploy` is a **no-op**; the nullable columns stay. |
+| 2 | **Do NOT re-point `main` or the published `v2.10.2` tag.** GHCR keeps immutable `2.10.1` and `2.10.2` image tags, so the application rollback is purely a `.env` change. |
+| 3 | From `/mnt/cache/appdata/tornscope/compose`: restore `TORNSCOPE_VERSION=2.10.1` from the `.env.bak-pre-2.10.2-*` backup, then `docker compose -f docker-compose.yml up -d migrate api worker web`. `migrate deploy` is a **no-op**; the nullable columns stay. |
 | 4 | **Leave the new columns in place.** 2.10.1 code ignores them; rows it writes leave them NULL. Removing them would need a separately reviewed destructive migration (out of scope). |
 | 5 | Verify `/api/ready`, web 200, `x-tornscope-build == 0dafc88…`, and the §10.1 row counts (no data loss). |
 | 6 | Only if the DB itself were corrupted (not expected): restore the §10.2 `pg_dump` into a fresh volume — a full, SEPARATELY AUTHORIZED recovery, not part of a routine rollback. |
@@ -708,10 +744,10 @@ published tag**; a broken release ships `2.10.3`.
 
 | Symptom | Cause | Recovery |
 | --- | --- | --- |
-| `worker`/`api` exit at boot with "2.10.2 database schema is INCOMPATIBLE — missing required columns …" | Migration did not run (migrate service failed / skipped, or someone ran `up -d --no-deps`) | Check `docker compose … logs migrate`; fix the cause; re-run `scripts/deploy-prod.sh`. The startup guard prevents silent notification loss. |
+| `worker`/`api` exit at boot with "2.10.2 database schema is INCOMPATIBLE — missing required columns …" | Migration did not run (migrate service failed / skipped, or someone ran `up -d --no-deps`) | Check `docker compose -f docker-compose.yml logs migrate`; fix the cause; re-run the §10.3 upgrade sequence. The startup guard prevents silent notification loss. |
 | Sync Status page shows zeros/no diagnostics but no crash | New web (2.10.2) + old API (2.10.1) | Expected and tolerated (optional fields). Complete the upgrade so all containers come from one commit. |
-| `migrate` container exited non-zero | DDL failure (e.g. lock timeout) | Do NOT proceed. Inspect logs; re-run `scripts/deploy-prod.sh` in a low-traffic window. The DB is either unchanged (transaction roll-back) or already migrated — `migrate deploy` is idempotent either way. |
-| Some containers on 2.10.2, others on 2.10.1 | Interrupted `up -d` | Complete `scripts/deploy-prod.sh` from the clean 2.10.2 `main`; verify `x-tornscope-build` on every API response. |
+| `migrate` container exited non-zero | DDL failure (e.g. lock timeout) | Do NOT proceed. Inspect logs; re-run the §10.3 upgrade sequence in a low-traffic window. The DB is either unchanged (transaction roll-back) or already migrated — `migrate deploy` is idempotent either way. |
+| Some containers on 2.10.2, others on 2.10.1 | Interrupted `up -d` | Complete the §10.3 upgrade sequence with `TORNSCOPE_VERSION=2.10.2`; verify `x-tornscope-build` on every API response. |
 | Historical notifications replayed | Would indicate a B2/F1 regression | STOP, roll back per §10.7, capture worker logs + `NotificationState` rows for the affected profiles, and treat as a release blocker. |
 | A T-2 arrives after landing | Would indicate a B3/F2 regression | STOP, roll back per §10.7, capture the event's `expiresAt` / `occurredAt` / `expiresAtReason`, treat as a release blocker. |
 | Data loss suspected | — | Do NOT restart containers repeatedly. Restore the §10.2 dump into isolated infrastructure first, compare, then escalate to a separately authorized full recovery. |
