@@ -1,0 +1,50 @@
+# Idempotent GitHub Release publication for a pushed stable version tag.
+# Runs on main pushes: when the root package version has a matching vX.Y.Z
+# tag and RELEASE-NOTES-X.Y.Z.md, it publishes the Release if it is missing.
+# Uses the built-in GITHUB_TOKEN (contents: write); never re-points a tag.
+name: Publish GitHub Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: create-github-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'Cyxno/tornscope'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Publish release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          notes="docs/RELEASE-NOTES-${version}.md"
+          test -f "$notes" || { echo "Missing $notes"; exit 1; }
+          git rev-parse -q --verify "refs/tags/${tag}" >/dev/null || { echo "Missing ${tag}"; exit 1; }
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release ${tag} already published — no change."
+            exit 0
+          fi
+          commit="$(git rev-parse "${tag}^{commit}")"
+          echo "Publishing ${tag} from ${commit}"
+          gh release create "$tag" \
+            --title "TornScope ${version}" \
+            --notes-file "$notes" \
+            --target "$commit" \
+            --verify-tag
+          gh release view "$tag" --json tagName,name,targetCommitish,url
