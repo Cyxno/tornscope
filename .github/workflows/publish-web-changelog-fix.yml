@@ -1,0 +1,71 @@
+# Web-only corrective build for the 2.10.3 in-app changelog.
+#
+# Scope: rebuild ONLY tornscope-web from the corrective commit, publish under
+# a NEW tag `2.10.3-web-<short-sha>`. It never touches the existing 2.10.3,
+# 2.10 or latest tags, the v2.10.3 Git tag, the GitHub Release, or the
+# api/worker images. Idempotent: an existing target tag is left untouched.
+name: Publish web changelog correction
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/RELEASE-NOTES-2.10.3.md'
+      - '.github/workflows/publish-web-changelog-fix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-web-changelog-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: cyxno
+
+jobs:
+  web:
+    if: github.repository == 'Cyxno/tornscope'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push corrected web image
+        run: |
+          set -euo pipefail
+          base="${REGISTRY}/${OWNER}/tornscope-web"
+          tag="2.10.3-web-${GITHUB_SHA:0:7}"
+          if docker buildx imagetools inspect "${base}:${tag}" >/dev/null 2>&1; then
+            echo "Tag ${tag} already published — refusing to overwrite."
+            exit 0
+          fi
+          echo "Building ${base}:${tag} from ${GITHUB_SHA}"
+          docker buildx build \
+            --push \
+            --provenance=false \
+            --platforms linux/amd64,linux/arm64 \
+            --build-arg "GIT_SHA=${GITHUB_SHA}" \
+            --tag "${base}:${tag}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.title=tornscope-web" \
+            --label "org.opencontainers.image.description=SvelteKit frontend for TornScope (changelog correction)." \
+            --label "org.opencontainers.image.version=2.10.3" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --file docker/web.Dockerfile \
+            .
+          docker buildx imagetools inspect "${base}:${tag}" | tee -a "${GITHUB_STEP_SUMMARY}"

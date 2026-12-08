@@ -142,3 +142,34 @@ and volumes untouched. Do not re-point the published tag or rebuild an
 older image for the worker: a rollback would undo the travel fix and is
 only acceptable when explicitly authorized. GHCR `2.10.2` tags remain
 available for a separately authorized application rollback of API/web.
+
+---
+
+## 11. Web-only changelog correction (post-release)
+
+The tagged release commit `a43e17ea51b03f7078ed49416fa4843a8f37dc61`
+predates the in-app changelog update in commit
+`d17bc3df25005022bfb2878e4bf89fb114d8eccb`. The published
+`tornscope-web:2.10.3` image therefore still renders `2.10.2` as the current
+release, even though the API/worker version and build identity are correct.
+
+This correction is deliberately **web-only**:
+
+- `v2.10.3`, its annotated tag object, the GitHub Release, the existing
+  `web`/`api`/`worker:2.10.3` tags, the release commit, API, worker,
+  PostgreSQL and Redis are all left untouched.
+- A corrective commit on `main` carries this note and a dedicated workflow
+  that rebuilds **only** the web application from that commit with
+  `GIT_SHA` set to the corrective commit.
+- The new image is published under a new, non-colliding tag
+  `2.10.3-web-<short-sha>` with
+  `org.opencontainers.image.version=2.10.3` and
+  `org.opencontainers.image.revision=<corrective commit>`. It is never
+  pushed to the existing `2.10.3`, `2.10` or `latest` tags.
+- Production pins only the `web` service to the new digest-bearing tag;
+  the one-shot `TORNSCOPE_VERSION` selector and all other services are
+  unchanged. Rollback is a restore of the pre-correction Compose backup.
+
+No new version number, no new migration, no patch release: changing all
+nine manifests to `2.10.4` would rewrite the release identity and require
+API/worker rebuilds that this correction explicitly excludes.
