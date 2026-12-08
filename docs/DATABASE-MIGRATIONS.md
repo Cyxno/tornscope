@@ -259,3 +259,11 @@ leaving the columns in place is harmless (they remain NULL for any row
 written by the older worker). Removing them would require a separate,
 explicitly reviewed destructive migration — deliberately out of scope for
 this release.
+
+## 2.10.3 migration delta (2.10.2 → 2.10.3)
+
+None. 2.10.3 only changes how the worker reads a live travel selection; it
+reuses the 2.10.2 schema unchanged. No migration directory is added and no
+data backfill is required. The one-shot `migrate` service still runs
+`prisma migrate deploy` before the app containers start: on an already-migrated
+2.10.2 database that is an idempotent no-op ("No pending migrations to apply").

@@ -30,8 +30,20 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.10.2",
+    version: "2.10.3",
     current: true,
+    summary:
+      "Patch release: travel pre-landing warnings work again with the Torn API v2 live /user payload. The live timer reader now recognises an in-flight selection from time_left > 0 and uses arrival_at as the stable landing instant, with a now + time_left fallback and unchanged legacy v1 compatibility. No schema migration and no new environment variables.",
+    changes: [
+      { kind: "Fixed", text: "Travel pre-landing warnings (T-10 / T-5 / T-2) are restored: the live /user reader no longer looks for a legacy v1 `traveling` boolean that the v2 response never returns, so a flight is observed, a deadline is persisted and the deadline engine can schedule and deliver the warnings again." },
+      { kind: "Fixed", text: "Live v2 detection treats a positive `time_left` as an in-flight flight and uses `arrival_at` as the stable landing instant; when `arrival_at` is absent or in the past it falls back to `now + time_left`. A grounded selection is observed as 'no flight' without fabricating a landing." },
+      { kind: "Technical", text: "Legacy v1 payloads with a `traveling` boolean remain supported. Unobserved travel is still never turned into a landing (F13), and a failed fetch still leaves the persisted schedule untouched." },
+      { kind: "Fixed", text: "A stale future `nextEligibleAt` value could block live notification evaluation even while a travel deadline was due. With v2 detection restored, the deadline-aware due check and bounded wake take effect again; the affected production notification state was cleared. No new migration is involved." },
+    ],
+  },
+  {
+    version: "2.10.2",
+    current: false,
     summary:
       "A delivery-correctness patch for travel warnings, timer transitions and notification copy. Travel landing heads-ups are now scheduled against persisted deadlines instead of chance evaluation ticks, timer-transition notifications that a regression had computed but never delivered are ingested again, drug/medical/booster cooldown alerts are distinct, and notification events record lifecycle instants where they are actually observed. A safe EXPAND migration adds nullable observability columns and must be applied before the 2.10.2 app starts.",
     changes: [
