@@ -81,6 +81,11 @@ jobs:
 
       - name: Record digest
         run: |
+          set -euo pipefail
           base="${REGISTRY}/${OWNER}/tornscope-web"
-          docker buildx imagetools inspect "${base}:${{ steps.tag.outputs.tag }}" | tee -a "${GITHUB_STEP_SUMMARY}"
-          echo "corrective web image: ${base}:${{ steps.tag.outputs.tag }} from ${{ github.sha }}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          output="$(docker buildx imagetools inspect "${base}:${{ steps.tag.outputs.tag }}" 2>&1)"
+          echo "$output" | tee -a "${GITHUB_STEP_SUMMARY}"
+          digest="$(echo "$output" | grep -m1 'Digest:' | awk '{print $2}')"
+          echo "::notice::CORRECTIVE_WEB_TAG=${{ steps.tag.outputs.tag }}"
+          echo "::notice::CORRECTIVE_WEB_REVISION=${{ github.sha }}"
+          echo "::notice::CORRECTIVE_WEB_DIGEST=${digest}"
