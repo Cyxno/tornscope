@@ -607,14 +607,27 @@ export async function fetchLiveTimers(userId: string, tornBaseUrl: string, minIn
   // empty / landed". A partial or permission-limited /user response can omit
   // the travel selection entirely; treating that as a landing used to cancel
   // all deadlines and emit a false `travel_landed`.
-  const travelObserved = body.travel !== undefined && body.travel !== null &&
-    typeof body.travel === "object" && body.travel.traveling !== undefined;
+  // 2.10.2 hotfix: Torn API v2 has NO `traveling` boolean — its travel
+  // selection is `{ destination, method, departed_at, arrival_at, time_left }`
+  // (see UserTravelSchema). The legacy v1 check was therefore always false:
+  // no flight was ever observed, no deadline was persisted, and T-10/T-5/T-2
+  // warnings were never created. `time_left > 0` is the in-flight signal;
+  // `arrival_at` is the stable landing instant (as in the cockpit path).
+  const travel = body.travel;
+  const travelObserved = travel !== undefined && travel !== null &&
+    typeof travel === "object" &&
+    (typeof travel.time_left === "number" || typeof travel.traveling === "boolean");
+  const inFlight = travelObserved &&
+    (typeof travel.time_left === "number" ? travel.time_left > 0 : travel.traveling === true);
+  const travelLandsAt = inFlight
+    ? (typeof travel.arrival_at === "number" && travel.arrival_at > now ? travel.arrival_at : toTs(travel.time_left))
+    : null;
   return {
     cooldownDrugEndsAt: toTs(cd.drug),
     cooldownMedicalEndsAt: toTs(cd.medical),
     cooldownBoosterEndsAt: toTs(cd.booster),
     travelObserved,
-    travelLandsAt: travelObserved && body.travel.traveling === true ? toTs(body.travel.time_left) : null,
+    travelLandsAt,
     hospitalizedUntil: typeof body.basic?.status?.until === "number" && body.basic?.status?.state === "Hospital" ? body.basic.status.until : null,
     jailedUntil: typeof body.basic?.status?.until === "number" && body.basic?.status?.state === "Jail" ? body.basic.status.until : null,
     educationEndsAt: typeof body.education?.timeleft === "number" && body.education.timeleft > 0 ? now + body.education.timeleft : null,
