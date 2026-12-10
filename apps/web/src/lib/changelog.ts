@@ -30,8 +30,23 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.12.0",
+    version: "2.13.0",
     current: true,
+    summary:
+      "Editorial Financial Intelligence: a complete visual generation change, not a restyle. TornScope is now composed like a premium private financial publication — a newspaper masthead and section navigation instead of the sidebar, serif headline figures, ruled sections, charts as captioned analytical figures, and a dedicated Sections Index — across every route. The signature Then & Now figure aligns net-worth and total-battlestat history on one shared date axis. Presentation only: no API, database or data-collection changes, and no schema migration.",
+    changes: [
+      { kind: "Added", text: "Then & Now (Overview and Progression): net-worth development and total-battlestat development drawn on one shared date axis in a single captioned figure, with a linked tooltip reading both series at the same moment. Days without observations break the line rather than interpolating, each series' observed window is stated in the caption, and alignment implies a shared timeline, never causation." },
+      { kind: "Added", text: "Sections Index (/sections): a newspaper-style contents page listing every route by desk — Finance, Character, Play, Record, System — with one-line descriptions, reachable from the gold Sections button in the masthead and designed to work at phone width." },
+      { kind: "Improved", text: "New navigation architecture: the permanent sidebar, top header and bottom tab bar are replaced by an editorial masthead (dateline, player and level, sync status, alerts bell with unread count, identity) over a small-caps section row, plus a slim sticky live-status strip (energy, nerve, happy, life, ready cooldowns and upcoming timers) that keeps critical state visible on every page without dominating the reading column." },
+      { kind: "Improved", text: "Flagship pages recomposed as editorial reports: Overview as an account headline with the net-worth figure, Then & Now, a drop-cap lede, the why-it-moved ledger and a Bulletin rail; Economy as a balance-sheet headline with the wallet bridge visualised above its exact reconciliation; Progression as a character report headed by the total-battlestats figure; Combat as facing directional columns with share bars and each figure stated once." },
+      { kind: "Improved", text: "Paper and Ink editions: both themes were designed as first-class editions — warm paper with lifted sheets and gold rules in light, warm ink with cream type in dark — with serif figures leading statistics, ruled sections replacing card grids, and charts presented as captioned figures. Existing appearance preferences (theme, accent, canvas, density, motion) continue to work unchanged." },
+      { kind: "Improved", text: "Every remaining route migrated in the same language — Today as a day report, Changelog as dated articles, Sync with a serif fleet-pulse headline, Alerts as ruled notices whose unread state is a gold rule, a dot and the word “Unread”, Welcome as an editorial cover — while dense ledgers, tables and settings stay dense and efficient. Mobile layouts were recomposed per page (no horizontal page overflow at 390px) rather than shrunk from desktop." },
+      { kind: "Technical", text: "Presentation-only release: no API, database, worker or data-collection changes, no schema migration and no new dependencies; historical definitions, compare behaviour, URL state, permissions and alert behaviour are preserved. The retired sidebar/header/tab-bar components were removed (their safe-area handling moved to the masthead/layout); the LiveNow board component remains in-tree test-pinned but unmounted, superseded by the live strip and Today's editorial board. Design-challenge evidence (three concepts, screenshots) and the full audit trail live in docs/ui-redesign-2.13/." },
+    ],
+  },
+  {
+    version: "2.12.0",
+    current: false,
     summary:
       "UI Foundation: a consistency release, not a visual rebrand. Every route now renders on one shared design system — the same KPI cards, section headers, notices, segmented controls and dialogs everywhere — with responsive tables that no longer hide columns on mobile, proper keyboard and tab semantics, and corrected settings/appearance behaviour. Presentation only: no API, database or data-collection changes, and no schema migration. The larger visual redesign is a separate future project (2.13.0).",
     changes: [

@@ -8,7 +8,7 @@ TornScope is a self-hostable [Torn](https://www.torn.com) analytics and history 
 
 | | |
 | --- | --- |
-| **Version** | 2.12.0 — [Live instance](https://tornscope.cyxno.eu) |
+| **Version** | 2.13.0 — [Live instance](https://tornscope.cyxno.eu) |
 | **CI** | [GitHub Actions](.github/workflows/ci.yml): lint, typecheck, svelte-check, tests, build, Docker smoke |
 | **Docker images** | [![Docker images on GHCR](https://img.shields.io/badge/images-ghcr.io%2Fcyxno-2088FF)](https://github.com/Cyxno?tab=packages&repo_name=tornscope) published per release — web / api / worker |
 | **Runtime** | Docker Compose (Node ≥ 20.19, PostgreSQL, Redis) |
@@ -183,7 +183,7 @@ PostgreSQL and Redis intentionally keep their official upstream images — TornS
 
 | Tag | Meaning |
 | --- | --- |
-| `<exact-version>` (e.g. `2.12.0`) | Exact release — **recommended**. The current stable is pinned as `TORNSCOPE_VERSION` in [`.env.example`](.env.example); copy that value into your `.env`. Exact tags are immutable in practice and never re-pointed. |
+| `<exact-version>` (e.g. `2.13.0`) | Exact release — **recommended**. The current stable is pinned as `TORNSCOPE_VERSION` in [`.env.example`](.env.example); copy that value into your `.env`. Exact tags are immutable in practice and never re-pointed. |
 | `2.x` | Rolling minor line — moves with new 2.x patch releases |
 | `2` | Rolling major line — moves with new 2.x releases |
 | `latest` | Current stable release (tracks the highest 2.x.x tag) |
@@ -385,7 +385,7 @@ tornscope/
 ## Changelog & releases
 
 - In-app: the **Changelog** page (`/changelog`) documents every release.
-- Repository: tagged releases and the [release notes in `docs/`](docs/) (`RELEASE-NOTES-*.md`), including [2.12.0](docs/RELEASE-NOTES-2.12.0.md), [2.11.0](docs/RELEASE-NOTES-2.11.0.md), [2.10.3](docs/RELEASE-NOTES-2.10.3.md), [2.10.2](docs/RELEASE-NOTES-2.10.2.md) and [2.10.1](docs/RELEASE-NOTES-2.10.1.md).
+- Repository: tagged releases and the [release notes in `docs/`](docs/) (`RELEASE-NOTES-*.md`), including [2.13.0](docs/RELEASE-NOTES-2.13.0.md), [2.12.0](docs/RELEASE-NOTES-2.12.0.md), [2.11.0](docs/RELEASE-NOTES-2.11.0.md), [2.10.3](docs/RELEASE-NOTES-2.10.3.md), [2.10.2](docs/RELEASE-NOTES-2.10.2.md) and [2.10.1](docs/RELEASE-NOTES-2.10.1.md).
 
 ## Development
 
