@@ -30,8 +30,23 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.11.0",
+    version: "2.12.0",
     current: true,
+    summary:
+      "UI Foundation: a consistency release, not a visual rebrand. Every route now renders on one shared design system — the same KPI cards, section headers, notices, segmented controls and dialogs everywhere — with responsive tables that no longer hide columns on mobile, proper keyboard and tab semantics, and corrected settings/appearance behaviour. Presentation only: no API, database or data-collection changes, and no schema migration. The larger visual redesign is a separate future project (2.13.0).",
+    changes: [
+      { kind: "Improved", text: "Shared design-system components across all routes: KPI cards and stat strips, section headers, notices, coverage banners, disclosures, progress bars, expandable rows and segmented controls replace the per-page hand-rolled tiles and strips, so Overview, Economy, Progression, Crimes, Combat, Activities, Records, Insights, History, Notifications and Settings all present figures the same way. All calculations, URL state and figures are unchanged." },
+      { kind: "Improved", text: "Responsive tables and mobile layouts: columns that were hidden on small screens are present again (Activity, Logs), tables now scroll with every column available, cramped fixed grids on phones were corrected, and the mobile navigation sheet gained a focus trap and body scroll lock." },
+      { kind: "Improved", text: "Accessibility and keyboard navigation: tab rails are real tablists with arrow-key roving, segmented controls expose pressed state, touch targets are at least 40px, and the app's remaining native confirm()/alert() calls were replaced by a focus-trapped dialog component with Escape and backdrop cancel." },
+      { kind: "Improved", text: "Dialogs and notification UX: deleting a goal, backfilling sync history and removing an alert channel now ask through the shared confirmation dialog instead of browser-native prompts; stale-data and coverage banners use one consistent notice treatment; the Faction page gained ?tab= deep links, and the legacy organized-crimes/ranked-wars subroutes redirect to the right tab." },
+      { kind: "Fixed", text: "Settings and appearance corrections: resetting appearance now also resets the canvas choice (it was silently kept), the theme preview follows the chosen accent, the danger zone lost its double border, custom date inputs no longer force a dark color scheme, and the Timeline no longer drops event descriptions on mobile." },
+      { kind: "Fixed", text: "Logs: a failed load-more no longer replaces the already-loaded table — the error appears separately with a retry, keeping the rows you were reading." },
+      { kind: "Technical", text: "Presentation-only release: no API, database, worker or data-collection changes, no schema migration and no new dependencies. Historical analytics definitions are untouched. Known exceptions carried honestly: native title tooltips remain (a dedicated tooltip component is deferred to its own reviewed pass), Combat's directional columns and Travel's table/card trip log stay as documented deliberate exceptions, and Education keeps its documented hidden date-range reload. The audit trail of the migration lives in docs/ui-refresh-2.12/." },
+    ],
+  },
+  {
+    version: "2.11.0",
+    current: false,
     summary:
       "Historical analytics expansion: TornScope now closes the Phase 0 collection gaps and lets you measure change over time. Money and education positions are snapshotted hourly, seven more money-log categories are collected, and long histories resume cleanly instead of restarting at the page cap. On top of that history sit Period-over-Period compare blocks on Overview, Economy and Progression, Personal Records, a unified Progression Timeline and a Weekly Summary. Two EXPAND-ONLY migrations add the new snapshot tables and nullable walk-resume columns; no existing history is touched, rewritten or fabricated.",
     changes: [
