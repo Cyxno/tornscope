@@ -115,7 +115,8 @@ Executed for this release candidate (2026-12-10):
 - Full DB-backed test suite against PostgreSQL (UTC, CI-equivalent):
   2,399 passed / 2 failed on the integrated tree — the two failures being
   the pre-existing changelog pair (`package.json` 2.10.3 vs changelog top
-  2.10.2), fixed by this release's changelog entry. One intermittent
+  2.10.2), fixed by this release's changelog entry. Re-run on the final
+  2.11.0 tree: **2,401 passed / 0 failed** (191 files). One intermittent
   parallel-scheduling failure observed in `multi-user-isolation`
   (owner row deleted by a concurrent suite sharing the test DB; passes
   isolated 11/11 and on full re-run) — test-harness property, not product
@@ -131,7 +132,8 @@ Executed for this release candidate (2026-12-10):
 - Image builds for web/api/worker + migrator from the release tree, and
   the CI Docker smoke test green end-to-end (`/api/ready` ready, web 200,
   build identity == baked GIT_SHA, 35 external production containers
-  verified unchanged).
+  verified unchanged) — executed on both the integrated tree and the final
+  2.11.0 release tree.
 - Production-copy migration rehearsal as described in §3.
 - Not executed without a push (by design): hosted GitHub Actions CI and
   GHCR publication — both run on the tag push; local replication of every
