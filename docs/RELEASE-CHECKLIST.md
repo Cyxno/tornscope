@@ -58,12 +58,13 @@ proves the tree is internally coherent whatever it is).
 - [ ] Version bumped in root + all workspace `package.json` files (one
       value, enforced by `scripts/version-check.mjs`).
 - [ ] Upgrade/upgrade-checklist docs for operators updated when behavior,
-      env vars or migrations changed. **2.10.2:** the complete operator
+      env vars or migrations changed. **2.10.3:** the complete operator
       upgrade / backup / verification / rollback / partial-deployment-recovery
       runbook is §10 of
-      [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md). It is written for
-      the ACTUAL Unraid production topology (local builds, one-shot `migrate`
-      service, `GIT_SHA` build identity — NOT GHCR / `TORNSCOPE_VERSION`).
+      [RELEASE-NOTES-2.10.3.md](RELEASE-NOTES-2.10.3.md). It extends the
+      corrected GHCR prebuilt-image topology (`TORNSCOPE_VERSION`, one-shot
+      `migrate` service, OCI revision / `x-tornscope-build` identity) first
+      documented in §10 of [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md).
 - [ ] `.env.example` `TORNSCOPE_VERSION` updated to the release version.
 
 ## 6. Container image publication
@@ -83,9 +84,12 @@ proves the tree is internally coherent whatever it is).
 ## 7. Deployment
 
 - [ ] Dev stack ran the exact release SHA with green gates before promotion.
-- [ ] `scripts/deploy-prod.sh` is the only production path: branch/dirty/
-      origin guards, migration one-shot gating, readiness probe and the
-      build-identity assertion (deploy fails non-zero when the running
-      `x-tornscope-build` does not match the deployed commit).
+- [ ] On the ACTIVE Unraid host the only production path is §10 of the
+      current release notes: from `/mnt/cache/appdata/tornscope/compose`,
+      back up `.env` / the database, bump `TORNSCOPE_VERSION`, pull the
+      verified GHCR images, then `up -d migrate` → `api worker` → `web`.
+      Verify `/api/ready`, web 200 and `x-tornscope-build` against the release
+      commit. `scripts/deploy-prod.sh` describes the retired local-build
+      topology and MUST NOT be used there.
 - [ ] Post-deploy: `/api/ready` green, web 200, build header == deployed SHA,
       no new sync failures over the first hours.

@@ -138,6 +138,19 @@ these warnings **persisted deadlines** rather than polling accidents.
 Multiple thresholds crossed in one evaluation window all become due; each is
 composed centrally (composeTravelWarning) and ingested independently.
 
+### 2a.1 Live travel detection on Torn API v2 (2.10.3)
+
+The deadline scheduler above can only warn about a flight the live reader
+actually observes. `fetchLiveTimers()` used to require a legacy v1
+`travel.traveling` boolean; the v2 `/user` response has no such field, so no
+flight was observed, no deadline was persisted and no T-10 / T-5 / T-2 warning
+was created. Since 2.10.3 an in-flight selection is detected from a positive
+`time_left`, with `arrival_at` used as the stable landing instant and
+`now + time_left` as the fallback when `arrival_at` is absent or in the past.
+Legacy v1 payloads with `traveling: true` still resolve. A grounded selection
+is observed as "no flight", and an entirely missing selection remains
+unobserved (F13) — neither fabricates a landing or cancels a schedule.
+
 ### 2b. Cooldowns and the drug identity rule (2.10.2)
 
 `drug_cooldown`, `medical_cooldown`, `booster_cooldown` are **three independent
