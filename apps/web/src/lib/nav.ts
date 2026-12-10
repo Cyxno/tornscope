@@ -82,6 +82,9 @@ const changelog: NavItem = { href: "/changelog", label: "Changelog", icon: "chan
 export const PERSISTENT_ITEMS: NavItem[] = [
   { href: "/sync", label: "Sync status", icon: "sync", section: "system" },
   { href: "/settings", label: "Settings", icon: "settings", section: "system" },
+  // 2.13 editorial: the newspaper Sections Index — a persistent affordance
+  // (masthead button) rather than a section-list row.
+  { href: "/sections", label: "Sections", icon: "menu", section: "system" },
 ];
 
 // ---- Structure -----------------------------------------------------------------

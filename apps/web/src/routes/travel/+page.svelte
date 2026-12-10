@@ -16,6 +16,7 @@
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import EditorialFigure from "$lib/components/editorial/EditorialFigure.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
   import { C, GRID, timeAxis, valueAxis, moneyValueAxis, moneyTooltipValue, dayLabel, axisTimeTooltip, MOTION } from "$lib/charts";
   import * as td from "$lib/time-display.svelte.js";
@@ -200,10 +201,10 @@
       <!-- Estimate block: the page's hero figure, on open canvas -->
       <section class="section-rule" aria-label="Estimated profit">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p class="section-label">Tracked trip profit</p>
+          <p class="kicker">Tracked trip profit</p>
           <span class="text-[10px] font-medium uppercase tracking-[0.14em] text-warning">estimated</span>
         </div>
-        <p class="hero-num tnum mt-3 {summary.estimatedProfit.value === null ? 'text-fg-faint' : summary.estimatedProfit.value >= 0 ? 'text-positive' : 'text-negative'}">
+        <p class="display-figure tnum mt-3 {summary.estimatedProfit.value === null ? 'text-fg-faint' : summary.estimatedProfit.value >= 0 ? 'text-positive' : 'text-negative'}">
           {formatKpiValue(summary.estimatedProfit, formatSignedMoneyCompact)}
         </p>
         <StatStrip cols={5} class="mt-6">
@@ -345,9 +346,13 @@
           </Panel>
         </div>
         <div class="min-w-0 lg:col-span-3">
-          <Panel title="Activity by departure day" caption="One lens at a time — estimated profit, departures or time in the air" flush>
+          <EditorialFigure
+            label="Activity by departure day"
+            caption="One lens at a time — estimated profit, departures or time in the air"
+            source={chartMetric === "profit" ? "Estimated · catalog prices" : "Recorded trip history"}
+          >
             {#if summary.overview}
-              <div class="flex gap-1.5 px-6 pt-4" role="tablist" aria-label="Daily chart lens">
+              <div class="flex flex-wrap gap-1.5 pt-3" role="tablist" aria-label="Daily chart lens">
                 {#each [["profit", "Profit"], ["trips", "Trips"], ["flightTime", "Flight time"]] as [key, label] (key)}
                   <button
                     type="button"
@@ -366,7 +371,7 @@
             {:else}
               <Chart option={dayOption} height={280} />
             {/if}
-          </Panel>
+          </EditorialFigure>
         </div>
       </section>
 

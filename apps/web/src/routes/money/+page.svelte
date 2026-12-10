@@ -22,6 +22,7 @@
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import LensSwitcher from "$lib/components/LensSwitcher.svelte";
+  import EditorialFigure from "$lib/components/editorial/EditorialFigure.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
   import { C, ct, TOOLTIP, LEGEND, GRID, timeAxis, valueAxis, moneyValueAxis, moneyTooltipValue, dayLabel, axisTimeTooltip, tealArea, MOTION, surface, categoricalColors } from "$lib/charts";
@@ -430,9 +431,12 @@
          EconomySimple already leads with the same result, so the prose
          section (which ends in wallet turnover) stays out of the way. ═══ -->
     {#if prefs.mode === "advanced"}
-    <section aria-labelledby="economy-editorial" class="rounded-card border border-border bg-surface px-5 py-5 shadow-panel sm:px-7">
+    <!-- 2.13 editorial headline block (was a card): kicker + jump chips,
+         the closing net worth as the display figure, then the unchanged
+         narrative — wealth result first, wallet turnover last. -->
+    <section aria-labelledby="economy-editorial" class="rule-double pt-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="economy-editorial" class="section-label">{period} at a glance</h2>
+        <h2 id="economy-editorial" class="kicker">{period} at a glance</h2>
         <div class="flex flex-wrap items-center gap-2">
             <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Official Torn snapshot delta — not profit" onclick={() => jumpToLens("networth")}>net worth</button>
             <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Value gained or lost" onclick={() => jumpToLens("effect")}>economic effect</button>
@@ -440,6 +444,19 @@
             <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Money that moved through the wallet" onclick={() => jumpToLens("cash")}>cash movement</button>
         </div>
       </div>
+      <p class="display-figure mt-4 text-fg">{formatKpiValue(economy.networth.current)}</p>
+      {#if economy.networth.coverage === "none"}
+        <p class="mt-2 text-sm text-fg-muted"><span class="font-medium">Insufficient history</span> <span class="text-fg-faint">— change needs two snapshots in range</span></p>
+      {:else}
+        <p class="font-display mt-2 text-[19px] italic leading-snug {economy.networth.change.value === null ? 'text-fg-muted' : economy.networth.change.value >= 0 ? 'text-positive' : 'text-negative'}">
+          <span class="tnum">{economy.networth.baseline !== null ? formatMoneyCompact(economy.networth.baseline) : "—"}</span>
+          <span class="not-italic text-fg-faint">→</span>
+          <span class="tnum">{formatKpiValue(economy.networth.current)}</span>
+          {#if economy.networth.change.value !== null}
+            <span class="tnum">· {formatSignedMoneyCompact(economy.networth.change.value)}{#if economy.networth.changePct !== null}<span class="text-fg-muted"> ({economy.networth.changePct >= 0 ? "+" : ""}{economy.networth.changePct.toFixed(2)}%)</span>{/if}</span>
+          {/if}
+        </p>
+      {/if}
       {#if editorial.lead}
         <p class="mt-3 max-w-4xl font-display text-lg leading-relaxed text-fg sm:text-xl">{editorial.lead}</p>
         {#each editorial.support as sentence (sentence)}
@@ -885,13 +902,13 @@
             <!-- Donut legends need ~210px min-content per column; two chart panels only
                  genuinely fit side by side on very wide screens. -->
             <section class="grid gap-6 min-[1500px]:grid-cols-2">
-              <Panel title="Wallet inflow vs outflow" caption="Per-bucket wallet movement in both directions — transport, not income" flush>
+              <EditorialFigure label="Wallet inflow vs outflow" caption="Per-bucket wallet movement in both directions — transport, not income" source="Wallet transport · not P&L">
                 {#if !flowOption}
                   <StateMessage state="empty" compact title="No flow to show" />
                 {:else}
-                  <Chart option={flowOption} height={260} />
+                  <Chart option={flowOption} height={290} />
                 {/if}
-              </Panel>
+              </EditorialFigure>
               <Panel title="Received vs spent mix" caption="Top categories by side — legends sit below each chart, never over the graphic">
                 {#if (economy.cashFlow.incomeByCategory ?? []).length === 0 && (economy.cashFlow.expensesByCategory ?? []).length === 0}
                   <StateMessage state="empty" compact title="No categories to break down" />
@@ -907,11 +924,11 @@
                   <div class="@container">
                     <div class="grid grid-cols-1 gap-6 @min-[560px]:grid-cols-2">
                       <div class="min-w-0">
-                        <p class="mb-1 text-center text-[11px] font-semibold uppercase tracking-[0.13em] text-fg-muted">Wallet inflow</p>
+                        <EditorialFigure label="Wallet inflow mix" source="Wallet transport · not P&L">
                         {#if receivedDonut}
-                          <Chart option={receivedDonut} height={170} />
+                          <Chart option={receivedDonut} height={190} />
                         {:else}
-                          <div class="flex h-[170px] items-center justify-center text-xs text-fg-faint">No received cash in this range</div>
+                          <div class="flex h-[190px] items-center justify-center text-xs text-fg-faint">No received cash in this range</div>
                         {/if}
                         <ul class="mx-auto mt-2 grid w-full max-w-sm gap-1 text-xs">
                           {#each receivedSlices as slice (slice.name)}
@@ -923,13 +940,14 @@
                             </li>
                           {/each}
                         </ul>
+                        </EditorialFigure>
                       </div>
                       <div class="min-w-0">
-                        <p class="mb-1 text-center text-[11px] font-semibold uppercase tracking-[0.13em] text-fg-muted">Wallet outflow</p>
+                        <EditorialFigure label="Wallet outflow mix" source="Wallet transport · not P&L">
                         {#if spentDonut}
-                          <Chart option={spentDonut} height={170} />
+                          <Chart option={spentDonut} height={190} />
                         {:else}
-                          <div class="flex h-[170px] items-center justify-center text-xs text-fg-faint">No spent cash in this range</div>
+                          <div class="flex h-[190px] items-center justify-center text-xs text-fg-faint">No spent cash in this range</div>
                         {/if}
                         <ul class="mx-auto mt-2 grid w-full max-w-sm gap-1 text-xs">
                           {#each spentSlices as slice (slice.name)}
@@ -941,6 +959,7 @@
                             </li>
                           {/each}
                         </ul>
+                        </EditorialFigure>
                       </div>
                     </div>
                   </div>
@@ -1028,13 +1047,13 @@
               {/if}
             </Panel>
 
-            <Panel title="Cumulative net cash movement" caption="Running cash flow across the selected range — a wallet-basis figure, not wealth change" flush>
+            <EditorialFigure label="Cumulative net cash movement" caption="Running cash flow across the selected range — a wallet-basis figure, not wealth change" source="Wallet-basis running total">
               {#if !cumulativeOption}
                 <StateMessage state="empty" compact title="No money events in this range" />
               {:else}
-                <Chart option={cumulativeOption} height={280} />
+                <Chart option={cumulativeOption} height={300} />
               {/if}
-            </Panel>
+            </EditorialFigure>
           </div>
 
       </div>
@@ -1058,6 +1077,30 @@
               <div class="flex items-baseline justify-between gap-3 border-t border-border pt-1.5"><dt class="font-medium text-fg">Residual</dt><dd class="tnum font-semibold text-fg-faint">—</dd></div>
             </dl>
           {:else}
+            <!-- 2.13 proportional bridge (presentation only): segment widths
+                 share the max(opening, expected, actual, opening+inflows)
+                 scale; the exact <dl> below stays authoritative. -->
+            {@const bridgeScale = Math.max(wallet.openingWallet ?? 0, wallet.expectedClosingWallet ?? 0, wallet.closingWallet ?? 0, (wallet.openingWallet ?? 0) + wallet.recordedInflows, 1)}
+            <div
+              class="mb-4 flex h-2.5 w-full overflow-hidden rounded-full bg-surface-2"
+              role="img"
+              aria-label={`Wallet bridge: opening ${formatMoneyFull(wallet.openingWallet)}, recorded inflows +${formatMoneyFull(wallet.recordedInflows)}, recorded outflows -${formatMoneyFull(wallet.recordedOutflows)}, expected closing ${formatMoneyFull(wallet.expectedClosingWallet)}, actual closing ${formatMoneyFull(wallet.closingWallet)}, residual ${formatSignedMoney(wallet.residual)}`}
+            >
+              <span class="h-full bg-surface-3" style="width: {((wallet.openingWallet ?? 0) / bridgeScale) * 100}%" title="Opening wallet {formatMoneyCompact(wallet.openingWallet)}"></span>
+              <span class="h-full bg-accent" style="width: {(wallet.recordedInflows / bridgeScale) * 100}%" title="Recorded inflows +{formatMoneyCompact(wallet.recordedInflows)}"></span>
+              <span class="h-full bg-negative/70" style="width: {(wallet.recordedOutflows / bridgeScale) * 100}%" title="Recorded outflows -{formatMoneyCompact(wallet.recordedOutflows)}"></span>
+              {#if wallet.residual !== null && wallet.residual > 0}
+                <span class="h-full bg-warning" style="width: {(wallet.residual / bridgeScale) * 100}%" title="Residual {formatSignedMoney(wallet.residual)}"></span>
+              {/if}
+            </div>
+            <ul class="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-fg-muted" aria-hidden="true">
+              <li class="flex items-center gap-1.5"><span class="h-2 w-2 shrink-0 rounded-full bg-surface-3"></span>Opening <span class="tnum">{formatMoneyCompact(wallet.openingWallet)}</span></li>
+              <li class="flex items-center gap-1.5"><span class="h-2 w-2 shrink-0 rounded-full bg-accent"></span>Inflows <span class="tnum">+{formatMoneyCompact(wallet.recordedInflows)}</span></li>
+              <li class="flex items-center gap-1.5"><span class="h-2 w-2 shrink-0 rounded-full bg-negative/70"></span>Outflows <span class="tnum">-{formatMoneyCompact(wallet.recordedOutflows)}</span></li>
+              {#if wallet.residual !== null && wallet.residual > 0}
+                <li class="flex items-center gap-1.5"><span class="h-2 w-2 shrink-0 rounded-full bg-warning"></span>Residual <span class="tnum">{formatSignedMoney(wallet.residual)}</span></li>
+              {/if}
+            </ul>
             <dl class="space-y-1.5 text-[13px]">
               <div class="flex items-baseline justify-between gap-3">
                 <dt class="text-fg-muted">Opening wallet{#if wallet.openingSnapshotAt !== null}<span class="ml-1.5 text-[10px] text-fg-faint">{td.displayDate(wallet.openingSnapshotAt)}</span>{/if}</dt>

@@ -119,7 +119,7 @@
 
 <svelte:head><title>Logs · TornScope</title></svelte:head>
 
-<div class="space-y-8 lg:space-y-10">
+<div class="min-w-0 space-y-8 lg:space-y-10">
   <PageHeader
     eyebrow="Personal · Deep analytics"
     title="Log explorer"
@@ -191,7 +191,7 @@
   {:else if data}
     {#if meta}
       <p class="text-xs text-fg-faint">
-        {formatNumberCompact(meta.totalLogs)} stored log{meta.totalLogs === 1 ? "" : "s"} in range{meta.oldestAt ? ` · archive reaches back to ${td.displayDate(meta.oldestAt)}` : ""}
+        <span class="serif-num text-[13px] font-semibold text-fg-muted">{formatNumberCompact(meta.totalLogs)}</span> stored log{meta.totalLogs === 1 ? "" : "s"} in range{meta.oldestAt ? ` · archive reaches back to ${td.displayDate(meta.oldestAt)}` : ""}
         · exports stream server-side (max 50,000 rows) and contain only your own data
       </p>
     {/if}
@@ -200,8 +200,8 @@
       <StateMessage state="empty" title="No logs match these filters" hint="Widen the date range or clear a filter." />
     {:else}
       <Panel flush>
-        <div class="overflow-x-auto">
-          <table class="tsv-table">
+        <div class="min-w-0 overflow-x-auto">
+          <table class="tsv-table min-w-[640px]">
             <thead>
               <tr>
                 <th>When</th>
@@ -235,7 +235,7 @@
                   <tr class="bg-surface-2/40">
                     <td colspan="7">
                       <div class="px-2 py-3">
-                        <p class="section-label">Payload digest</p>
+                        <p class="kicker">Payload digest</p>
                         <dl class="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3">
                           {#each log.details as d (d.key)}
                             <div class="flex min-w-0 items-baseline justify-between gap-3">

@@ -190,7 +190,7 @@
           caption={`From ${overview.factionTrend.delta.points} stored snapshots${overview.factionTrend.delta.trackingSince !== null ? ` since ${td.displayDate(overview.factionTrend.delta.trackingSince)}` : ""} — every point is a real stored snapshot`}
           flush
         >
-          <div class="grid grid-cols-2 gap-px bg-border md:grid-cols-4">
+          <div class="grid min-w-0 grid-cols-2 gap-px bg-border md:grid-cols-4">
             <Stat label="Respect now" valueSize="md" value={overview.factionTrend.delta.respect.closing !== null ? overview.factionTrend.delta.respect.closing.toLocaleString("en-US") : "—"} />
             <Stat
               label="Respect change"
@@ -215,7 +215,7 @@
 
       {#if overview.currentWar}
         <Panel title="Current ranked war" caption="Live state from Torn" flush>
-          <div class="grid grid-cols-2 gap-px bg-border md:grid-cols-4">
+          <div class="grid min-w-0 grid-cols-2 gap-px bg-border md:grid-cols-4">
             <Stat label="Opponent" valueSize="md" value={overview.currentWar.opponentName ?? "—"} />
             <Stat label="Score" valueSize="md" value={`${overview.currentWar.ourScore ?? "—"} : ${overview.currentWar.opponentScore ?? "—"}`} />
             <Stat label="Target" valueSize="md" value={overview.currentWar.targetScore !== null ? String(overview.currentWar.targetScore) : "—"} />
@@ -242,7 +242,7 @@
               {#each overview.recentWars as w (w.tornWarId)}
                 <tr>
                   <td class="tnum whitespace-nowrap text-xs text-fg-faint">{td.displayDate(w.startedAt)}</td>
-                  <td class="text-fg">{w.opponentName ?? "—"}</td>
+                  <td class="max-w-[220px] truncate text-fg" title={w.opponentName ?? ""}>{w.opponentName ?? "—"}</td>
                   <td><span class={`chip ${resultBadge(w.result)}`}>{w.result}</span></td>
                   <td class="tnum text-right text-fg-muted">{w.ourScore ?? "—"} : {w.opponentScore ?? "—"}</td>
                 </tr>
@@ -279,7 +279,7 @@
                 {#each wars.wars as w (w.tornWarId)}
                   <tr>
                     <td class="tnum whitespace-nowrap text-xs text-fg-faint">{td.displayDateTime(w.startedAt)}</td>
-                    <td class="text-fg">{w.opponentName ?? "—"}</td>
+                    <td class="max-w-[220px] truncate text-fg" title={w.opponentName ?? ""}>{w.opponentName ?? "—"}</td>
                     <td class=""><span class={`chip ${resultBadge(w.result)}`}>{w.result}</span></td>
                     <td class="tnum text-right text-fg-muted">{w.ourScore ?? "—"} : {w.opponentScore ?? "—"}</td>
                     <td class="tnum text-right text-fg-muted">{w.myAttacks}</td>
@@ -315,7 +315,7 @@
                 {#each members.members as m (m.memberId)}
                   <tr>
                     <td class="">
-                      <span class="font-medium text-fg">{m.name ?? `Member ${m.memberId}`}</span>
+                      <span class="inline-block max-w-[200px] truncate align-bottom font-medium text-fg" title={m.name ?? ""}>{m.name ?? `Member ${m.memberId}`}</span>
                       {#if m.isCurrentUser}<span class="chip chip-accent chip-xs ml-2">you</span>{/if}
                     </td>
                     <td class="text-fg-muted">{m.position ?? "—"}</td>
@@ -374,7 +374,7 @@
             {#each mine as oc (oc.ocId)}
               <div class="px-6 py-4">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <span class="text-[15px] font-semibold text-fg">{oc.name}</span>
+                  <span class="min-w-0 text-[15px] font-semibold text-fg" title={oc.name}>{oc.name}</span>
                   {#if oc.tier !== null}
                     <span class="chip chip-info" title="Torn difficulty rating — the tier number of this scenario">Tier {oc.tier}</span>
                   {/if}
@@ -416,7 +416,7 @@
               <tbody>
                 {#each others.slice(0, 20) as oc (oc.ocId)}
                   <tr>
-                    <td class="font-medium text-fg">{oc.name}</td>
+                    <td class="max-w-[220px] truncate font-medium text-fg" title={oc.name}>{oc.name}</td>
                     <td class="">{#if oc.tier !== null}<span class="text-fg-muted">Tier {oc.tier}</span>{:else}<span class="text-xs text-fg-faint">Tier unavailable</span>{/if}</td>
                     <td class=""><span class="chip">{oc.status}</span></td>
                     <td class="">
@@ -468,7 +468,7 @@
                 {#each completed.slice(0, 30) as oc (oc.ocId)}
                   {@const hasItems = (oc.rewardItemsDetailed?.length ?? 0) > 0}
                   <tr>
-                    <td class="font-medium text-fg">{oc.name}</td>
+                    <td class="max-w-[220px] truncate font-medium text-fg" title={oc.name}>{oc.name}</td>
                     <td class="">{#if oc.tier !== null}<span class="text-fg-muted">Tier {oc.tier}</span>{:else}<span class="text-xs text-fg-faint">—</span>{/if}</td>
                     <td class="">
                       <span class={`chip ${oc.status === "Successful" ? "chip-positive" : "chip-negative"}`}>{oc.status}</span>
@@ -488,7 +488,7 @@
                           </p>
                           {#if hasItems}
                             {#each oc.rewardItemsDetailed! as item (item.itemId + ":" + item.quantity)}
-                              <p class="text-fg-muted">
+                              <p class="max-w-[240px] break-words text-fg-muted">
                                 {item.quantity} × {item.name}
                                 {#if item.estimatedValue !== null}
                                   <span class="tnum text-fg-faint">({formatMoneyCompact(item.estimatedValue)})</span>
@@ -537,7 +537,7 @@
               <tbody>
                 {#each expired.slice(0, 20) as oc (oc.ocId)}
                   <tr>
-                    <td class="text-fg-muted">{oc.name}</td>
+                    <td class="max-w-[260px] truncate text-fg-muted" title={oc.name}>{oc.name}</td>
                     <td class="text-xs text-fg-faint">{oc.status}</td>
                   </tr>
                 {/each}

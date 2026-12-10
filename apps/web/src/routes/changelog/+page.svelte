@@ -38,18 +38,26 @@
     {#each releases as release (release.version)}
       {@const groups = entriesByKind(release)}
       <section aria-label={`Release ${release.version}`} class="scroll-mt-24">
-        <!-- Release header: version — the current deployment marked -->
-        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border pb-3">
-          <h2 class="font-display text-[22px] font-medium leading-tight text-fg">
-            {release.version}
+        <!-- Release header: the version is the dateline (the structured
+             source carries no calendar dates, and none are invented here);
+             the current deployment is marked in words, not color alone. -->
+        <div class="rule-double pt-3">
+          <p class="kicker">Release</p>
+          <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+            <h2 class="font-display text-[30px] font-medium leading-tight text-fg">
+              {release.version}
+            </h2>
             {#if release.current}
-              <span class="ml-1 inline-flex h-2 w-2 translate-y-[-2px] rounded-full bg-accent" title="This deployment runs this release" aria-label="current release"></span>
+              <span class="chip chip-accent" title="This deployment runs this release">
+                <span class="inline-flex h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"></span>
+                Current release
+              </span>
             {/if}
-          </h2>
+          </div>
         </div>
 
         {#if release.summary}
-          <p class="mt-3 max-w-3xl text-[13px] leading-relaxed text-fg-muted">{release.summary}</p>
+          <p class="fig-caption mt-3 max-w-3xl text-[15px] leading-relaxed">{release.summary}</p>
         {/if}
 
         <!-- Compact categorized changes — no wall-of-text cards -->
@@ -60,7 +68,7 @@
               <ul class="mt-1.5 space-y-1.5">
                 {#each group.entries as entry (entry)}
                   <li class="flex min-w-0 gap-2 text-[12.5px] leading-relaxed text-fg-muted">
-                    <span class="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-border-strong" aria-hidden="true"></span>
+                    <span class="mt-[6px] h-1.5 w-1.5 shrink-0 bg-rule" aria-hidden="true"></span>
                     <span class="min-w-0">{entry}</span>
                   </li>
                 {/each}

@@ -8,6 +8,7 @@
   import KpiCard from "$lib/components/KpiCard.svelte";
   import StatStrip from "$lib/components/StatStrip.svelte";
   import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -80,7 +81,7 @@
         <KpiCard flat label="Sum of logged gains" valueSize="md" value={data.skill.totalGain !== null ? `+${data.skill.totalGain.toFixed(4)}` : "—"} />
         <KpiCard flat label="Skill level-ups" valueSize="md" value={String(data.skill.levelUps)} />
       </StatStrip>
-      <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
+      <p class="fig-caption mt-3 max-w-3xl">
         Skill values are exact strings from Torn's hunting logs. Hunting cash is semantic-only: Torn emits no money logs for prey sales, so these amounts appear here and nowhere else in TornScope — never double counted.
       </p>
     </section>
@@ -92,8 +93,7 @@
         hint="Hunting sessions appear as Torn logs sync."
       />
     {:else}
-      <section class="section-rule" aria-label="Session types">
-        <SectionHeader title="By session type" />
+      <EditorialSection title="By session type">
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -119,11 +119,11 @@
           </table>
         </div>
         {#if data.bestHunt}
-          <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+          <p class="fig-caption mt-2 max-w-3xl">
             Best session: {formatSignedMoneyCompact(data.bestHunt.net)} on {td.displayDate(data.bestHunt.occurredAt)}.
           </p>
         {/if}
-      </section>
+      </EditorialSection>
 
       {#if data.recent.length > 0}
         <section class="section-rule" aria-label="Recent sessions">

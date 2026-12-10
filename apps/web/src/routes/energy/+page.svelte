@@ -11,6 +11,7 @@
   import Notice from "$lib/components/Notice.svelte";
   import BreakdownList from "$lib/components/BreakdownList.svelte";
   import Chart from "$lib/components/Chart.svelte";
+  import EditorialFigure from "$lib/components/editorial/EditorialFigure.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import { availabilityHasData } from "$lib/capabilities";
@@ -131,13 +132,15 @@
     {/if}
 
     <!-- Hero chart: daily/weekly/monthly gained vs spent vs lost -->
-    <Panel title="Energy over time" caption="Gained vs spent vs lost per {data.chartInterval === 'day' ? 'day' : data.chartInterval === 'week' ? 'week' : 'month'} — scroll or pinch inside the chart to zoom" flush>
+    <EditorialFigure label="Fig. — Energy over time" caption="Gained vs spent vs lost per {data.chartInterval === 'day' ? 'day' : data.chartInterval === 'week' ? 'week' : 'month'} — scroll or pinch inside the chart to zoom">
       {#if !chartOption}
-        <StateMessage state="empty" compact title="No energy activity in this range" hint="Activity appears as Torn logs and bar snapshots sync, or widen the date range." />
+        <div class="pt-3">
+          <StateMessage state="empty" compact title="No energy activity in this range" hint="Activity appears as Torn logs and bar snapshots sync, or widen the date range." />
+        </div>
       {:else}
         <Chart option={chartOption} height={380} />
       {/if}
-    </Panel>
+    </EditorialFigure>
 
     <!-- Drill-down: sources / uses / losses -->
     <section class="grid gap-6 lg:grid-cols-3">

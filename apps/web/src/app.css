@@ -40,15 +40,16 @@
   --color-negative: var(--ds-negative);
   --color-warning: var(--ds-warning);
   --color-info: var(--ds-info);
+  --color-rule: var(--ds-rule);
 
   /* Typography */
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Newsreader Variable", ui-serif, Georgia, "Times New Roman", serif;
 
   /* Radius scale — moderate, tokenized; chips stay full */
-  --radius-card: 16px;
-  --radius-tile: 12px;
-  --radius-control: 8px;
+  --radius-card: 6px;
+  --radius-tile: 4px;
+  --radius-control: 6px;
 
   /* Controls & rhythm */
   --control-height-sm: 30px;
@@ -80,48 +81,52 @@
 
 :root,
 [data-theme="dark"] {
-  --ds-bg: #0a0a0c;
-  --ds-bg-raise: #0f0f12;
-  --ds-surface: #141417;
-  --ds-surface-2: #1a1a1f;
-  --ds-surface-3: #212128;
-  --ds-border: #232329;
-  --ds-border-strong: #34343c;
-  --ds-fg: #f4f4f1;
-  --ds-fg-muted: #a2a2ab;
-  --ds-fg-faint: #7d7d87;
-  --ds-positive: #3fd68f;
-  --ds-negative: #f87171;
-  --ds-warning: #f0b24a;
-  --ds-info: #a78bfa;
-  --ds-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.2), 0 12px 32px -20px rgb(0 0 0 / 0.45);
+  /* 2.13 Editorial ink edition: warm ink field, cream ink, gold rules. */
+  --ds-bg: #16130f;
+  --ds-bg-raise: #1c1915;
+  --ds-surface: #221e18;
+  --ds-surface-2: #29241c;
+  --ds-surface-3: #332d23;
+  --ds-border: #3d372a;
+  --ds-border-strong: #6b6350;
+  --ds-fg: #f0e9da;
+  --ds-fg-muted: #b3a888;
+  --ds-fg-faint: #8a7f68;
+  --ds-positive: #6fce8a;
+  --ds-negative: #e08a7a;
+  --ds-warning: #d9a84e;
+  --ds-info: #b39ddb;
+  --ds-rule: #c9a24b;
+  --ds-shadow-panel: 0 1px 0 rgb(0 0 0 / 0.25);
   --ds-shadow-pop: 0 24px 64px -24px rgb(0 0 0 / 0.65);
-  --ds-table-row-hover: rgb(26 26 31 / 0.5);
-  --ds-table-rule: rgb(35 35 41 / 0.55);
-  --ds-skeleton-stop: #232329;
+  --ds-table-row-hover: rgb(41 36 28 / 0.55);
+  --ds-table-rule: rgb(61 55 42 / 0.55);
+  --ds-skeleton-stop: #3d372a;
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --ds-bg: #f4f3ee;
-  --ds-bg-raise: #edece5;
-  --ds-surface: #fbfaf6;
-  --ds-surface-2: #f1f0e9;
-  --ds-surface-3: #e9e8e0;
-  --ds-border: #dfded4;
-  --ds-border-strong: #c6c5b9;
-  --ds-fg: #26251f;
-  --ds-fg-muted: #5b5a50;
-  --ds-fg-faint: #83826f;
-  --ds-positive: #178a4e;
-  --ds-negative: #c53f3f;
-  --ds-warning: #9a6a10;
-  --ds-info: #6d4fd0;
-  --ds-shadow-panel: 0 1px 2px rgb(38 37 31 / 0.06), 0 12px 32px -22px rgb(38 37 31 / 0.25);
-  --ds-shadow-pop: 0 24px 64px -28px rgb(38 37 31 / 0.35);
-  --ds-table-row-hover: rgb(237 236 229 / 0.6);
-  --ds-table-rule: rgb(223 222 212 / 0.7);
-  --ds-skeleton-stop: #dfded4;
+  /* 2.13 Editorial paper edition: warm paper field, sheets lift near-white. */
+  --ds-bg: #f1ebdd;
+  --ds-bg-raise: #eae2cf;
+  --ds-surface: #fffdf6;
+  --ds-surface-2: #f7f1e3;
+  --ds-surface-3: #efe7d3;
+  --ds-border: #d9cdb2;
+  --ds-border-strong: #b3a37f;
+  --ds-fg: #211d15;
+  --ds-fg-muted: #655c47;
+  --ds-fg-faint: #8d8271;
+  --ds-positive: #1e7a45;
+  --ds-negative: #b23c2a;
+  --ds-warning: #8a6d1f;
+  --ds-info: #5b4bc4;
+  --ds-rule: #8a6d1f;
+  --ds-shadow-panel: 0 1px 0 rgb(33 29 21 / 0.08);
+  --ds-shadow-pop: 0 24px 64px -28px rgb(33 29 21 / 0.38);
+  --ds-table-row-hover: rgb(247 241 227 / 0.7);
+  --ds-table-rule: rgb(217 205 178 / 0.7);
+  --ds-skeleton-stop: #d9cdb2;
   color-scheme: light;
 }
 
@@ -365,12 +370,7 @@
     padding-block: 2.75rem 5rem;
   }
 }
-/* Room for the fixed bottom tab bar (rendered below lg — phone AND tablet). */
-@media (max-width: 1023px) {
-  .page-shell {
-    padding-bottom: 5.75rem;
-  }
-}
+/* 2.13 editorial: no fixed tab bar — the masthead + live strip are sticky in-flow. */
 
 html {
   background-color: var(--color-bg);
@@ -612,7 +612,7 @@ body {
     letter-spacing: 0.11em;
     text-transform: uppercase;
     color: var(--color-fg-faint);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 2px solid var(--color-border-strong);
     white-space: nowrap;
   }
   .tsv-table thead th:last-child,
@@ -655,6 +655,46 @@ body {
     font-weight: 600;
     letter-spacing: -0.02em;
     line-height: 1.02;
+  }
+
+  /* ── 2.13 Editorial system ────────────────────────────────────────── */
+  /* Newspaper double rule (masthead / colophon / figure heads). */
+  .rule-double {
+    border-top: 3px double var(--color-border-strong);
+  }
+  .rule-gold {
+    border-top: 1px solid var(--color-rule);
+  }
+  /* Gold kicker: the editorial eyebrow. */
+  .kicker {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--color-rule);
+  }
+  /* Figure caption: serif italic, printed under charts. */
+  .fig-caption {
+    font-family: var(--font-display);
+    font-style: italic;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--color-fg-muted);
+  }
+  /* The headline figure: serif, tabular, tight. */
+  .display-figure {
+    font-family: var(--font-display);
+    font-size: clamp(3.4rem, 9vw, 6rem);
+    font-weight: 560;
+    letter-spacing: -0.015em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Serif numeral for stat blocks (editorial numbers lead in serif). */
+  .serif-num {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
   }
   /* Diverging signed bar (the ledger-story device). */
   .delta-bar {

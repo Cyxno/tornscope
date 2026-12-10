@@ -353,9 +353,11 @@
           title={`${envLabel} environment`}
         >{envLabel}</span>
       </div>
+      <p class="kicker">Welcome to TornScope</p>
       <h1 class="font-display text-5xl font-medium leading-tight text-fg">
-        A private record of<br />your <span class="italic text-accent">Torn life</span>.
+        A private record of<br />your <span class="italic text-rule">Torn life</span>.
       </h1>
+      <div class="rule-gold mx-auto w-24" aria-hidden="true"></div>
       <p class="mx-auto max-w-md text-sm leading-relaxed text-fg-muted">
         {branding.tagline} — continuously collected and normalized on the TornScope server, from the very first sync onward.
       </p>
@@ -364,8 +366,9 @@
       </p>
     </div>
 
-    <div class="rounded-card border border-border bg-surface p-7 shadow-panel">
+    <div class="border-t-2 border-border-strong bg-surface p-7">
       {#if step === 1}
+        <p class="kicker mb-4">Step 1 · Connect</p>
         <label class="mb-2.5 block text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-faint" for="api-key">Connect Torn API key</label>
         <input
           id="api-key"
@@ -527,6 +530,7 @@
       {:else if step === 2 && detected && accessSummary}
         <!-- Detected access: shown BEFORE anything is stored or synced -->
         <div class="space-y-5">
+          <p class="kicker text-center">Step 2 · Review detected access</p>
           <div class="space-y-1 text-center">
             <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-fg-faint">Detected key</p>
             <p class="font-display text-2xl font-medium text-fg">
@@ -658,6 +662,7 @@
       {:else if step === 3 && existing}
         <!-- Existing TornScope profile found: link, don't duplicate -->
         <div class="space-y-5">
+          <p class="kicker text-center">Step 2 · Link your existing profile</p>
           <div class="space-y-1 text-center">
             <p class="text-sm font-semibold text-warning">Existing TornScope profile found</p>
             <p class="text-[13px] text-fg-muted">
@@ -735,6 +740,7 @@
         </div>
       {:else}
         <div class="space-y-5">
+          <p class="kicker text-center">Step 3 · Initial sync</p>
           <div class="space-y-1 text-center">
             <p class="text-sm font-semibold text-positive">Account connected — live data is available.</p>
             <p class="mx-auto max-w-sm text-[13px] leading-relaxed text-fg-muted">

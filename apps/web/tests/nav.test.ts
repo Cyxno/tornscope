@@ -101,9 +101,10 @@ describe("progressive disclosure structure", () => {
       // The hub must not also be a child somewhere (single representation).
       for (const f of NAV_FAMILIES) expect(f.children).not.toContain(family.parent);
     }
-    // The rail renders hubs as links and nothing inert: no header branch.
-    const rail = read("../src/lib/components/NavRail.svelte");
-    expect(rail).not.toContain("family.header");
+    // 2.13 editorial: the masthead/Sections renders hubs as links and
+    // nothing inert: no family-header branch anywhere in the shell.
+    const masthead = read("../src/lib/components/editorial/Masthead.svelte");
+    expect(masthead).not.toContain("family.header");
   });
 
   it("the mobile sheet is a compact set of accordion groups", () => {
@@ -185,50 +186,28 @@ describe("active state derivation", () => {
   });
 });
 
-describe("navigation components stay wired to the single model", () => {
-  it("the rail renders collapsible families with ARIA state and local persistence", () => {
-    const rail = read("../src/lib/components/NavRail.svelte");
-    expect(rail).toContain('from "$lib/nav"');
-    expect(rail).toContain("NAV_SECTIONS");
-    expect(rail).toContain("aria-expanded=");
-    expect(rail).toContain("aria-controls=");
-    expect(rail).toContain("tornscope:nav-collapsed-families");
-    // The active family must expand on arrival: navigation to a child clears
-    // any sticky manual collapse for the newly-active family.
-    expect(rail).toContain("active !== lastActiveFamilyId");
-    expect(rail).toContain("family.id === activeFamilyId");
-    // No hover-only disclosure: toggling is a real button.
-    expect(rail).toMatch(/<button[^>]*aria-expanded/);
-    // Hub-first interaction rule: label navigates (anchor), chevron toggles
-    // (button) — clicking one can never trigger the other.
-    expect(rail).toMatch(/<a\s+href=\{family\.parent\.href\}/);
-    expect(rail).toMatch(/aria-expanded=\{expanded\}\s+aria-controls=\{"nav-family-/);
-    // The chevron keeps an enlarged hit zone (pseudo-element inset) without
-    // growing the visual footprint of the narrow icon-only rail.
-    expect(rail).toContain("after:absolute");
-    // On short screens the active row scrolls into the nav's view after a
-    // route change — an expanded family must never hide the current page
-    // below the fold.
-    expect(rail).toContain('aside nav a[aria-current="page"]');
-    expect(rail).toContain("scrollIntoView");
+describe("editorial shell stays wired to the single model (2.13)", () => {
+  it("the masthead renders primary links from the model helpers with aria-current", () => {
+    const masthead = read("../src/lib/components/editorial/Masthead.svelte");
+    expect(masthead).toContain("isActivePath");
+    expect(masthead).toContain("aria-current");
+    expect(masthead).toContain('href="/sections"');
+    // Installed-app notch safety ported from the retired Header component.
+    expect(masthead).toContain("env(safe-area-inset-top)");
   });
 
-  it("the mobile sheet is an accordion with Escape close and active group", () => {
-    const mobile = read("../src/lib/components/MobileNav.svelte");
-    expect(mobile).toContain("MOBILE_SHEET_GROUPS");
-    expect(mobile).toContain('e.key === "Escape"');
-    expect(mobile).toContain("aria-expanded=");
-    expect(mobile).toContain('role="dialog"');
-    expect(mobile).toContain("aria-modal");
-    // Active group opens automatically (never buried).
-    expect(mobile).toContain("activeGroup");
-    // Focus returns to the More trigger when the sheet closes.
-    expect(mobile).toContain("moreBtn?.focus()");
+  it("the Sections Index lists every model route by desk", () => {
+    const sections = read("../src/routes/sections/+page.svelte");
+    expect(sections).toContain("ALL_NAV_ITEMS");
+    for (const desk of ["Finance", "Character", "Play", "Record", "System"]) {
+      expect(sections).toContain(`title: "${desk}"`);
+    }
   });
 
-  it("the mobile header derives current-page context from the model", () => {
-    const header = read("../src/lib/components/Header.svelte");
-    expect(header).toContain("activeItemForPath");
-    expect(header).toContain("aria-current");
+  it("the retired sidebar/tab-bar shell is gone (no imports remain)", () => {
+    const layout = read("../src/routes/+layout.svelte");
+    expect(layout).not.toContain("NavRail");
+    expect(layout).not.toContain("MobileNav");
+    expect(layout).toContain("env(safe-area-inset-bottom)");
   });
 });

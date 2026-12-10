@@ -317,8 +317,9 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     description="Your connection to Torn — preferences, appearance, alerts and the data connection behind every page."
   />
 
-  <!-- Tab rail: horizontally scrollable on phones, segmented on wider screens -->
-  <nav aria-label="Settings sections" class="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0">
+  <!-- Tab rail: horizontally scrollable on phones, segmented on wider screens.
+       Editorial shell only — the ?tab= deep links and tab model are unchanged. -->
+  <nav aria-label="Settings sections" class="-mx-4 overflow-x-auto border-b border-border px-4 pb-3 md:mx-0 md:overflow-visible md:px-0">
     <LensSwitcher tabs={TABS} active={activeTab} onselect={(id) => switchTab(id as TabId)} label="Settings sections" idPrefix="settings" controls={false} />
   </nav>
 
@@ -686,8 +687,8 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   </Panel>
 
   <!-- ── Danger zone: destructive account actions, clearly separated ── -->
-  <section aria-labelledby="danger-zone" class="rounded-card border border-negative/30 bg-negative/5 p-5 sm:p-6">
-    <h2 id="danger-zone" class="section-label text-negative">Danger zone</h2>
+  <section aria-labelledby="danger-zone" class="border-t-2 border-negative/50 bg-negative/5 px-5 py-5 sm:px-6 sm:py-6">
+    <h2 id="danger-zone" class="kicker text-negative">Danger zone</h2>
     <h3 class="mt-4 text-[13px] font-semibold tracking-tight text-fg">Delete this TornScope profile</h3>
     <p class="mt-0.5 max-w-2xl text-xs leading-relaxed text-fg-muted">Destructive and irreversible — different from disconnecting</p>
     <p class="max-w-2xl text-[13px] leading-relaxed text-fg-muted">

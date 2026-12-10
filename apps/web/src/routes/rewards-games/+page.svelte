@@ -37,22 +37,22 @@
     description="The side-income cluster: what you won at the tables, opened from caches, and earned in the fields. Each page is its own retrospective — this hub just points the way."
   />
 
-  <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+  <div class="grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-0 md:divide-x md:divide-border">
     {#each destinations as d (d.href)}
       <a
         href={d.href}
-        class="group flex flex-col gap-2.5 rounded-card border border-border bg-surface p-4 shadow-panel transition-colors hover:border-accent/40 hover:bg-surface-2"
+        class="group flex min-w-0 flex-col gap-2.5 border-t-2 border-border-strong pt-4 md:px-6 md:first:pl-0 md:last:pr-0"
       >
         <span class="flex items-center gap-2.5">
-          <Icon name={d.icon} size={18} class="text-accent" />
-          <span class="text-[14px] font-semibold text-fg">{d.title}</span>
+          <Icon name={d.icon} size={18} class="shrink-0 text-accent" />
+          <span class="font-display min-w-0 truncate text-[19px] font-medium leading-tight text-fg group-hover:text-accent">{d.title}</span>
           <Icon
             name="arrow-up-right"
             size={14}
-            class="ml-auto text-fg-faint transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+            class="ml-auto shrink-0 text-fg-faint transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
           />
         </span>
-        <span class="text-[12.5px] leading-relaxed text-fg-muted">{d.description}</span>
+        <span class="fig-caption max-w-none text-[13px] not-italic">{d.description}</span>
       </a>
     {/each}
   </div>

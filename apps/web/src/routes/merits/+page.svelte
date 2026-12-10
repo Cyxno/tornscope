@@ -186,7 +186,7 @@
     {/if}
 
     {#if data.accountEffects.length > 0 || unknownEducation.length > 0}
-      <section aria-label="Current effects" class="overflow-hidden rounded-card border border-accent/30 bg-accent/[0.04] p-5">
+      <section aria-label="Current effects" class="section-rule">
         <p class="section-label">Current effects — what your account bonuses do right now</p>
         <AccountEffects effects={data.accountEffects} unknownEffects={unknownEducation} variant="grouped" />
         <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">

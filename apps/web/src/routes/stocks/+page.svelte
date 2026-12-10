@@ -10,6 +10,7 @@
   import ExpandableRow from "$lib/components/ExpandableRow.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -160,6 +161,9 @@
       action={{ label: "Review API access in Settings", run: () => void goto("/settings") }}
     />
   {:else if data}
+    <!-- 2.13 editorial: the lead paragraph sits under the double rule,
+         like the Overview headline; wording/logic unchanged. -->
+    <header class="rule-double pt-4">
     {#if data.summary.stocksOwned === 0}
       <p class="max-w-3xl font-display text-lg leading-relaxed text-fg sm:text-xl">
         No stocks owned yet. Switch to <button class="text-link underline decoration-border underline-offset-2" onclick={() => setView("all")}>All stocks</button>
@@ -182,17 +186,17 @@
         {/if}
       </p>
     {/if}
+    </header>
     <p class="text-[11px] text-fg-faint">
       Prices and valuations are estimates at the current market price
       {#if data.priceCapturedAt}· captured {formatRelative(data.priceCapturedAt)} ({td.displayDate(data.priceCapturedAt)}){/if}.
     </p>
 
     {#if upcoming.length > 0}
-      <section aria-label="Upcoming stock benefits" class="space-y-2">
-        <p class="section-label">Upcoming stock benefits</p>
+      <EditorialSection title="Upcoming stock benefits">
         <div class="flex flex-wrap gap-2">
           {#each upcoming as row (row.id)}
-            <span class="inline-flex items-baseline gap-2 rounded-tile border border-border bg-surface px-3 py-1.5 text-[13px]">
+            <span class="inline-flex items-baseline gap-2 rounded-tile border border-border px-3 py-1.5 text-[13px]">
               <span class="font-semibold text-fg">{row.acronym}</span>
               {#if row.timing?.kind === "ready"}
                 <span class="text-positive">ready to collect</span>
@@ -207,25 +211,26 @@
             </span>
           {/each}
         </div>
-      </section>
+      </EditorialSection>
     {/if}
 
-    <div class="flex flex-wrap items-center gap-2">
-      <label class="flex items-center gap-1.5 text-xs text-fg-faint">
-        <span class="sr-only">Sort stocks</span>
-        Sort
-        <select class="input text-xs" value={sort} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value)}>
-          <option value="position">Position value</option>
-          <option value="closest">Closest next benefit</option>
-          <option value="cost">Est. cost to next benefit</option>
-          <option value="annual">Est. annual benefit</option>
-          <option value="payback">Est. payback</option>
-          <option value="name">Name</option>
-        </select>
-      </label>
-    </div>
-
-    <section aria-label="Stock ledger">
+    <!-- 2.13 editorial: the sort control moves into the ledger section's
+         header actions; the select/handlers are unchanged. -->
+    <EditorialSection title="Stock ledger">
+      {#snippet actions()}
+        <label class="flex items-center gap-1.5 text-xs text-fg-faint">
+          <span class="sr-only">Sort stocks</span>
+          Sort
+          <select class="input text-xs" value={sort} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value)}>
+            <option value="position">Position value</option>
+            <option value="closest">Closest next benefit</option>
+            <option value="cost">Est. cost to next benefit</option>
+            <option value="annual">Est. annual benefit</option>
+            <option value="payback">Est. payback</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      {/snippet}
       {#if visibleRows.length === 0}
         <StateMessage state="empty" compact title="Nothing here yet" hint={view === "owned" ? "You don't own any stocks yet — switch to All stocks to plan a first position." : "No stocks available."} />
       {:else}
@@ -350,6 +355,6 @@
           </p>
         {/if}
       {/if}
-    </section>
+    </EditorialSection>
   {/if}
 </div>

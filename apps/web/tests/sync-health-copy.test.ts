@@ -79,6 +79,16 @@ describe("operational state copy", () => {
     expect(PAGE_SOURCE).not.toMatch(/\{row\.status\}/);
   });
 
+  // 2.13 Editorial (G6): the fleet pulse is the report's serif headline
+  // figure, datelined by the latest per-resource success. Presentation
+  // pin only — all action buttons/flows above stay as they were.
+  it("editorial: serif headline figure with a last-success dateline", () => {
+    expect(PAGE_SOURCE).toContain("display-figure");
+    expect(PAGE_SOURCE).toContain("Last successful sync");
+    expect(PAGE_SOURCE).toContain("lastSuccessOverall");
+    expect(PAGE_SOURCE).toContain('<p class="kicker">Fleet pulse</p>');
+  });
+
   it("B4/F4: the page NEVER dereferences health.pushHealth directly (rolling-deploy guard)", () => {
     // The API response is cast without a runtime zod parse. A 2.10.2 web
     // build may briefly receive a 2.10.1 payload with only the original 8

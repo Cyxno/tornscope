@@ -57,10 +57,10 @@
 </script>
 
 <div class="inline-flex max-w-full flex-wrap items-center gap-1">
-  <div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border bg-surface p-1">
+  <div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-border-strong/70 bg-surface-2 p-1 shadow-panel">
     {#each DATE_PRESETS as preset (preset.value)}
       <button
-        class="rounded-full px-3 py-1 text-xs font-medium transition-all {dateRange.preset === preset.value && !showCustom
+        class="rounded-[4px] px-3 py-1 text-xs font-medium transition-all {dateRange.preset === preset.value && !showCustom
           ? 'bg-fg font-semibold text-bg'
           : 'text-fg-muted hover:text-fg'}"
         aria-pressed={dateRange.preset === preset.value && !showCustom}
@@ -71,7 +71,7 @@
       </button>
     {/each}
     <button
-      class="rounded-full px-3 py-1 text-xs font-medium transition-all {dateRange.preset === 'custom' || showCustom
+      class="rounded-[4px] px-3 py-1 text-xs font-medium transition-all {dateRange.preset === 'custom' || showCustom
         ? 'bg-fg font-semibold text-bg'
         : 'text-fg-muted hover:text-fg'}"
       aria-pressed={dateRange.preset === 'custom' || showCustom}

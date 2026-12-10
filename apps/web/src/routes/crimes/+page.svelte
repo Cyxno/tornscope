@@ -13,6 +13,7 @@
   import Notice from "$lib/components/Notice.svelte";
   import CoverageBanner from "$lib/components/CoverageBanner.svelte";
   import Chart from "$lib/components/Chart.svelte";
+  import EditorialFigure from "$lib/components/editorial/EditorialFigure.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
@@ -204,21 +205,29 @@
       </section>
     {/if}
 
-    <section class="grid gap-6 lg:grid-cols-2">
-      <Panel title="Attempts & successes" caption="Per day over the selected range" flush>
+    <section class="grid gap-8 lg:grid-cols-2" aria-label="Crime charts">
+      <EditorialFigure
+        label="Fig. 1 — Attempts & successes"
+        caption="Attempts and successes per day over the selected range."
+        source="Torn crime logs"
+      >
         {#if !trendOption}
           <StateMessage state="empty" title="No crime attempts in this range" />
         {:else}
-          <Chart option={trendOption} height={280} />
+          <Chart option={trendOption} height={300} />
         {/if}
-      </Panel>
-      <Panel title="Crime value" caption="Cash + estimated item rewards per day" flush>
+      </EditorialFigure>
+      <EditorialFigure
+        label="Fig. 2 — Crime value"
+        caption="Crime value per day — cash plus estimated item rewards. Exact cash and catalog estimates stay labelled, never silently merged into one exact figure."
+        source="Torn crime logs · item catalog"
+      >
         {#if !valueOption}
           <StateMessage state="empty" title="No crime value in this range" />
         {:else}
-          <Chart option={valueOption} height={280} />
+          <Chart option={valueOption} height={300} />
         {/if}
-      </Panel>
+      </EditorialFigure>
     </section>
 
     {#if summary.jailedCount > 0}
@@ -250,7 +259,16 @@
                 <tr class="{i % 2 === 1 ? 'bg-surface-2/30' : ''}">
                   <td class="max-w-[240px] truncate font-medium text-fg" title={row.crime}>{row.crime}</td>
                   <td class="tnum text-right font-semibold text-fg">{row.attempts}</td>
-                  <td class="tnum text-right {row.successRate !== null && row.successRate >= 0.5 ? 'text-positive' : 'text-fg-muted'}">{row.successRate !== null ? `${Math.round(row.successRate * 100)}%` : "—"}</td>
+                  <td class="tnum text-right {row.successRate !== null && row.successRate >= 0.5 ? 'text-positive' : 'text-fg-muted'}">
+                    {#if row.successRate !== null}
+                      <span class="inline-flex items-center justify-end gap-2">
+                        <span class="hidden h-1 w-12 overflow-hidden rounded-full bg-surface-2 min-[420px]:block" aria-hidden="true"><span class="block h-full rounded-full bg-current opacity-70" style={`width: ${Math.min(1, Math.max(0, row.successRate)) * 100}%`}></span></span>
+                        <span>{Math.round(row.successRate * 100)}%</span>
+                      </span>
+                    {:else}
+                      —
+                    {/if}
+                  </td>
                   <td class="tnum text-right text-positive">{row.cashGained > 0 ? formatMoneyCompact(row.cashGained) : "—"}</td>
                   <td class="tnum text-right text-negative">{row.cashLost > 0 ? formatMoneyCompact(row.cashLost) : "—"}</td>
                   <td class="tnum text-right text-warning">{row.estimatedItemsValue !== null ? formatMoneyCompact(row.estimatedItemsValue) : "—"}</td>

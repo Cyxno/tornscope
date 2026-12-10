@@ -25,6 +25,9 @@
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
+  import EditorialFigure from "$lib/components/editorial/EditorialFigure.svelte";
+  import ThenNowFigure from "$lib/components/editorial/ThenNowFigure.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
   import { confidenceTitle } from "$lib/confidence";
   import { C, ct, LEGEND, GRID, timeAxis, valueAxis, dayLabel, axisTimeTooltip, MOTION } from "$lib/charts";
@@ -36,11 +39,18 @@
   // Section E events strip (D-01): failures degrade to an empty strip, never
   // to a page error — the progression payload remains authoritative.
   let timelineEvents = $state<Array<{ id: string; occurredAt: number; title: string; category: string | null }>>([]);
+  // Then & Now wealth series (2.13 editorial): fetched additively alongside
+  // progression so the signature figure can align wealth with battlestats on
+  // one axis. Failure degrades to null — the figure's own caption states the
+  // gap honestly rather than estimating a line that was never observed.
+  let wealthSeries = $state<Array<{ t: number; total: number }> | null>(null);
+  let wealthSettled = $state(false);
 
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
     error = null;
+    wealthSettled = false;
     try {
       const range = {
         preset: dateRange.preset,
@@ -51,11 +61,21 @@
       const res = await endpoints.progression(range);
       if (!guard.isCurrent(seq)) return; // a newer range superseded this response
       progression = res;
+      // Additive wealth fetch for Then & Now — fired in parallel with the
+      // timeline strip; any failure settles to null (caption carries the gap).
+      const dashP = endpoints
+        .dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to })
+        .catch(() => null);
       try {
         const tl = await endpoints.timeline(range, { limit: 12 });
         if (guard.isCurrent(seq)) timelineEvents = tl.items;
       } catch {
         if (guard.isCurrent(seq)) timelineEvents = [];
+      }
+      const dash = await dashP;
+      if (guard.isCurrent(seq)) {
+        wealthSeries = dash?.networthSeries ?? null;
+        wealthSettled = true;
       }
     } catch (err) {
       if (!guard.isCurrent(seq)) return;
@@ -366,49 +386,56 @@
   {:else if error && !progression}
     <StateMessage state="error" title="Could not load progression analytics" hint={error} action={{ label: "Retry", run: () => (reloadToken += 1) }} />
   {:else if progression}
-    <!-- ═══ Editorial masthead ═══ -->
-    <section aria-labelledby="prog-masthead" class="rounded-card border border-border bg-surface px-5 py-5 shadow-panel sm:px-7">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="prog-masthead" class="section-label">{rangeHeadline}</h2>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="chip chip-xs" title="Battlestat values recorded by Torn, hourly">exact</span>
-          <span class="chip chip-xs" title="Computed directly from exact observations">derived</span>
-          <span class="chip chip-xs" title="Pattern-based conclusion — evidence always shown">inferred</span>
+    <!-- ═══ Editorial headline: range kicker, display figure, gain lede ═══ -->
+    <section aria-labelledby="prog-masthead">
+      <div class="rule-double pt-4">
+        <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <h2 id="prog-masthead" class="kicker">{rangeHeadline}</h2>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="chip chip-xs" title="Battlestat values recorded by Torn, hourly">exact</span>
+            <span class="chip chip-xs" title="Computed directly from exact observations">derived</span>
+            <span class="chip chip-xs" title="Pattern-based conclusion — evidence always shown">inferred</span>
+          </div>
         </div>
+        <p class="display-figure mt-4 text-fg">{formatKpiValue(progression.summary.totalBattlestats, formatNumberCompact)}</p>
+        <p class="mt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-fg-faint">Total battlestats</p>
+        <p class="font-display mt-3 max-w-3xl text-[19px] italic leading-snug text-fg-muted sm:text-[20px]">
+          {#if progression.summary.totalDelta.value !== null && progression.battlestats.baselineKind === 'tracked_since'}
+            Battlestat tracking began {td.displayDate(progression.battlestats.trackedSince)} — inside this range — so the
+            <span class="tnum font-semibold {progression.summary.totalDelta.value >= 0 ? 'text-positive' : 'text-negative'}">{formatSignedNumberCompact(progression.summary.totalDelta.value)}</span>
+            change covers only the tracked portion.
+          {:else if progression.summary.totalDelta.value !== null}
+            <span class="tnum font-semibold {progression.summary.totalDelta.value >= 0 ? 'text-positive' : 'text-negative'}">{formatSignedNumberCompact(progression.summary.totalDelta.value)}</span>
+            battlestats{#if progression.summary.gainPerDay.value !== null} — about {formatNumberCompact(progression.summary.gainPerDay.value)} per day{/if}.
+          {:else if progression.battlestats.trackedSince !== null}
+            Battlestat history is still accumulating — nothing in this range yet.
+          {:else}
+            Battlestat history starts with your first personal-stats sync.
+          {/if}
+        </p>
+        <p class="mt-2 max-w-3xl text-sm leading-relaxed text-fg-muted">
+          {#if progression.energy.covered}
+            {#if progression.summary.energyTrained.value !== null}~{formatNumberCompact(progression.summary.energyTrained.value)} E trained across {progression.summary.sessions} session{progression.summary.sessions === 1 ? "" : "s"}{#if progression.summary.likelyJumps > 0}, including {progression.summary.likelyJumps} likely happy jump{progression.summary.likelyJumps === 1 ? "" : "s"}{/if}.{:else}{progression.summary.sessions} session{progression.summary.sessions === 1 ? "" : "s"} in this range.{/if}
+          {:else}
+            Energy analytics begin with the first bar snapshot — Torn only exposes bars live, so TornScope records them from now on.
+          {/if}
+        </p>
       </div>
-      <p class="mt-3 max-w-4xl font-display text-lg leading-relaxed text-fg sm:text-xl">
-        {#if progression.summary.totalDelta.value !== null && progression.battlestats.baselineKind === 'tracked_since'}
-          Battlestat tracking began {td.displayDate(progression.battlestats.trackedSince)} — inside this range — so the
-          <span class="tnum font-semibold {progression.summary.totalDelta.value >= 0 ? 'text-positive' : 'text-negative'}">{formatSignedNumberCompact(progression.summary.totalDelta.value)}</span>
-          change covers only the tracked portion.
-        {:else if progression.summary.totalDelta.value !== null}
-          <span class="tnum font-semibold {progression.summary.totalDelta.value >= 0 ? 'text-positive' : 'text-negative'}">{formatSignedNumberCompact(progression.summary.totalDelta.value)}</span>
-          battlestats{#if progression.summary.gainPerDay.value !== null} — about {formatNumberCompact(progression.summary.gainPerDay.value)} per day{/if}.
-        {:else if progression.battlestats.trackedSince !== null}
-          Battlestat history is still accumulating — nothing in this range yet.
-        {:else}
-          Battlestat history starts with your first personal-stats sync.
-        {/if}
-      </p>
-      <p class="mt-2 max-w-4xl text-sm leading-relaxed text-fg-muted">
-        {#if progression.energy.covered}
-          {#if progression.summary.energyTrained.value !== null}~{formatNumberCompact(progression.summary.energyTrained.value)} E trained across {progression.summary.sessions} session{progression.summary.sessions === 1 ? "" : "s"}{#if progression.summary.likelyJumps > 0}, including {progression.summary.likelyJumps} likely happy jump{progression.summary.likelyJumps === 1 ? "" : "s"}{/if}.{:else}{progression.summary.sessions} session{progression.summary.sessions === 1 ? "" : "s"} in this range.{/if}
-        {:else}
-          Energy analytics begin with the first bar snapshot — Torn only exposes bars live, so TornScope records them from now on.
-        {/if}
-      </p>
     </section>
 
+    {#if wealthSettled}
+      <ThenNowFigure wealth={wealthSeries} battle={progression.battlestats.series} figureLabel="Then & Now — wealth and character" height={420} />
+    {/if}
+
     <!-- ═══ A · Battlestat progression ═══ -->
-    <section class="space-y-5">
-      <SectionHeader index="A" title="Battlestat progression — hourly observations from Torn personal stats">
-        {#snippet actions()}
-          {@const trackedSince = progression?.battlestats.trackedSince ?? null}
-          {#if trackedSince !== null}
-            <span class="text-[11px] text-fg-faint">Tracked since {td.displayDate(trackedSince)}</span>
-          {/if}
-        {/snippet}
-      </SectionHeader>
+    <EditorialSection kicker="Section A" title="Battlestat progression" lede="Hourly observations from Torn personal stats.">
+      {#snippet actions()}
+        {@const trackedSince = progression?.battlestats.trackedSince ?? null}
+        {#if trackedSince !== null}
+          <span class="text-[11px] text-fg-faint">Tracked since {td.displayDate(trackedSince)}</span>
+        {/if}
+      {/snippet}
+      <div class="space-y-5">
       {#if statBlocked && statAv}
         <StateMessage
           state={availabilityMessage(statAv).state}
@@ -444,8 +471,8 @@
           </div>
         {/if}
 
-        <Panel title="Stat history" caption="Every point is a real Torn observation — nothing is interpolated">
-          {#snippet actions()}
+        <EditorialFigure label="Fig. — Stat history" caption="Every point is a real Torn observation — nothing is interpolated">
+          <div class="flex flex-wrap items-center justify-end gap-2 pt-3">
             <SegmentedControl
               options={[
                 { value: "absolute", label: "Absolute" },
@@ -455,11 +482,13 @@
               onchange={(v) => (chartMode = v as typeof chartMode)}
               ariaLabel="Chart mode"
             />
-          {/snippet}
+          </div>
           {#if !statChartOption}
-            <StateMessage state="empty" compact title="Not enough observations in this range" hint="Stat snapshots collect hourly — widen the range or wait for the next syncs." />
+            <div class="pt-3">
+              <StateMessage state="empty" compact title="Not enough observations in this range" hint="Stat snapshots collect hourly — widen the range or wait for the next syncs." />
+            </div>
           {:else}
-            <div class="mb-3 flex flex-wrap gap-1.5">
+            <div class="mb-3 mt-3 flex flex-wrap gap-1.5">
               {#each STAT_META as stat (stat.key)}
                 <button
                   class="chip cursor-pointer transition-opacity {!visibleStats.has(stat.key) ? 'opacity-40' : ''}"
@@ -478,7 +507,7 @@
               <p class="mt-2 text-[11px] text-fg-faint">Growth mode: each stat starts at 0 at the start of the selected period — fair visual comparison of observed gains.</p>
             {/if}
           {/if}
-        </Panel>
+        </EditorialFigure>
 
         <div class="grid gap-5 lg:grid-cols-2">
           <Panel title="Stat distribution & change" caption="Share of total battlestats — builds differ; there is no ideal balance">
@@ -516,15 +545,17 @@
             {#if milestones.length === 0 && levelChanges.length === 0 && !(progression.profile.awardsDelta !== null && progression.profile.awardsDelta !== 0)}
               <StateMessage state="empty" compact title="No milestone crossings in this range" />
             {:else}
-              <ul class="space-y-2.5 text-[13px]">
+              <ul class="relative ml-1 space-y-2.5 border-l border-border pl-4 text-[13px]">
                 {#each milestones.slice(0, 8) as m (m.kind + m.threshold + m.crossedBetween[0])}
-                  <li class="flex items-baseline justify-between gap-3">
+                  <li class="relative flex items-baseline justify-between gap-3">
+                    <span class="absolute -left-4 top-[5px] h-2 w-2 -translate-x-1/2 rounded-full border border-rule/40 bg-surface" aria-hidden="true"></span>
                     <span class="text-fg">{m.label} crossed {formatNumberCompact(m.threshold)}</span>
                     <span class="tnum text-[11px] text-fg-faint" title="Crossed between these two observations">{td.displayDate(m.crossedBetween[0])} → {td.displayDate(m.crossedBetween[1])}</span>
                   </li>
                 {/each}
                 {#each levelChanges as lv (lv.t)}
-                  <li class="flex items-baseline justify-between gap-3">
+                  <li class="relative flex items-baseline justify-between gap-3">
+                    <span class="absolute -left-4 top-[5px] h-2 w-2 -translate-x-1/2 rounded-full border border-rule/40 bg-surface" aria-hidden="true"></span>
                     <span class="text-fg">Level {lv.level}</span>
                     <span class="tnum text-[11px] text-fg-faint">{td.displayDate(lv.t)}</span>
                   </li>
@@ -534,8 +565,8 @@
           </Panel>
         </div>
       {/if}
-    </section>
-
+      </div>
+    </EditorialSection>
 
           <Panel title="Account progression" caption="Long-term counters from your stored personalstats history — exact snapshot deltas over the selected range">
             {#if !progression.accountCounters}
@@ -833,8 +864,8 @@
             {/if}
           </Panel>
 
-          <div class="hidden items-center justify-center lg:flex" aria-hidden="true">
-            <span class="text-2xl text-border-strong">→</span>
+          <div class="flex items-center justify-center" aria-hidden="true">
+            <span class="flex h-10 w-10 items-center justify-center rounded-full border border-rule/40 bg-surface text-rule"><span class="rotate-90 text-lg leading-none lg:rotate-0">→</span></span>
           </div>
 
           <Panel title="Energy out" caption="Inferred spend: observed declines plus delivered energy consumed between snapshots — unattributed stays unattributed">

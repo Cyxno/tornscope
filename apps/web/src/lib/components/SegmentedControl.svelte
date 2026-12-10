@@ -32,14 +32,14 @@
 </script>
 
 <div
-  class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border bg-surface p-1 {cls}"
+  class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-border-strong/70 bg-surface-2 p-1 shadow-panel {cls}"
   role="group"
   aria-label={ariaLabel}
 >
   {#each options as opt (opt.value)}
     <button
       type="button"
-      class="rounded-full px-3 py-1 text-xs font-medium transition-colors {activeClass(opt.value)}"
+      class="rounded-[4px] px-3 py-1 text-xs font-medium transition-colors {activeClass(opt.value)}"
       aria-pressed={value === opt.value}
       title={opt.title}
       onclick={() => onchange(opt.value)}

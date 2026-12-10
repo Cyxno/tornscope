@@ -295,6 +295,16 @@
     return { total: health.resources.length, caughtUp, overdue, working, idle, failed };
   });
 
+  /** Latest per-resource success across the fleet — the report's dateline. */
+  const lastSuccessOverall = $derived.by(() => {
+    if (!health) return null;
+    let latest: number | null = null;
+    for (const r of health.resources) {
+      if (r.lastSuccessAt !== null && (latest === null || r.lastSuccessAt > latest)) latest = r.lastSuccessAt;
+    }
+    return latest;
+  });
+
   /** Operational grouping for the resources list. */
   const RESOURCE_GROUPS: Array<{ label: string; resources: string[] }> = [
     { label: "Identity & live state", resources: ["profile", "personal_stats", "networth", "events"] },
@@ -395,14 +405,19 @@
   {:else if error}
     <StateMessage state="error" title="Could not load sync status" hint={error} action={{ label: "Retry", run: () => void load() }} />
   {:else if health}
-    <!-- Fleet pulse: the whole operation in one line -->
+    <!-- Fleet pulse: the whole operation as the report's headline figure -->
     {#if pulse && pulse.total > 0}
       <section class="section-rule" aria-label="Fleet pulse">
-        <p class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span class="tnum text-[40px] font-semibold leading-none {pulse.failed > 0 ? 'text-negative' : pulse.overdue > 0 ? 'text-warning' : 'text-positive'}">
+        <p class="kicker">Fleet pulse</p>
+        <p class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span class="display-figure {pulse.failed > 0 ? 'text-negative' : pulse.overdue > 0 ? 'text-warning' : 'text-positive'}">
             {pulse.caughtUp}<span class="text-[0.5em] font-medium text-fg-faint"> / {pulse.total}</span>
           </span>
           <span class="text-[13px] text-fg-muted">resources caught up</span>
+        </p>
+        <p class="mt-2 flex flex-wrap items-baseline gap-x-2 text-[13px] text-fg-muted">
+          Last successful sync
+          <span class="serif-num text-[19px] leading-tight text-fg">{lastSuccessOverall !== null ? formatRelative(lastSuccessOverall) : "—"}</span>
         </p>
         <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {#if pulse.working > 0}<span class="text-accent">{pulse.working} working now</span>{/if}
@@ -419,7 +434,7 @@
          the delivery ledger. No infrastructure/topology is exposed here. -->
     <section class="section-rule" aria-label="Web Push health">
       <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 class="text-[13px] font-medium text-fg">Web Push</h2>
+        <h2 class="font-display text-[19px] font-medium leading-tight text-fg">Web Push</h2>
         <span class="text-[11px] {push.failedCount > 0 ? 'text-negative' : 'text-fg-faint'}">
           {push.failedCount > 0 ? "Needs attention" : "Delivery healthy"}
         </span>

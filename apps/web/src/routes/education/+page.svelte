@@ -101,8 +101,8 @@
           {/if}
         </Panel>
         <Panel title="Earned bonuses & degrees" caption="From completed courses — working stats are exact catalog values (totals below)">
-          <p class="tnum text-[15px] font-semibold text-fg">
-            <span class="text-positive">{degrees.length}</span> of {education.categories.length} categories fully complete
+          <p class="text-[15px] text-fg">
+            <span class="serif-num text-[20px] font-semibold text-positive">{degrees.length}</span> of {education.categories.length} categories fully complete
           </p>
           <p class="mt-1.5 truncate text-[12px] text-fg-muted">{degrees.length ? degrees.map((d) => d.name).join(", ") : "No degree completed yet."}</p>
           <p class="tnum mt-2 text-[11px] text-fg-faint">{education.earned.honors.length} honors earned from completed courses</p>
@@ -123,7 +123,7 @@
                 <p class="mt-0.5 text-[12px] text-fg-muted">{education.currentCourse.categoryName}</p>
               </div>
               <div class="shrink-0 text-right">
-                <Countdown seconds={education.currentCourse.remainingSeconds} style="clock" class="text-[17px] font-semibold" />
+                <Countdown seconds={education.currentCourse.remainingSeconds} style="clock" class="serif-num text-[19px] font-semibold" />
                 <p class="tnum mt-0.5 text-[11px] text-fg-faint">{td.displayDateTime(education.currentCourse.completesAt)}</p>
               </div>
             </div>
@@ -150,13 +150,13 @@
       </div>
       <div class="grid gap-4 lg:grid-cols-2">
         <Panel title="Earned rewards" caption="From completed courses only — exact catalog values">
-          <p class="tnum text-[15px] font-semibold text-fg">
+          <p class="serif-num text-[19px] font-medium text-fg">
             +{education.earned.manualLabor} manual · +{education.earned.intelligence} int · +{education.earned.endurance} end
           </p>
           <p class="tnum mt-1 text-[11px] text-fg-faint">{education.earned.effects.length} course effects · {education.earned.honors.length} honors earned</p>
         </Panel>
         <Panel title="Future rewards" caption="Remaining + in-progress courses — not yet earned">
-          <p class="tnum text-[15px] font-semibold text-fg">
+          <p class="serif-num text-[19px] font-medium text-fg">
             +{education.future.manualLabor} manual · +{education.future.intelligence} int · +{education.future.endurance} end
           </p>
           <p class="tnum mt-1 text-[11px] text-fg-faint">{education.future.effects.length} course effects · {education.future.honors.length} honors available</p>

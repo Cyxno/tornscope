@@ -75,6 +75,49 @@ describe("progression Section E account timeline (D-01)", () => {
   });
 });
 
+describe("2.13 editorial migration pins (G2 Character — deliberate additions)", () => {
+  // Deliberate 2.13 update: no legacy assertion above changed (Section B–E
+  // SectionHeader strings, Panel Milestones, summaryCards/summaryGridClass
+  // and rangeHeadline pins all still hold). These pins protect the migrated
+  // Progression composition itself — headline display figure, additive
+  // wealth fetch, Then & Now placement, EditorialSection A, Stat history
+  // figure, energy-flow medallion — plus the Energy hero figure.
+  const energy = read("../../web/src/routes/energy/+page.svelte");
+
+  it("headline block carries the display figure for total battlestats", () => {
+    expect(progression).toContain('class="display-figure mt-4 text-fg">{formatKpiValue(progression.summary.totalBattlestats, formatNumberCompact)}');
+    expect(progression).toContain('id="prog-masthead" class="kicker">{rangeHeadline}');
+  });
+
+  it("wealth is fetched additively and degrades to null", () => {
+    expect(progression).toContain(".dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to })");
+    expect(progression).toContain(".catch(() => null)");
+    expect(progression).toContain("wealthSeries = dash?.networthSeries ?? null");
+  });
+
+  it("Then & Now sits after the headline and before Section A", () => {
+    const figure = progression.indexOf("<ThenNowFigure");
+    expect(figure).toBeGreaterThan(progression.indexOf("prog-masthead"));
+    expect(figure).toBeLessThan(progression.indexOf('kicker="Section A"'));
+    expect(progression).toContain('battle={progression.battlestats.series}');
+    expect(progression).toContain('figureLabel="Then & Now — wealth and character" height={420}');
+  });
+
+  it("Section A uses EditorialSection; Stat history is an EditorialFigure", () => {
+    expect(progression).toContain('<EditorialSection kicker="Section A" title="Battlestat progression"');
+    expect(progression).toContain('label="Fig. — Stat history"');
+  });
+
+  it("energy flow arrow is the accent medallion, rotated on mobile", () => {
+    expect(progression).toContain("h-10 w-10 items-center justify-center rounded-full border border-rule/40");
+    expect(progression).toContain("rotate-90 text-lg leading-none lg:rotate-0");
+  });
+
+  it("energy hero chart is an EditorialFigure", () => {
+    expect(energy).toContain('label="Fig. — Energy over time"');
+  });
+});
+
 describe("product-wide summary rules", () => {
   it("the summary admission / zero / conditional composition rules are documented", () => {
     expect(uiDesign).toContain("Summary admission rule");

@@ -3,7 +3,6 @@
   import { formatRelative } from "$lib/reltime";
   import { displayDateTime } from "$lib/time-display.svelte";
   import { alertUnread, refreshAlertUnread } from "$lib/state.svelte";
-  import Panel from "$lib/components/Panel.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import { ALERT_DELIVERY_STATUS_LABELS } from "@tornscope/shared";
   import type {
@@ -287,14 +286,17 @@
       {@const rule = ruleFor(entry)}
       {@const snoozed = isSnoozed(rule)}
       {@const open = expanded === entry.id}
-      <Panel variant={entry.readAtSec === null ? "outlined" : "quiet"}>
+      <article class={entry.readAtSec === null
+          ? "rounded-card border border-border-strong border-l-[3px] border-l-rule bg-surface-2 px-4 py-3.5 shadow-panel"
+          : "rounded-card border border-border bg-surface px-4 py-3.5 shadow-panel"}>
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               {#if entry.readAtSec === null}
-                <span class="h-2 w-2 shrink-0 rounded-full bg-accent" title="Unread" aria-label="Unread"></span>
+                <span class="h-2 w-2 shrink-0 rounded-full bg-rule" title="Unread" aria-label="Unread"></span>
+                <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-rule">Unread</span>
               {/if}
-              <a href={meta?.clickPath ?? "/today"} class="truncate text-[14px] font-semibold text-fg hover:underline underline-offset-2">
+              <a href={meta?.clickPath ?? "/today"} class="font-display truncate text-[16px] font-medium text-fg hover:underline underline-offset-2">
                 {entry.title}
               </a>
               <span class="chip chip-quiet">{meta?.label ?? entry.triggerType}</span>
@@ -409,7 +411,7 @@
             {/if}
           </div>
         {/if}
-      </Panel>
+      </article>
     {/each}
   </div>
   {#if nextCursor}
