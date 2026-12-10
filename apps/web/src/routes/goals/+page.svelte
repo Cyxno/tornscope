@@ -32,6 +32,7 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -291,8 +292,8 @@
       {/if}
     </Panel>
 
-    <!-- Goal cards -->
-    <section aria-label="Your goals" class="space-y-4">
+    <!-- Goals: editorial ruled rows (create/edit/delete flows unchanged) -->
+    <EditorialSection kicker="Targets" title="Your goals">
       {#if data.goals.length === 0}
         <StateMessage
           state="empty"
@@ -301,18 +302,18 @@
         />
       {:else}
         {#if groups.active.length > 0}
-          <div class="space-y-4">
+          <div class="divide-y divide-border/70 border-t-2 border-border-strong">
             {#each groups.active as view (view.goal.id)}
               {@const unit = unitForMetric(data.metrics, view.goal.metric)}
               {@const label = metricLabel(data.metrics, view.goal.metric)}
               {@const pct = progressPct(view.progress)}
               {@const velocity = formatVelocity(view.projection.velocityPerDay, unit)}
               {@const chip = confidenceChip(view.projection.confidence)}
-              <article class="min-w-0 rounded-card border border-border bg-surface p-5 shadow-panel">
+              <article class="min-w-0 py-5">
                 <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <h3 class="text-[14px] font-semibold text-fg">{label}</h3>
+                      <h3 class="font-display text-[20px] font-medium leading-tight text-fg">{label}</h3>
                       {#if view.goal.status === "achieved"}
                         <span class="chip chip-positive chip-xs">Achieved</span>
                       {/if}
@@ -370,7 +371,7 @@
                 {:else}
                   <div class="mt-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                     {#if view.currentValue !== null}
-                      <span class="tnum text-2xl font-semibold leading-none text-fg">{formatGoalValue(view.currentValue, unit)}</span>
+                      <span class="serif-num text-[28px] font-medium leading-none text-fg">{formatGoalValue(view.currentValue, unit)}</span>
                       <span class="tnum text-[13px] text-fg-muted">of {formatGoalValue(view.goal.target, unit)} target</span>
                       <span class="text-[11px] text-fg-faint">{asOfLabel(view.currentValueAt, formatRelative)}</span>
                     {:else}
@@ -382,14 +383,14 @@
                   {#if pct !== null}
                     <div class="mt-3 flex items-center gap-3">
                       <div
-                        class="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2"
+                        class="h-1 min-w-0 flex-1 overflow-hidden bg-surface-2"
                         role="progressbar"
                         aria-label={`${label} progress toward target`}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={pct}
                       >
-                        <div class="h-full rounded-full {pct >= 100 ? 'bg-positive' : 'bg-accent/70'}" style={`width:${pct}%`}></div>
+                        <div class="h-full {pct >= 100 ? 'bg-positive' : 'bg-accent/70'}" style={`width:${pct}%`}></div>
                       </div>
                       <span class="tnum w-10 text-right text-xs text-fg-muted">{pct}%</span>
                     </div>
@@ -433,12 +434,12 @@
         {/if}
 
         {#if groups.archived.length > 0}
-          <SectionHeader title="Archived" class="pt-2" />
-          <div class="space-y-2">
+          <SectionHeader title="Archived" class="pt-6" />
+          <div class="divide-y divide-border/70 border-t border-border">
             {#each groups.archived as view (view.goal.id)}
               {@const label = metricLabel(data.metrics, view.goal.metric)}
               {@const unit = unitForMetric(data.metrics, view.goal.metric)}
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-tile border border-border/60 px-4 py-2.5">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
                 <span class="text-[13px] font-medium text-fg-muted">{label}</span>
                 <span class="tnum text-[11px] text-fg-faint">target {formatGoalValue(view.goal.target, unit)}</span>
                 <span class="chip chip-quiet chip-xs">Archived</span>
@@ -458,7 +459,7 @@
           <span>projections, not predictions</span>
         </p>
       {/if}
-    </section>
+    </EditorialSection>
   {/if}
 
   <ConfirmDialog

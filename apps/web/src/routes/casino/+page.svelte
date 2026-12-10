@@ -7,7 +7,7 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import KpiCard from "$lib/components/KpiCard.svelte";
   import StatStrip from "$lib/components/StatStrip.svelte";
-  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -68,7 +68,7 @@
     </StatStrip>
 
     {#if data.bestResult || data.worstResult}
-      <p class="text-[12px] leading-relaxed text-fg-faint">
+      <p class="fig-caption max-w-3xl border-t border-border pt-3 text-[14px]">
         {#if data.bestResult}Best session: <span class="text-positive tnum">{formatSignedMoneyCompact(data.bestResult.net)}</span> ({data.bestResult.label}, {td.displayDate(data.bestResult.occurredAt)}).{/if}
         {#if data.worstResult} Worst session: <span class="text-negative tnum">{formatSignedMoneyCompact(data.worstResult.net)}</span> ({data.worstResult.label}, {td.displayDate(data.worstResult.occurredAt)}).{/if}
       </p>
@@ -80,8 +80,7 @@
         hint="Casino plays appear as Torn logs sync. Games without exact cash payloads in the logs stay untracked rather than estimated."
       />
     {:else}
-      <section class="section-rule" aria-label="Casino games">
-        <SectionHeader title="By game" />
+      <EditorialSection title="By game">
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -110,10 +109,10 @@
             </tbody>
           </table>
         </div>
-        <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+        <p class="fig-caption mt-2 max-w-3xl">
           All cash figures are exact values from Torn's own logs. "Events" counts ActivityEvent rows — multi-event games (bookie, blackjack, high-low, wheel) have one row per placement and per settlement, so rows exceed plays. Stakes are counted once (owned by the placement/start). Bookie withdrawals are balance movements, excluded from winnings and net. Pending placements are never losses. Past results never imply future outcomes.
         </p>
-      </section>
+      </EditorialSection>
     {/if}
   {/if}
 </div>

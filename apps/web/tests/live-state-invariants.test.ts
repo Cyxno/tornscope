@@ -91,7 +91,11 @@ describe("invariant: percent derived from current/max, cached percent never trus
 describe("invariant: Overview == Today for the same payload", () => {
   it("Today delegates to the same canonical derivation as Overview", () => {
     const today = read("../src/routes/today/+page.svelte");
-    expect(today).toContain("barFullDisplay(bar, serverNowMs)");
+    // 2.13 editorial: Today renders the shared live board itself
+    // (deriveLiveBoard → barFullDisplay/barFillPct inside $lib/live-now) —
+    // a stronger form of the same delegation this pin originally enforced
+    // against the page-local barFullDisplay call.
+    expect(today).toContain("deriveLiveBoard(data, null, serverNowMs, td.displayTime)");
     // No parallel full-decision logic may remain: Today must not decide
     // Full from regenState or an elapsed fullAt by itself.
     expect(today).not.toMatch(/regenState\s*===\s*"full"/);

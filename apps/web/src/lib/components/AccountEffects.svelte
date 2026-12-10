@@ -78,7 +78,7 @@
       </li>
     {/each}
     {#each unknownEffects as text (text)}
-      <li class="flex items-baseline justify-between gap-3">
+      <li class="flex min-w-0 items-baseline justify-between gap-3">
         <span class="min-w-0 text-fg-muted">{text}</span>
         <span class="chip chip-quiet chip-xs">Education · not quantified</span>
       </li>
@@ -88,9 +88,9 @@
   {#each groups as [group, rows] (group)}
     <div class="mt-3 first:mt-2">
       <p class="text-[10px] font-medium uppercase tracking-[0.14em] text-fg-faint">{group}</p>
-      <ul class="mt-1.5 grid gap-x-8 gap-y-2 text-[13px] md:grid-cols-2">
+      <ul class="mt-1.5 grid grid-cols-1 gap-x-8 gap-y-2 text-[13px] md:grid-cols-2">
         {#each rows as effect (effect.key)}
-          <li class="flex items-baseline justify-between gap-3">
+          <li class="flex min-w-0 items-baseline justify-between gap-3">
             <span class="min-w-0 truncate text-fg-muted">
               {effect.label}
               {#if effect.merit?.unit === "special"}<span class="text-fg-faint"> · {effect.merit.appliesTo}</span>{/if}
@@ -106,7 +106,7 @@
   {#if unknownEffects.length > 0}
     <ul class="mt-3 space-y-1 border-t border-border/60 pt-2.5 text-[12px] text-fg-muted">
       {#each unknownEffects as text (text)}
-        <li class="flex items-baseline justify-between gap-3">
+        <li class="flex min-w-0 items-baseline justify-between gap-3">
           <span class="min-w-0">{text}</span>
           <span class="chip chip-quiet chip-xs">Education · not quantified</span>
         </li>

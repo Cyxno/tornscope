@@ -16,10 +16,12 @@ const component = read("../src/lib/components/CommandCenter.svelte");
 const view = read("../src/lib/command-center-view.ts");
 
 describe("Command Center — Overview integration", () => {
-  it("the Overview imports CommandCenter and calls the command-center endpoint", () => {
-    expect(overview).toContain('import CommandCenter from "$lib/components/CommandCenter.svelte"');
+  it("the Overview imports the editorial Bulletin and calls the command-center endpoint", () => {
+    // 2.13 editorial: attention renders through Bulletin (same
+    // deriveCommandCenter feed, ruled-notice presentation).
+    expect(overview).toContain('import Bulletin from "$lib/components/editorial/Bulletin.svelte"');
     expect(overview).toMatch(/endpoints\s*\.commandCenter\(\)/);
-    expect(overview).toContain("<CommandCenter");
+    expect(overview).toContain("<Bulletin");
   });
 
   it("the command-center load is non-blocking (fired alongside today(), outside the awaited Promise.all)", () => {
@@ -31,12 +33,12 @@ describe("Command Center — Overview integration", () => {
     expect(ccCall).toBeLessThan(promiseAll);
   });
 
-  it("renders inside the cockpit zone, after the live-status block (mobile order: state first, then attention)", () => {
-    const cc = overview.indexOf("<CommandCenter items=");
-    const live = overview.indexOf("<LiveNow");
-    expect(cc).toBeGreaterThan(-1);
-    expect(live).toBeGreaterThan(-1);
-    expect(live).toBeLessThan(cc);
+  it("the Bulletin sits in the rail after the account story (live state is the layout strip, always first)", () => {
+    const bulletin = overview.indexOf("<Bulletin");
+    const story = overview.indexOf("Why it moved");
+    expect(bulletin).toBeGreaterThan(-1);
+    expect(story).toBeGreaterThan(-1);
+    expect(story).toBeLessThan(bulletin);
   });
 
   it("the Overview caps the feed to the few items that matter NOW", () => {

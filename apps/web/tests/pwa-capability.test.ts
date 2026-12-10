@@ -205,8 +205,10 @@ describe("iOS install/push copy contract (rendered surfaces)", () => {
     // installed app — without it the safe-area paddings are inert.
     expect(appHtml).toContain("viewport-fit=cover");
     expect(read("../src/routes/+layout.svelte")).toContain("registerServiceWorker()");
-    expect(read("../src/lib/components/Header.svelte")).toContain("env(safe-area-inset-top)");
-    expect(read("../src/lib/components/MobileNav.svelte")).toContain("env(safe-area-inset-bottom)");
+    // 2.13 editorial shell: top inset lives on the Masthead, bottom inset
+    // on the layout root (retired Header/MobileNav carried them before).
+    expect(read("../src/lib/components/editorial/Masthead.svelte")).toContain("env(safe-area-inset-top)");
+    expect(read("../src/routes/+layout.svelte")).toContain("env(safe-area-inset-bottom)");
     const manifest = JSON.parse(read("../static/manifest.webmanifest"));
     expect(manifest.display).toBe("standalone");
     expect(manifest.id).toBe("/");

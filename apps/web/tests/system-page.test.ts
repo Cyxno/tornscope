@@ -77,4 +77,16 @@ describe("System health page — sections", () => {
     expect(page).toMatch(/\{#if row\.lastErrorKind\}/);
     expect(page).toContain("humanizeErrorKind(");
   });
+
+  // 2.13 Editorial (G6): diagnostics render as ruled rows on the open
+  // canvas — no boxed service cards — under gold kicker section heads.
+  // Presentation pin only; the fetch/poll/table contracts above are the
+  // behavioral pins and are unchanged.
+  it("editorial: ruled rows and kicker section heads, no boxed cards", () => {
+    expect(page).toContain("divide-y divide-border");
+    expect(page).toContain('<p class="kicker">Services</p>');
+    expect(page).toContain('<p class="kicker">Data freshness</p>');
+    expect(page).not.toContain("rounded-tile border border-border bg-surface px-3 py-2.5");
+    expect(page).not.toContain("rounded-tile border border-border bg-surface px-4 py-2");
+  });
 });

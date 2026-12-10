@@ -42,8 +42,8 @@
   {#if title || actions}
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 {flush ? 'px-5 pt-4 sm:px-6' : 'px-5 pt-4 sm:px-6'}">
       <div class="min-w-0">
-        {#if title}<h2 class="text-[13px] font-semibold tracking-tight text-fg">{title}</h2>{/if}
-        {#if caption}<p class="mt-0.5 max-w-2xl text-xs leading-relaxed text-fg-muted">{caption}</p>{/if}
+        {#if title}<h2 class="font-display text-[19px] font-medium leading-tight tracking-tight text-fg">{title}</h2>{/if}
+        {#if caption}<p class="fig-caption mt-1 max-w-2xl">{caption}</p>{/if}
       </div>
       {#if actions}<div class="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">{@render actions()}</div>{/if}
     </div>

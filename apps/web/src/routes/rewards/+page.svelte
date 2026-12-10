@@ -8,6 +8,7 @@
   import KpiCard from "$lib/components/KpiCard.svelte";
   import StatStrip from "$lib/components/StatStrip.svelte";
   import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -88,7 +89,7 @@
       {#if data.otherRewards.components.length > 0}
         <section class="section-rule" aria-label="Other rewards">
           <SectionHeader title="Other rewards — casino wheels & specials" />
-          <p class="mt-1 text-[12px] leading-relaxed text-fg-muted">
+          <p class="fig-caption mt-2 max-w-3xl">
             Non-cash reward components from played activities outside the openings above — wheel prizes, job/company perks, stock benefits, subscription rewards. Quantities are exact; value only where the catalog prices the item.
           </p>
           <div class="mt-3 overflow-x-auto">
@@ -120,7 +121,7 @@
             </table>
           </div>
           {#if data.otherRewards.unpricedQty > 0 || data.otherRewards.malformed > 0}
-            <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+            <p class="fig-caption mt-2 max-w-3xl">
               {data.otherRewards.unpricedQty > 0 ? `${data.otherRewards.unpricedQty} units have no catalog price and stay visible as unpriced — never counted as zero.` : ""}
               {data.otherRewards.malformed > 0 ? ` ${data.otherRewards.malformed} components no longer parse (payload drift) and are excluded from every total.` : ""}
             </p>
@@ -153,14 +154,13 @@
             </table>
           </div>
           {#if data.unpricedItemQty > 0}
-            <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+            <p class="fig-caption mt-2 max-w-3xl">
               {data.unpricedItemQty} reward/input units have no catalog price and are shown as unpriced — never counted as zero.{data.malformedComponents > 0 ? ` ${data.malformedComponents} reward components no longer parse (payload drift) and are excluded from every total.` : ""}
             </p>
           {/if}
         </section>
       {/if}
-      <section class="section-rule" aria-label="Openable types">
-        <SectionHeader title="By container type" />
+      <EditorialSection title="By container type">
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -183,10 +183,10 @@
             </tbody>
           </table>
         </div>
-        <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+        <p class="fig-caption mt-2 max-w-3xl">
           Cash rewards are exact values from Torn's own logs. Item quantities are exact; their monetary values use current catalog prices and are labeled estimated — past market prices are not retroactively applied.
         </p>
-      </section>
+      </EditorialSection>
     {/if}
   {/if}
 </div>

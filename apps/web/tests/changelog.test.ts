@@ -7,8 +7,7 @@ import { CHANGELOG, CHANGELOG_KINDS, changelogReleases, entriesByKind } from "..
  * Changelog contracts (1.0.1): the page is built from ONE structured source
  * of REAL release history — annotated git tags + docs/RELEASE-NOTES-*.md.
  * These tests pin the data shape (latest first, real versions only), the
- * routing, and the navigation wiring on desktop (NavRail) and mobile
- * (MobileNav sheet).
+ * routing, and the navigation wiring (2.13 editorial masthead + Sections).
  */
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
@@ -76,5 +75,16 @@ describe("changelog page + navigation", () => {
     expect(page).toContain("<PageHeader");
     // Mobile-first stacking with a two-column grouping from md up.
     expect(page).toContain("md:grid-cols-2");
+  });
+
+  // 2.13 Editorial (G6): each release is a dated article — double rule,
+  // serif version headline (the version is the dateline; the source has
+  // no calendar dates and none are invented), the current release marked
+  // in words. Presentation pin only; the data-source pins above stand.
+  it("editorial: releases as ruled articles with the current release named", () => {
+    expect(page).toContain("rule-double");
+    expect(page).toContain("Current release");
+    expect(page).toContain("fig-caption");
+    expect(page).toContain('<p class="kicker">Release</p>');
   });
 });

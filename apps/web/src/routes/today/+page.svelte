@@ -3,7 +3,6 @@
   import { page } from "$app/state";
   import {
     remainingSeconds,
-    formatCountdownCompact,
     formatMoneyFull,
     TORN_URLS,
     type LiveBar,
@@ -11,9 +10,11 @@
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { me } from "$lib/state.svelte";
-  import { greetingForHour } from "$lib/reltime";
+  import { formatDateInZone, greetingForHour } from "$lib/reltime";
   import * as td from "$lib/time-display.svelte.js";
-  import { cooldownDisplay, plausibleClockOffsetMs, barFullDisplay, barFillPct } from "$lib/live";
+  import { plausibleClockOffsetMs } from "$lib/live";
+  import { deriveLiveBoard } from "$lib/live-now";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Countdown from "$lib/components/Countdown.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -125,37 +126,33 @@
     return [data.bars.energy, data.bars.nerve, data.bars.happy, data.bars.life] as Array<LiveBar | null>;
   });
 
-  function barState(bar: LiveBar | null): { text: string; tone: "muted" | "positive" | "warning" | "accent" } {
-    if (!bar) return { text: "Unavailable", tone: "muted" };
-    // ONE canonical derivation shared with the Overview (barFullDisplay):
-    // identical payload + clock ⇒ identical state on both pages (2.6.2
-    // invariant). current < max is NEVER Full — a cached "full" regenState or
-    // an expired fullAt on a stale snapshot renders as "regen unknown", and
-    // stacking keeps its real numbers.
-    const d = barFullDisplay(bar, serverNowMs);
-    if (!d) return { text: "Unavailable", tone: "muted" };
-    if (d.overCap) return { text: d.text, tone: "accent" };
-    if (d.full) return { text: "Full", tone: "positive" };
-    if (d.remainingSeconds !== null) return { text: d.text, tone: "accent" };
-    if (d.boundaryPassed) return { text: "Stale — revalidating", tone: "warning" };
-    // Regen state genuinely unknown (Torn gave no full time): no invented timer.
-    if (bar.regenState === "paused") return { text: "Regen paused", tone: "warning" };
-    return { text: "Full time unavailable", tone: "muted" };
+  // Live board (2.13 editorial): the ONE canonical derivation shared with
+  // the Overview (deriveLiveBoard → barFullDisplay / cooldownDisplay /
+  // barFillPct inside $lib/live-now): identical payload + clock ⇒ identical
+  // state on both pages (2.6.2 invariant). current < max is NEVER Full — a
+  // cached "full" regenState or an expired fullAt on a stale snapshot
+  // renders with no invented timer, and stacking keeps its real numbers.
+  const liveBoard = $derived(deriveLiveBoard(data, null, serverNowMs, td.displayTime));
+  // Timers whose expanded presentation lives elsewhere on this page are
+  // excluded from the compact list to avoid duplication: hospital/jail are
+  // the priority Notices above (they carry the reason), travel renders as
+  // the typographic block inside this section, and bank/education render
+  // as typographic blocks below the daily report. What remains in the
+  // compact list is the cooldown timers — the board's presentation of them.
+  const boardTimers = $derived(liveBoard.timers.filter((t) => !["hospital", "jail", "travel", "bank", "education"].includes(t.key)));
+  /** Cooldown rows drop the wordy " cooldown" suffix — the row IS one. */
+  function timerLabel(label: string): string {
+    return label.replace(/ cooldown$/i, "");
   }
+  // The board silently omits unavailable bars; keep the page's honest note
+  // for a key that cannot read bars at all (Minimal access).
+  const barsUnavailable = $derived(bars.some((b) => b === null));
 
-  /** Fill shown next to the bar: derived from current/max at render time —
-   *  a cached percent field from a stale snapshot is never trusted (2.6.2). */
-  function barPercent(bar: LiveBar): number {
-    return Math.round(barFillPct(bar) * 10) / 10;
-  }
-
-  function cooldownState(cd: (typeof cooldowns)[number]): { label: string; active: boolean } | null {
-    // Shared semantics (/live): cached "active" whose clock ran out is
-    // Ready NOW — never 00:00:00, never "Ready just now".
-    const display = cooldownDisplay(cd, serverNowMs);
-    if (display === null) return null;
-    return { label: display.active ? formatCountdownCompact(display.remainingSeconds) : "Ready", active: display.active };
-  }
+  // Masthead kicker: the display-zone day heading (same computed heading the
+  // Timeline ledger uses), dated in the profile timezone — the zone
+  // DailySummary's masthead resolves its date in.
+  const displayHeading = $derived(td.displayDayHeading(Math.floor(serverNowMs / 1000)));
+  const profileToday = $derived(formatDateInZone(Math.floor(serverNowMs / 1000), timeZone));
 
   const travel = $derived(data?.travel ?? null);
   const travelHeadline = $derived.by(() => {
@@ -180,11 +177,6 @@
     const span = travel.landsAt - travel.departedAt;
     if (span <= 0) return null;
     return Math.min(100, Math.max(0, ((serverNowMs / 1000 - travel.departedAt) / span) * 100));
-  });
-
-  const cooldowns = $derived.by(() => {
-    if (!data) return [];
-    return [data.cooldowns.drug, data.cooldowns.booster, data.cooldowns.medical] as const;
   });
 
   const bank = $derived(data?.bank ?? null);
@@ -212,44 +204,37 @@
 
   /**
    * Torn links come from the shared, audited TORN_URLS registry (travel.php
-   * is dead — the hub is page.php?sid=travel). Cooldown rows open the
-   * inventory page where drugs / medical items / boosters are used. Bars link
-   * only where a stable destination exists: Energy -> Gym, Nerve -> Crimes.
-   * Happy and Life have no useful stable page, so they get none.
+   * is dead — the hub is page.php?sid=travel). Board rows carry their own
+   * registry destinations from deriveLiveBoard (Energy -> Gym, Nerve ->
+   * Crimes, cooldowns -> items), guarded there exactly as on the Overview.
    */
   const TORN_TRAVEL_LINK = TORN_URLS.travel;
-  const TORN_ITEM_LINKS: Record<string, string> = {
-    drug: TORN_URLS.items,
-    medical: TORN_URLS.items,
-    booster: TORN_URLS.items,
-  };
-  const BAR_LINKS: Partial<Record<string, string>> = {
-    energy: TORN_URLS.gym,
-    nerve: TORN_URLS.crimes,
-  };
 </script>
 
 <svelte:head><title>Today · TornScope</title></svelte:head>
 
 <div class="space-y-8 lg:space-y-10">
-  <!-- The date masthead below (in Daily Summary) is this page's headline;
-       this row only carries the live context quietly. -->
-  <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-    <p class="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] text-fg-muted">
-      <span class="section-label mr-1">Today</span>
-      <span class="font-medium text-fg">{greeting}{data ? (data.player.name ? `, ${data.player.name}` : "") : ""}.</span>
-      {#if statusLine}<span>{statusLine}</span>{/if}
-    </p>
-    <div class="flex items-center gap-3">
-      {#if data && !data.stale}
-        <span class="hidden text-xs text-fg-faint sm:inline">Updated {updatedAgo}</span>
-      {/if}
-      {#if data?.stale}
-        <span class="chip chip-warning chip-xs" title="Showing your last known live status while a fresh Torn refresh runs in the background.">stale — refreshing</span>
-      {/if}
-      <button class="btn btn-sm" onclick={() => void load()} disabled={refreshing}>
-        {refreshing ? "Refreshing…" : "Refresh"}
-      </button>
+  <!-- Editorial day-report masthead: kicker carries the display date, the
+       serif greeting is the headline, the status line is the lede. The
+       dated masthead inside Daily Summary below remains the day's record. -->
+  <header class="rule-double pt-4">
+    <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div class="min-w-0">
+        <p class="kicker" title={`${profileToday} · ${timeZone}`}>Today · {displayHeading}</p>
+        <h1 class="font-display mt-1.5 text-[30px] font-medium leading-[1.05] tracking-[-0.01em] text-fg sm:text-[38px]">{greeting}{data?.player.name ? `, ${data.player.name}` : ""}.</h1>
+        {#if statusLine}<p class="fig-caption mt-1.5">{statusLine}</p>{/if}
+      </div>
+      <div class="flex items-center gap-3">
+        {#if data && !data.stale}
+          <span class="hidden text-xs text-fg-faint sm:inline">Updated {updatedAgo}</span>
+        {/if}
+        {#if data?.stale}
+          <span class="chip chip-warning chip-xs" title="Showing your last known live status while a fresh Torn refresh runs in the background.">stale — refreshing</span>
+        {/if}
+        <button class="btn btn-sm" onclick={() => void load()} disabled={refreshing}>
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
     </div>
   </header>
 
@@ -294,53 +279,76 @@
       </div>
     {/if}
 
-    <!-- Daily Summary: what actually happened today (or any picked day).
-         With ?week=, the weekly summary takes its place instead (E-02). -->
-    {#if weekParam}
-      <WeeklySummary week={weekParam} />
-    {:else}
-      <DailySummary />
-    {/if}
-
-    <!-- LIVE STATE: the four bars as open rows -->
-    <section aria-label="Live bars" class="section-rule">
-      <p class="section-label">Live state</p>
-      <div class="mt-1">
-        {#each bars as bar, i (i)}
-          {@const barLink = bar ? BAR_LINKS[bar.key] : undefined}
-          <div class="flex flex-col gap-2 border-b border-border/60 py-3.5 last:border-0 md:flex-row md:items-center md:gap-6">
-            {#if barLink}
-              <a href={barLink} target="_blank" rel="noopener noreferrer" class="flex w-20 shrink-0 items-center gap-1 text-[13px] font-medium text-fg transition-colors hover:text-accent">
-                {bar?.label ?? "—"} <Icon name="external" size={11} class="text-fg-faint" />
+    <!-- LIVE BOARD (2.13 editorial day report): deriveLiveBoard bars as
+         ruled rows + the cooldown timers list, travel as a typographic
+         stat block. Single column on mobile — live rows first. -->
+    <EditorialSection kicker="Live state" title="Right now">
+      {#if liveBoard.bars.length > 0}
+        <div>
+          {#each liveBoard.bars as item (item.key)}
+            {@const parts = (item.state ?? "").split(" / ")}
+            {@const cur = parts[0] ?? item.state ?? ""}
+            {@const max = parts[1] ?? ""}
+            {@const curNum = Number(cur)}
+            {@const maxNum = Number(max)}
+            <div class="flex flex-col gap-2 border-b border-border py-3.5 last:border-0 md:flex-row md:items-center md:gap-6">
+              <a href={item.tornUrl} target="_blank" rel="noopener noreferrer" aria-label={`${item.tornLabel} on Torn.com (opens in a new tab)`} class="flex w-20 shrink-0 items-center gap-1 text-[13px] font-medium text-fg transition-colors hover:text-accent">
+                {item.label} <Icon name="external" size={11} class="text-fg-faint" />
               </a>
-            {:else}
-              <span class="w-20 shrink-0 text-[13px] font-medium text-fg">{bar?.label ?? "—"}</span>
-            {/if}
-            {#if bar}
-              <div class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label={bar.label} aria-valuenow={barPercent(bar)} aria-valuemin={0} aria-valuemax={100}>
+              <div class="h-1 min-w-0 flex-1 overflow-hidden bg-surface-2" role="progressbar" aria-label={item.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.pct ?? (item.ready ? 100 : 0))}>
                 <div
-                  class="h-full rounded-full {bar.regenState === 'paused' && bar.current <= bar.max ? 'bg-warning/70' : 'bg-gradient-to-r from-accent-strong to-accent'}"
-                  style={`width:${Math.min(100, Math.max(2, barPercent(bar)))}%`}
+                  class="h-full {item.ready ? 'bg-positive' : 'bg-accent'}"
+                  style={`width:${Math.min(100, Math.max(0, item.pct ?? (item.ready ? 100 : 0)))}%`}
                 ></div>
               </div>
-              <span class="tnum shrink-0 text-[13px] text-fg-muted md:w-44 md:text-right">
-                {bar.current.toLocaleString("en-US")} / {bar.max.toLocaleString("en-US")}
-                <span class="text-fg-faint">· {barPercent(bar)}%</span>
+              <span class="serif-num shrink-0 text-[15px] text-fg md:w-44 md:text-right">
+                {Number.isNaN(curNum) ? cur : curNum.toLocaleString("en-US")}{#if max} / {Number.isNaN(maxNum) ? max : maxNum.toLocaleString("en-US")}{/if}
+                <span class="text-[12px] text-fg-faint">· {Math.round(item.pct ?? (item.ready ? 100 : 0))}%</span>
               </span>
-              <span class="tnum shrink-0 text-[13px] font-medium md:w-32 md:text-right {barState(bar).tone === 'positive' ? 'text-positive' : barState(bar).tone === 'warning' ? 'text-warning' : barState(bar).tone === 'accent' ? 'text-accent' : 'text-fg-faint'}">
-                {barState(bar).text}
+              <span class="shrink-0 text-[13px] font-medium md:w-36 md:text-right {item.ready ? 'text-positive' : item.tone === 'accent' ? 'text-accent' : item.tone === 'warning' ? 'text-warning' : item.tone === 'negative' ? 'text-negative' : 'text-fg-faint'}">
+                {item.relative ?? (item.ready ? "Full" : "—")}
+                {#if item.absolute}<span class="tnum ml-1.5 text-[11px] font-normal text-fg-faint">at {item.absolute}</span>{/if}
               </span>
-            {:else}
-              <span class="text-[13px] text-fg-faint">Bars unavailable — this needs a Minimal access API key.</span>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    </section>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if barsUnavailable}
+        <p class="py-3 text-[13px] text-fg-faint">Bars unavailable — this needs a Minimal access API key.</p>
+      {/if}
 
-    <!-- Travel + cooldowns: two open columns separated by a hairline -->
-    <section class="grid grid-cols-1 gap-x-10 gap-y-7 border-t border-border pt-7 lg:grid-cols-5 lg:divide-x lg:divide-border">
-      <div class="min-w-0 lg:col-span-3 lg:pr-10">
+      {#if boardTimers.length > 0}
+        <p class="section-label mt-6">Timers</p>
+        <div class="mt-1">
+          {#each boardTimers as item (item.key)}
+            <a
+              class="flex items-center justify-between gap-3 border-b border-border py-3.5 last:border-0 hover:opacity-80"
+              href={item.tornUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${item.tornLabel} on Torn.com (opens in a new tab)`}
+            >
+              <span class="flex items-center gap-1.5 text-[13px] font-medium text-fg">{timerLabel(item.label)}
+                <Icon name="external" size={11} class="text-fg-faint" />
+              </span>
+              {#if item.ready}
+                <span class="chip chip-positive">Ready</span>
+              {:else if item.relative}
+                <span class="flex items-baseline gap-2">
+                  {#if item.absolute}<span class="tnum hidden text-[11px] text-fg-faint sm:inline">at {item.absolute}</span>{/if}
+                  <span class="serif-num text-[17px] font-semibold text-fg">{item.relative}</span>
+                </span>
+              {:else}
+                <span class="text-[13px] text-fg-faint">Unavailable</span>
+              {/if}
+            </a>
+          {/each}
+        </div>
+      {/if}
+
+      <!-- Travel: typographic stat block (page-computed headline, sub and
+           flight progress kept verbatim — bindings unchanged). -->
+      <div class="mt-7 border-t border-border pt-6">
         <div class="flex items-center justify-between gap-2">
           <p class="section-label">Travel</p>
           <a class="flex items-center gap-1 text-xs text-fg-faint transition-colors hover:text-accent" href={TORN_TRAVEL_LINK} target="_blank" rel="noopener noreferrer">Torn <Icon name="external" size={11} /></a>
@@ -348,69 +356,47 @@
         <div class="mt-3 space-y-3">
           <p class="font-display text-3xl font-medium text-fg">{travelHeadline}</p>
           <p class="text-sm text-fg-muted">{travelSub}</p>
-            {#if travel?.state === "traveling" && travel.landsAt !== null}
-              <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1">
-                <span class="text-[13px] font-medium text-fg-muted">
-                  {travel.direction === "returning" ? "Home in" : "Landing in"}
-                </span>
-                <span class="tnum text-xl font-semibold text-accent">
-                  <Countdown seconds={remainingSeconds(serverNowMs, travel.landsAt)} style="clock" />
-                </span>
-                {#if flightProgress === null}
-                  <span class="tnum text-xs text-fg-faint" title={td.alternateTimeTooltip(travel.landsAt)}>at {td.displayDateTime(travel.landsAt)}</span>
-                {/if}
-              </div>
-              {#if flightProgress !== null}
-                <ProgressBar class="mt-2" height="h-1" fillClass="bg-accent/70" value={flightProgress} />
-                <div class="mt-1 flex justify-between text-[11px] text-fg-faint">
-                  <span title={td.alternateTimeTooltip(travel.departedAt ?? undefined)}>{travel.departedAt !== null ? td.displayDateTime(travel.departedAt) : ""}</span>
-                  {#if travel.durationSeconds}
-                    <span>flight {Math.round(travel.durationSeconds / 60)}m</span>
-                  {/if}
-                  <span title={td.alternateTimeTooltip(travel.landsAt ?? undefined)}>{td.displayDateTime(travel.landsAt)}</span>
-                </div>
+          {#if travel?.state === "traveling" && travel.landsAt !== null}
+            <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1">
+              <span class="text-[13px] font-medium text-fg-muted">
+                {travel.direction === "returning" ? "Home in" : "Landing in"}
+              </span>
+              <span class="serif-num text-2xl font-semibold text-accent">
+                <Countdown seconds={remainingSeconds(serverNowMs, travel.landsAt)} style="clock" />
+              </span>
+              {#if flightProgress === null}
+                <span class="tnum text-xs text-fg-faint" title={td.alternateTimeTooltip(travel.landsAt)}>at {td.displayDateTime(travel.landsAt)}</span>
               {/if}
-            {/if}
-            {#if travel?.state === "unavailable"}
-              <p class="text-[13px] text-warning">{travel.unavailableReason ?? "Live travel data is unavailable."}</p>
-            {/if}
-          </div>
-      </div>
-
-      <div class="min-w-0 lg:col-span-2 lg:pl-10">
-        <div class="flex items-baseline justify-between gap-2">
-          <p class="section-label">Cooldowns</p>
-          <span class="text-[11px] text-fg-faint">tap a row to open Torn</span>
-        </div>
-        <div class="mt-1">
-            {#each cooldowns as cd, i (i)}
-              {@const state = cooldownState(cd)}
-              <a
-                class="flex items-center justify-between gap-3 border-b border-border/60 py-3.5 last:border-0 {cd ? 'cursor-pointer hover:opacity-80' : ''}"
-                href={cd ? TORN_ITEM_LINKS[cd.kind] : undefined}
-                target="_blank"
-                rel="noopener noreferrer"
-                tabindex={cd ? 0 : -1}
-              >
-                <span class="flex items-center gap-1.5 text-[13px] font-medium text-fg">{cd?.label ?? "—"}
-                  {#if cd}<Icon name="external" size={11} class="text-fg-faint" />{/if}
-                </span>
-                {#if cd && state}
-                  {#if !state.active}
-                    <span class="chip chip-positive">Ready</span>
-                  {:else}
-                    <span class="tnum text-[15px] font-semibold text-fg">
-                      <Countdown seconds={remainingSeconds(serverNowMs, cd.endsAt)} style="clock" />
-                    </span>
-                  {/if}
-                {:else}
-                  <span class="text-[13px] text-fg-faint">Unavailable</span>
+            </div>
+            {#if flightProgress !== null}
+              <ProgressBar class="mt-2" height="h-1" fillClass="bg-accent/70" value={flightProgress} />
+              <div class="mt-1 flex justify-between text-[11px] text-fg-faint">
+                <span title={td.alternateTimeTooltip(travel.departedAt ?? undefined)}>{travel.departedAt !== null ? td.displayDateTime(travel.departedAt) : ""}</span>
+                {#if travel.durationSeconds}
+                  <span>flight {Math.round(travel.durationSeconds / 60)}m</span>
                 {/if}
-              </a>
-            {/each}
+                <span title={td.alternateTimeTooltip(travel.landsAt ?? undefined)}>{td.displayDateTime(travel.landsAt)}</span>
+              </div>
+            {/if}
+          {/if}
+          {#if travel?.state === "unavailable"}
+            <p class="text-[13px] text-warning">{travel.unavailableReason ?? "Live travel data is unavailable."}</p>
+          {/if}
         </div>
       </div>
-    </section>
+    </EditorialSection>
+
+    <!-- Daily Summary: what actually happened today (or any picked day).
+         With ?week=, the weekly summary takes its place instead (E-02).
+         The summary components keep their own mastheads; this wrapper
+         gives the record its ruled editorial section. -->
+    <EditorialSection kicker="Account record" title={weekParam ? "Weekly report" : "Daily report"}>
+      {#if weekParam}
+        <WeeklySummary week={weekParam} />
+      {:else}
+        <DailySummary />
+      {/if}
+    </EditorialSection>
 
     <!-- Longer-term: bank + education as open columns -->
     <section class="grid gap-x-10 gap-y-7 border-t border-border pt-7 lg:grid-cols-2 lg:divide-x lg:divide-border">
@@ -423,7 +409,7 @@
           <div class="space-y-2">
             <div>
               <p class="text-[11px] font-medium text-fg-faint">Expected payout</p>
-              <p class="tnum font-display text-3xl font-medium text-fg">{formatMoneyFull(bank.amount)}</p>
+              <p class="serif-num text-[32px] font-medium leading-none text-fg">{formatMoneyFull(bank.amount)}</p>
             </div>
             {#if bank.state === "mature"}
               <p class="text-sm font-semibold text-positive">Ready to collect</p>
@@ -512,7 +498,7 @@
               <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${severityDot[event.severity]}`}></span>
               <span class="min-w-0 flex-1 truncate text-[13.5px] text-fg">{event.title}</span>
               <span class="tnum hidden shrink-0 text-xs text-fg-faint sm:inline" title={td.alternateTimeTooltip(event.at)}>{td.displayDateTime(event.at)}</span>
-              <span class="tnum w-20 shrink-0 text-right text-[13px] font-semibold text-fg">
+              <span class="serif-num w-20 shrink-0 text-right text-[15px] font-semibold text-fg">
                 <Countdown seconds={remainingSeconds(serverNowMs, event.at)} style="compact" />
               </span>
             </div>

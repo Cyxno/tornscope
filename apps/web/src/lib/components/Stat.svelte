@@ -49,14 +49,14 @@
     accent: "text-accent",
   };
   const sizeClass = {
-    kpi: "text-[22px]",
-    md: "text-lg",
+    kpi: "serif-num text-[26px] font-medium",
+    md: "serif-num text-lg font-medium",
   };
 </script>
 
 <div class="bg-surface p-4 sm:p-5">
   <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-    <span class="min-w-0 text-[11px] font-medium text-fg-faint" title={title ?? undefined}>{label}</span>
+    <span class="inline-flex min-w-0 items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-fg-faint" title={title ?? undefined}><span class="inline-block h-[2px] w-4 shrink-0 bg-rule" aria-hidden="true"></span><span class="truncate">{label}</span></span>
     <span class="inline-flex items-center gap-1.5">
       <ConfidenceBadge meta={confidence} tooltip={confidenceTooltip} />
       {#if provenance}

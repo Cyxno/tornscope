@@ -88,41 +88,42 @@ describe("overview hierarchy", () => {
   it("Simple strip is a dashboard: training outcome + liquidity, no accounting heroes", () => {
     // V1.0 hierarchy pass: accounting perspectives live in Economy; the
     // financial-semantics pass demoted cash-on-hand to liquidity context.
-    // 2.12: the strip is a KpiCard row (StatStrip), not a <dl> — same
-    // hierarchy contract, new container. Cash on hand is now a shared card
-    // after the mode branch, so its assertions scope to the whole strip.
-    const stripStart = overview.indexOf("<StatStrip");
-    const stripEnd = overview.indexOf("</StatStrip>", stripStart);
-    const strip = overview.slice(stripStart, stripEnd);
+    // 2.13 editorial: the strip became the "in brief" typographic stat
+    // blocks inside the article. Same hierarchy contract, new container.
+    // Cash on hand lives in the byline (both modes), so its assertions
+    // scope to the whole Overview + brief.
+    const stripStart = overview.indexOf('aria-label="In brief"');
+    const stripEnd = overview.indexOf("</section>", stripStart);
+    const strip = overview.slice(overview.indexOf("Cash on hand"), stripEnd);
     const modeIdx = strip.indexOf('{#if prefs.mode === "simple"}');
     const simpleSlice = strip.slice(modeIdx, strip.indexOf('{:else}', modeIdx));
     expect(simpleSlice).toContain("Battlestats today");
     expect(simpleSlice).toContain("Training today");
-    expect(strip).toContain("Cash on hand");
-    expect(strip).toContain("liquidity"); // low cash framed as normal
+    expect(overview).toContain("Cash on hand");
+    expect(overview).toContain("liquidity"); // low cash framed as normal
     expect(simpleSlice).not.toContain("economic effect");
-    expect(simpleSlice).not.toContain("true income");
+    expect(simpleSlice).not.toContain("True income");
     expect(simpleSlice).not.toContain("wallet inflow");
   });
 
   it("Advanced strip is wealth-first: economic result colored, conversion neutral, wallet demoted", () => {
-    const stripStart = overview.indexOf("<StatStrip");
-    const stripEnd = overview.indexOf("</StatStrip>", stripStart);
+    const stripStart = overview.indexOf('aria-label="In brief"');
+    const stripEnd = overview.indexOf("</section>", stripStart);
     const strip = overview.slice(stripStart, stripEnd);
     const modeIdx = strip.indexOf('{#if prefs.mode === "simple"}');
     const advancedSlice = strip.slice(strip.indexOf("{:else}", modeIdx), stripEnd);
-    // ECONOMIC: true income/costs keep red/green (KpiCard tone, was text-* classes).
-    expect(advancedSlice).toContain("true income");
-    expect(advancedSlice).toContain('tone="positive"');
-    expect(advancedSlice).toContain("true costs");
-    expect(advancedSlice).toContain('tone="negative"');
-    // CONVERSION: asset movement is one neutral cell.
-    expect(advancedSlice).toContain("asset movement");
-    expect(advancedSlice).toContain("neutral, not P&amp;L"); // kept in the dt title
-    // LIQUIDITY: cash on hand last, framed as liquidity; the old colored
-    // wallet trio is gone entirely.
-    const cashIdx = advancedSlice.indexOf("Cash on hand");
-    expect(cashIdx).toBeGreaterThan(advancedSlice.indexOf("asset movement"));
+    // ECONOMIC: true income/costs keep red/green serif figures.
+    expect(advancedSlice).toContain("True income");
+    expect(advancedSlice).toContain("text-positive");
+    expect(advancedSlice).toContain("True costs");
+    expect(advancedSlice).toContain("text-negative");
+    // CONVERSION: asset movement is one neutral typographic block.
+    expect(advancedSlice).toContain("Asset movement");
+    expect(advancedSlice).toContain("neutral, not P&L"); // kept in the block title
+    // LIQUIDITY: cash on hand lives in the byline (framed as liquidity);
+    // the old colored wallet trio is gone entirely.
+    expect(advancedSlice).not.toContain("Cash on hand");
+    expect(overview).toContain("Cash on hand");
     expect(advancedSlice).not.toContain("net wallet movement");
     expect(advancedSlice).not.toContain("{period} cash received");
     expect(advancedSlice).not.toContain("{period} cash spent");
@@ -151,12 +152,17 @@ describe("overview hierarchy", () => {
 
   it("focus ordering applies to every ANALYTICS section without hiding any (live is fixed in the cockpit)", () => {
     expect(overview).toContain("overviewSectionOrder(prefs.focus)");
-    expect(overview).toContain('aria-label="Net worth trend" style="order: {order.networth};"');
-    expect(overview).toContain("aria-label=\"Today's story\" style=\"order: {order.today};\"");
-    expect(overview).toContain('aria-label="Recent activity" style="order: {order.activity};"');
-    expect(overview).toContain('aria-label="Beyond money" style="order: {order.beyond};"');
-    // The cockpit top zone is fixed: live state is always first.
-    expect(overview).toContain('aria-label="Financial snapshot"');
+    // 2.13: net worth is the fixed headline figure + Then & Now figure,
+    // not a reorderable analytics section.
+    // Fractional CSS order values are invalid (dropped to 0) — the editorial
+    // Overview integerizes focus orders (×10); pins below match that form.
+    expect(overview).toContain("ThenNowFigure");
+    expect(overview).not.toContain('style="order: {order.networth};"');
+    expect(overview).toContain("aria-label=\"Today's story\" style=\"order: {order.today * 10};\"");
+    expect(overview).toContain('aria-label="Recent activity" style="order: {order.activity * 10};"');
+    expect(overview).toContain('aria-label="Beyond money" style="order: {order.beyond * 10};"');
+    // Live state is fixed in the layout strip (always first, every route).
+    expect(overview).not.toContain('aria-label="Financial snapshot"');
     expect(overview).not.toContain('style="order: {order.live};"');
   });
 });
@@ -190,6 +196,57 @@ describe("economy narrative order (V0.2 semantic pass)", () => {
     expect(money).toContain('activeLens = $state("networth")');
   });
 
+});
+
+// 2.13 editorial (money page only — the overview hierarchy assertions
+// above are unchanged): the summary card became an open-canvas headline
+// block, charts became EditorialFigures, and the wallet reconciliation
+// gained a proportional bridge above its exact list.
+describe("economy editorial presentation (2.13)", () => {
+  it("headline block leads with the closing net worth display figure", () => {
+    const start = money.indexOf('id="economy-editorial"');
+    const end = money.indexOf("{#if editorial.lead}", start);
+    const headline = money.slice(start, end);
+    // Kicker + jump chips stay; the closing net worth is now the serif
+    // display figure, with opening→closing + signed change/pct below —
+    // coverage "none" says "Insufficient history" instead of inventing a
+    // change. The narrative sentences that follow are verbatim.
+    expect(headline).toContain('class="kicker">{period} at a glance');
+    expect(headline).toContain("display-figure");
+    expect(headline).toContain("formatKpiValue(economy.networth.current)");
+    expect(headline).toContain('economy.networth.coverage === "none"');
+    expect(headline).toContain("Insufficient history");
+  });
+
+  it("charts are EditorialFigures at the editorial heights, wallet transport never P&L", () => {
+    // Flow/cumulative replaced their Panels with figures; each donut got
+    // its "mix" figure label. Sources keep the transport honesty, and
+    // the heights are the 2.13 figure sizes (flow 290, donuts 190,
+    // cumulative 300).
+    expect(money).toContain('<EditorialFigure label="Wallet inflow vs outflow"');
+    expect(money).toContain("Wallet transport · not P&L");
+    expect(money).toContain("height={290}");
+    expect(money).toContain('<EditorialFigure label="Wallet inflow mix"');
+    expect(money).toContain('<EditorialFigure label="Wallet outflow mix"');
+    expect(money).toContain("height={190}");
+    expect(money).toContain('<EditorialFigure label="Cumulative net cash movement"');
+    expect(money).toContain("height={300}");
+  });
+
+  it("wallet reconciliation carries a proportional bridge above the exact list", () => {
+    const start = money.indexOf('title="Wallet reconciliation"');
+    const bridge = money.indexOf("Wallet bridge:", start);
+    const dl = money.indexOf("<dl", bridge);
+    expect(bridge).toBeGreaterThan(start);
+    // Presentation only: proportional segments on the shared scale, then
+    // the exact <dl> below remains the authoritative figures.
+    expect(dl).toBeGreaterThan(bridge);
+    const bar = money.slice(bridge, dl);
+    expect(bar).toContain("bridgeScale");
+    expect(bar).toContain("bg-surface-3");
+    expect(bar).toContain("bg-negative/70");
+    expect(money.slice(start)).toContain("Opening wallet");
+  });
 });
 
 describe('release-candidate QA regressions', () => {

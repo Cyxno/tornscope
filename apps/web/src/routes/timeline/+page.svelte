@@ -150,14 +150,14 @@
   {:else if events && events.items.length === 0}
     <StateMessage state="empty" title="Quiet in this range" hint={me.data?.isDemo ? "Synthetic example data — the demo dataset has no timeline entries here." : "No timeline entries match. Widen the date range or wait for the next sync."} />
   {:else if events}
-    <div class="space-y-8">
+    <div class="space-y-10">
       {#each dayGroups as group (group.key)}
         <section>
-          <!-- Date anchor: sticky, the ledger's section rule -->
-          <h2 class="section-label sticky top-0 z-10 -mx-2 border-b border-border bg-bg/90 px-2 py-2 backdrop-blur-sm">{td.displayDayHeading(group.list[0]!.occurredAt)}</h2>
+          <!-- Date anchor: sticky, the ledger's section rule — serif day heading -->
+          <h2 class="font-display sticky top-0 z-10 -mx-2 border-b-2 border-border-strong bg-bg/90 px-2 py-2 text-[19px] font-medium leading-tight tracking-tight text-fg backdrop-blur-sm">{td.displayDayHeading(group.list[0]!.occurredAt)}</h2>
           <ol>
             {#each group.list as event (event.id)}
-              <li class="grid grid-cols-[44px_minmax(0,1fr)_auto] items-baseline gap-3 border-b border-border/40 px-2 py-2 transition-colors last:border-0 hover:bg-surface/60">
+              <li class="grid grid-cols-[44px_minmax(0,1fr)_auto] items-baseline gap-3 border-b border-border/70 px-2 py-2 transition-colors last:border-0 hover:bg-surface/60">
                 <span class="tnum text-right text-[11px] text-fg-faint">{td.displayTime(event.occurredAt)}</span>
                 <span class="min-w-0 text-[13px] text-fg">
                   <span class="block truncate" title={event.title}>
@@ -182,7 +182,7 @@
                 {#if event.amount !== null && event.amount !== undefined}
                   <!-- Neutral: the feed mixes income, purchases and transfers —
                        sign stays in the text, never in the sentiment. -->
-                  <span class="tnum text-right text-[13px] font-medium text-fg">
+                  <span class="serif-num text-right text-[14px] font-semibold text-fg">
                     {event.amount >= 0 ? '+' : ''}{formatMoneyCompact(event.amount)}
                   </span>
                 {/if}

@@ -8,6 +8,7 @@
   import KpiCard from "$lib/components/KpiCard.svelte";
   import StatStrip from "$lib/components/StatStrip.svelte";
   import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -79,8 +80,7 @@
         hint="Activity appears as Torn logs sync and the historical repair runs."
       />
     {:else}
-      <section class="section-rule" aria-label="Value by activity">
-        <SectionHeader title="Value by activity" />
+      <EditorialSection title="Value by activity">
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -113,10 +113,10 @@
             </tbody>
           </table>
         </div>
-        <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">
+        <p class="fig-caption mt-2 max-w-3xl">
           "Cash in" is what the activity paid you; "cash out" is what it cost. Semantic-only domains have no money logs in Torn's API — their cash is reported here once, never added to the ledger totals again.
         </p>
-      </section>
+      </EditorialSection>
 
       {#each data.domains as d (d.domain)}
         {#if d.breakdown.length > 1 || (d.breakdown.length === 1 && d.breakdown[0] && (d.breakdown[0].subtype !== null || d.breakdown[0].cashSpent !== null))}
@@ -179,7 +179,7 @@
           </div>
           {#each data.reconciliation as r (r.domain)}
             {#if r.note}
-              <p class="mt-2 text-[11px] leading-relaxed text-fg-faint">{r.domain}: {r.note}</p>
+              <p class="fig-caption mt-2 max-w-3xl">{r.domain}: {r.note}</p>
             {/if}
           {/each}
         </section>

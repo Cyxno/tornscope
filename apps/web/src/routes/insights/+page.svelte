@@ -11,7 +11,7 @@
   import StateMessage from "$lib/components/StateMessage.svelte";
   import SignalCard from "$lib/components/SignalCard.svelte";
   import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
-  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import EditorialSection from "$lib/components/editorial/EditorialSection.svelte";
   import SegmentedControl from "$lib/components/SegmentedControl.svelte";
   import Notice from "$lib/components/Notice.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -160,17 +160,15 @@
   </PageHeader>
 
     <!-- ── Decision signals (2.3.0): sections A–D via intent filter ── -->
-    <section aria-label="Decision signals" class="space-y-4">
-      <SectionHeader title="Decision signals">
-        {#snippet actions()}
-          <SegmentedControl
-            options={SIGNAL_VIEWS.map((v) => ({ value: v.key, label: v.label, count: v.key === "all" ? undefined : (signalCounts[v.key] ?? 0) }))}
-            value={signalView}
-            onchange={(val) => (signalView = val as typeof signalView)}
-            ariaLabel="Filter signals by intent"
-          />
-        {/snippet}
-      </SectionHeader>
+    <EditorialSection kicker="Attention" title="Decision signals">
+      {#snippet actions()}
+        <SegmentedControl
+          options={SIGNAL_VIEWS.map((v) => ({ value: v.key, label: v.label, count: v.key === "all" ? undefined : (signalCounts[v.key] ?? 0) }))}
+          value={signalView}
+          onchange={(val) => (signalView = val as typeof signalView)}
+          ariaLabel="Filter signals by intent"
+        />
+      {/snippet}
 
       {#if decisionError}
         <StateMessage state="error" compact title="Decision signals unavailable" hint={decisionError} />
@@ -186,7 +184,7 @@
             : "Your recent activity compares cleanly against your own baselines — nothing crosses a threshold."}
         />
       {:else}
-        <div class="grid gap-3 lg:grid-cols-2">
+        <div class="grid gap-4 lg:grid-cols-2">
           {#each visibleSignals as signal (signal.id)}
             <SignalCard {signal} isNew={signal.isNew} />
           {:else}
@@ -199,12 +197,11 @@
           </p>
         {/if}
       {/if}
-    </section>
+    </EditorialSection>
 
     <!-- ── Recently resolved signals ── -->
     {#if decisions && decisions.recentlyResolved.length > 0}
-      <section aria-label="Recently resolved" class="space-y-2">
-        <SectionHeader title="Recently resolved" />
+      <EditorialSection kicker="Closed" title="Recently resolved">
         <div class="flex flex-wrap gap-2">
           {#each decisions.recentlyResolved as r (r.id + r.resolvedAt)}
             <span class="chip chip-quiet text-[11px]" title="Resolved {td.displayDateTime(r.resolvedAt)}">
@@ -212,22 +209,19 @@
             </span>
           {/each}
         </div>
-      </section>
+      </EditorialSection>
     {/if}
 
     <!-- ── Personal records (C-02): consolidated all-time + period extremes ── -->
-    <section aria-label="Personal records" class="space-y-3">
-      <SectionHeader title="Personal records">
-        {#snippet actions()}
-          {@const rec = records}
-          {#if rec}<ConfidenceBadge meta={rec.confidence} />{/if}
-        {/snippet}
-      </SectionHeader>
-      <p class="text-[12px] leading-relaxed text-fg-faint">
-        Verified extremes from your stored history — every record below is computed from the same snapshots and ledger
-        behind the rest of this page, with its date and window shown. Records without enough history are omitted, never
-        shown as zero.
-      </p>
+    <EditorialSection
+      kicker="Ledger"
+      title="Personal records"
+      lede="Verified extremes from your stored history — every record below is computed from the same snapshots and ledger behind the rest of this page, with its date and window shown. Records without enough history are omitted, never shown as zero."
+    >
+      {#snippet actions()}
+        {@const rec = records}
+        {#if rec}<ConfidenceBadge meta={rec.confidence} />{/if}
+      {/snippet}
       {#if recordsError}
         <StateMessage state="error" compact title="Personal records unavailable" hint={recordsError} />
       {:else if !records}
@@ -235,7 +229,7 @@
       {:else if recordRows.length === 0}
         <StateMessage state="empty" compact title="No records yet" hint="Records appear as TornScope accumulates snapshots and ledger history — check back after a few syncs." />
       {:else}
-        <dl class="divide-y divide-border rounded-tile border border-border bg-surface px-4 shadow-panel">
+        <dl class="divide-y divide-border/70 border-t-2 border-border-strong">
           {#each recordRows as row (row.label + row.at)}
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2.5">
               <dt class="flex items-center gap-2 text-[13px] text-fg-muted">
@@ -248,7 +242,7 @@
                 {/if}
               </dt>
               <dd class="text-right">
-                <span class="tnum text-[15px] font-semibold text-fg">{row.value}</span>
+                <span class="serif-num text-[17px] font-semibold text-fg">{row.value}</span>
                 {#if row.at !== null}
                   <span class="tnum ml-2 text-[11px] text-fg-faint">{td.displayDate(row.at)}</span>
                 {/if}
@@ -257,7 +251,7 @@
           {/each}
         </dl>
       {/if}
-    </section>
+    </EditorialSection>
 
   {#if loading && !data}
     <StateMessage state="loading" />
@@ -279,39 +273,40 @@
         />
       {/if}
     {:else}
-      <!-- Category filter: chips from the kinds registry, grouped by category -->
-      <SegmentedControl
-        options={chips.map((chip) => ({ value: chip.category, label: chip.label, count: chip.category === "all" ? undefined : chip.count }))}
-        value={category}
-        onchange={(v) => (category = v)}
-        ariaLabel="Filter insights by category"
-        class="flex-wrap"
-      />
-
       {#if data.insufficientHistory}
         <Notice tone="warning">
           <span>Your recorded history is still short — only the rules with enough measured data speak up. More insights appear as the history grows.</span>
         </Notice>
       {/if}
 
-      <section aria-label="Observed shifts" class="space-y-4">
-      <SectionHeader title="Observed shifts" />
+      <!-- Category filter: chips from the kinds registry, grouped by category -->
+      <EditorialSection kicker="Evidence" title="Observed shifts">
+        {#snippet actions()}
+          <SegmentedControl
+            options={chips.map((chip) => ({ value: chip.category, label: chip.label, count: chip.category === "all" ? undefined : chip.count }))}
+            value={category}
+            onchange={(v) => (category = v)}
+            ariaLabel="Filter insights by category"
+            class="flex-wrap"
+          />
+        {/snippet}
         {#if filtered.length === 0}
           <StateMessage state="empty" compact title="No insights in this category" hint="Try All, or another category." />
         {:else}
+          <div class="divide-y divide-border/70 border-t-2 border-border-strong">
           {#each filtered as insight (insight.id)}
             {@const kind = kindLabel(insight.kind, data.kinds)}
             {@const cmp = comparisonParts(insight.comparison)}
             {@const conf = confidenceChip(insight.confidence)}
             {@const link = clickPathLabel(insight.clickPath, ALL_NAV_ITEMS)}
-            <article class="min-w-0 rounded-card border border-border bg-surface p-5 shadow-panel">
+            <article class="min-w-0 py-5">
               <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span class="text-[10px] font-medium uppercase tracking-wide text-fg-faint">{kind}</span>
                 <span class="chip chip-quiet chip-xs">{categoryLabel(insight.category)}</span>
                 <span class={`chip chip-xs font-semibold ${conf.class}`} title={conf.title}>{conf.label}</span>
                 <span class="ml-auto text-[11px] text-fg-faint">{td.displayDate(insight.occurredAt)}</span>
               </div>
-              <h3 class="mt-2 text-[14px] font-semibold text-fg">{insight.title}</h3>
+              <h3 class="font-display mt-2 text-[19px] font-medium leading-snug text-fg">{insight.title}</h3>
               <p class="mt-1 max-w-2xl text-[13px] leading-relaxed text-fg-muted">{insight.detail}</p>
               <p class="tnum mt-2.5 text-[13px] text-fg">
                 {insight.comparison.metric}:
@@ -330,11 +325,12 @@
               </div>
             </article>
           {/each}
+          </div>
         {/if}
-        <p class="text-[11px] text-fg-faint">
+        <p class="mt-4 text-[11px] text-fg-faint">
           {filtered.length} of {data.insights.length} insight{data.insights.length === 1 ? "" : "s"} shown · every insight compares two measured periods of your own history.
         </p>
-      </section>
+      </EditorialSection>
     {/if}
   {/if}
 </div>

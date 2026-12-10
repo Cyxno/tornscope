@@ -7,9 +7,9 @@
 
 export const tokens = {
   color: {
-    bg: "#0a0a0c",
+    bg: "#16130f",
     bgRaise: "#0f0f12",
-    surface: "#141417",
+    surface: "#221e18",
     surface2: "#1a1a1f",
     surface3: "#212128",
     border: "#232329",

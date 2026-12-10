@@ -101,8 +101,10 @@ describe("chart palette invariants", () => {
     // touch them. Guard the light-theme semantic contract specifically:
     // the css block must define light --ds-positive/negative explicitly.
     const css = read("../src/app.css");
-    expect(css).toMatch(/\[data-theme="light"\] \{[\s\S]*?--ds-positive: #178a4e/);
-    expect(css).toMatch(/\[data-theme="light"\] \{[\s\S]*?--ds-negative: #c53f3f/);
+    // 2.13 editorial: warm green / brick-red semantics (values changed
+    // deliberately with the paper/ink editions; still never accent-derived).
+    expect(css).toMatch(/\[data-theme="light"\] \{[\s\S]*?--ds-positive: #1e7a45/);
+    expect(css).toMatch(/\[data-theme="light"\] \{[\s\S]*?--ds-negative: #b23c2a/);
   });
 });
 

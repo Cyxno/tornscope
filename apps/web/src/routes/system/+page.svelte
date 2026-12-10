@@ -68,14 +68,14 @@
   {:else if error}
     <StateMessage state="error" title="Could not load system health" hint={error} action={{ label: "Retry", run: () => void load() }} />
   {:else if health}
-    <p class="text-xs text-fg-faint">Checked {formatRelative(health.generatedAt)} — refreshes on its own while this page is open.</p>
+    <p class="fig-caption">Checked {formatRelative(health.generatedAt)} — refreshes on its own while this page is open.</p>
 
-    <!-- ── Services: what runs, each with a named status (never color alone) ── -->
+    <!-- ── Services: ruled rows, each with a named status (never color alone) ── -->
     <section class="section-rule" aria-label="Services">
-      <p class="section-label">Services</p>
-      <ul class="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+      <p class="kicker">Services</p>
+      <ul class="mt-2.5 divide-y divide-border border-b border-border">
         {#each services as row (row.key)}
-          <li class="flex min-w-0 items-start gap-3 rounded-tile border border-border bg-surface px-3 py-2.5">
+          <li class="flex min-w-0 items-start gap-3 py-2.5">
             <span class="min-w-0 flex-1">
               <span class="flex items-center justify-between gap-2">
                 <span class="text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">{row.name}</span>
@@ -92,9 +92,9 @@
 
     <!-- ── Sync: the collector's live state ── -->
     <section class="section-rule" aria-label="Sync">
-      <p class="section-label">Sync</p>
+      <p class="kicker">Sync</p>
       {#if sync}
-        <div class="mt-2.5 space-y-3 rounded-tile border border-border bg-surface px-4 py-3">
+        <div class="mt-2.5 space-y-3 border-b border-border pb-3">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="flex items-center gap-2">
               <span class="h-2 w-2 rounded-full {sync.running ? 'bg-accent live-dot' : 'bg-fg-faint'}" aria-hidden="true"></span>
@@ -102,14 +102,14 @@
             </span>
             <span class="text-xs text-fg-faint">{sync.queueLine}</span>
           </div>
-          <dl class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
+          <dl class="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 sm:divide-y-0">
+            <div class="py-2.5 sm:pr-6">
               <dt class="text-[10px] font-medium uppercase tracking-[0.11em] text-fg-faint">Oldest outstanding job</dt>
-              <dd class="tnum mt-0.5 text-[13px] text-fg-muted">{sync.oldestOutstanding ?? "—"}</dd>
+              <dd class="serif-num mt-0.5 text-[19px] leading-tight text-fg">{sync.oldestOutstanding ?? "—"}</dd>
             </div>
-            <div>
+            <div class="py-2.5 sm:border-l sm:border-border sm:pl-6">
               <dt class="text-[10px] font-medium uppercase tracking-[0.11em] text-fg-faint">Last successful sync</dt>
-              <dd class="tnum mt-0.5 text-[13px] text-fg-muted">{sync.lastSuccess}</dd>
+              <dd class="serif-num mt-0.5 text-[19px] leading-tight text-fg">{sync.lastSuccess}</dd>
             </div>
           </dl>
           {#if sync.failing.length > 0}
@@ -136,8 +136,8 @@
 
     <!-- ── Data freshness: every domain, worst first ── -->
     <section class="section-rule" aria-label="Data freshness">
-      <p class="section-label">Data freshness</p>
-      <div class="mt-2.5 rounded-tile border border-border bg-surface px-4 py-2 sm:px-5">
+      <p class="kicker">Data freshness</p>
+      <div class="mt-2.5">
         <table class="tsv-table">
           <caption class="sr-only">How current each data domain is, worst first</caption>
           <thead>

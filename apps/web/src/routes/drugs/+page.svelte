@@ -237,7 +237,7 @@
         <!-- Composition bar: proven classes first, unknowns last -->
         {#if provenanceSegments.length > 0}
           <div class="mt-5">
-            <div class="flex h-4 gap-px overflow-hidden rounded-full bg-surface-2" role="img" aria-label="Xanax provenance split">
+            <div class="flex h-4 gap-px overflow-hidden bg-surface-2" role="img" aria-label="Xanax provenance split">
               {#each provenanceSegments as seg (seg.key)}
                 <div style="width: {seg.share}%; background: {seg.color}" title="{seg.label}: {seg.count}"></div>
               {/each}

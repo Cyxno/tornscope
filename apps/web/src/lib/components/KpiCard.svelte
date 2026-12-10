@@ -58,16 +58,16 @@
     accent: "text-accent",
   };
   const sizeClass = {
-    kpi: "text-kpi font-semibold",
-    hero: "text-[34px] font-semibold leading-none",
-    display: "text-[40px] font-semibold leading-none",
-    md: "text-[18px] font-semibold",
+    kpi: "serif-num text-[28px] font-medium leading-none",
+    hero: "serif-num text-[38px] font-medium leading-none",
+    display: "serif-num text-[48px] font-medium leading-none",
+    md: "serif-num text-[20px] font-medium",
   };
 </script>
 
 <div class="flex h-full flex-col rounded-card border border-border bg-surface p-4 sm:p-5 {flat ? '' : 'shadow-panel'} {cls}">
   <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-    <span class="min-w-0 text-[11px] font-medium text-fg-faint" title={title ?? undefined}>{label}</span>
+    <span class="inline-flex min-w-0 items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-fg-faint" title={title ?? undefined}><span class="inline-block h-[2px] w-4 shrink-0 bg-rule" aria-hidden="true"></span><span class="truncate">{label}</span></span>
     <span class="inline-flex items-center gap-1.5">
       <ConfidenceBadge meta={confidence} tooltip={confidenceTooltip} />
       {#if provenance}<ProvenanceBadge level={provenance} />{/if}

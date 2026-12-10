@@ -141,7 +141,9 @@ describe("PF-004: respect is formatted, never raw", () => {
   it("routes the summary through the whole/decimal helper", () => {
     const src = read("routes/combat/+page.svelte");
     expect(src).toContain("function respect(value: number)");
+    // Both footer-row respect figures (gained/lost) route through the helper.
     expect(src).toContain("respect(summary.respectGained)");
+    expect(src).toContain("respect(summary.respectLost)");
     expect(src).not.toContain("${summary.respectGained} gained");
     expect(src).not.toContain("${summary.respectLost} lost");
   });
@@ -182,7 +184,32 @@ describe("PF-017: stale routes redirect instead of rendering ComingSoon", () => 
     expect(page).not.toContain("ComingSoon");
     expect(() => read("routes/stocks/+page.ts")).toThrow();
   });
+});
 
+describe("2.13 editorial finance routes (stocks/travel polish)", () => {
+  it("stocks sections use EditorialSection with the sort in the ledger header", () => {
+    const page = read("routes/stocks/+page.svelte");
+    // 2.13 polish: ruled editorial sections replace the label-only
+    // headings; the sort select/handlers moved, unchanged, into the
+    // ledger section's header actions.
+    expect(page).toContain('<EditorialSection title="Upcoming stock benefits">');
+    expect(page).toContain('<EditorialSection title="Stock ledger">');
+    expect(page).toContain("onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value)}");
+  });
+
+  it("travel hero is a display figure and its daily chart is an EditorialFigure", () => {
+    const page = read("routes/travel/+page.svelte");
+    // 2.13 polish: the serif display figure replaces hero-num; the daily
+    // chart's Panel became a figure (tabs/caption preserved, and the
+    // source follows the selected lens so estimates stay labeled).
+    expect(page).toContain("display-figure");
+    expect(page).toContain('label="Activity by departure day"');
+    expect(page).toContain('source={chartMetric === "profit"');
+    expect(page).toContain('title="No departures in this range"');
+  });
+});
+
+describe("PF-017b: no ComingSoon anywhere", () => {
   it("no route page renders the ComingSoon component", () => {
     const glob = import.meta.glob?.("../src/routes/**/+page.svelte", { eager: true, as: "raw" });
     if (!glob) return; // glob unavailable outside Vite — covered by the redirect checks above

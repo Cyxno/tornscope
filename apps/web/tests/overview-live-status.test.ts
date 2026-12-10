@@ -112,13 +112,21 @@ describe("LiveNow cockpit — cooldown tiles and active states", () => {
     expect(cmd).not.toMatch(/setInterval\(/);
   });
 
-  it("the Overview page mounts the cockpit with the shared payloads", () => {
-    expect(overview).toContain("<LiveNow");
-    expect(overview).toContain("today={today}");
-    expect(overview).toContain("ocs={myOcs}");
+  it("live status moved to the layout strip (2.13 editorial): shared derivation, one mount fetch", () => {
+    // The full-width LiveNow cockpit panel is retired from the Overview body;
+    // the persistent LiveStatusStrip in the layout derives the SAME board
+    // (deriveLiveBoard) from ONE /today fetch and sticks under the masthead.
+    // The Overview itself no longer mounts LiveNow.
+    expect(overview).not.toContain("<LiveNow");
+    const strip = read("../src/lib/components/editorial/LiveStatusStrip.svelte");
+    expect(strip).toContain("deriveLiveBoard(today");
+    expect(strip).toContain(".today()");
+    expect(strip).toContain("dashboardNow()");
   });
 
-  it("the cockpit is a real desktop grid, not a stretched mobile column", () => {
-    expect(overview).toContain("xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]");
+  it("the Overview article body is a real desktop 8/4 grid, not a stretched column", () => {
+    expect(overview).toContain("lg:grid-cols-12");
+    expect(overview).toContain("lg:col-span-8");
+    expect(overview).toContain("lg:col-span-4");
   });
 });

@@ -58,17 +58,27 @@
     description="Proactive alerts for readiness transitions and net-worth drops — in your inbox and on Discord."
   />
 
-  <nav aria-label="Alerts sections" class="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0">
+  <nav aria-label="Alerts sections" class="-mx-4 overflow-x-auto border-b border-border px-4 pb-3 md:mx-0 md:overflow-visible md:px-0">
     <LensSwitcher tabs={TABS} active={activeTab} onselect={(id) => switchTab(id as TabId)} label="Alerts sections" idPrefix="alerts" controls={false} />
   </nav>
 
   <div>
     {#if activeTab === "inbox"}
+      <!-- Ruled notices: AlertsInbox renders editorial notices in-component
+           (gold rule + dot + the word "Unread" — never color alone);
+           actions, read states and batch controls are unchanged. -->
+      <p class="kicker">Inbox</p>
+      <p class="fig-caption mt-1.5 mb-4">Notices newest first. Unread entries are marked with a gold rule and the word “Unread”.</p>
       <AlertsInbox />
     {:else if activeTab === "rules"}
+      <p class="kicker">Rules</p>
+      <p class="fig-caption mt-1.5 mb-4">What fires an alert, and when it stays quiet.</p>
       <AlertsRules />
     {:else}
+      <p class="kicker">Discord channels</p>
+      <p class="fig-caption mt-1.5 mb-4">Where alerts are also delivered outside TornScope.</p>
       <AlertsChannels />
     {/if}
   </div>
 </div>
+
