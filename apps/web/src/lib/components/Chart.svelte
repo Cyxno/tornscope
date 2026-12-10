@@ -27,10 +27,10 @@
     void (async () => {
       const echarts = await import("echarts/core");
       const { LineChart, BarChart, PieChart } = await import("echarts/charts");
-      const { GridComponent, TooltipComponent, DataZoomComponent, LegendComponent, TitleComponent } = await import("echarts/components");
+      const { GridComponent, TooltipComponent, DataZoomComponent, LegendComponent, TitleComponent, MarkPointComponent } = await import("echarts/components");
       const { CanvasRenderer } = await import("echarts/renderers");
 
-      echarts.use([LineChart, BarChart, PieChart, GridComponent, TooltipComponent, DataZoomComponent, LegendComponent, TitleComponent, CanvasRenderer]);
+      echarts.use([LineChart, BarChart, PieChart, GridComponent, TooltipComponent, DataZoomComponent, LegendComponent, TitleComponent, MarkPointComponent, CanvasRenderer]);
 
       if (disposed || !container) return;
       chart = echarts.init(container);

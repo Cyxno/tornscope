@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { page } from "$app/state";
   import {
     remainingSeconds,
     formatCountdownCompact,
@@ -17,6 +18,7 @@
   import Countdown from "$lib/components/Countdown.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import DailySummary from "$lib/components/DailySummary.svelte";
+  import WeeklySummary from "$lib/components/WeeklySummary.svelte";
 
   /**
    * Today — live account status.
@@ -39,6 +41,13 @@
   const serverNowMs = $derived(nowMs + offsetMs);
 
   let staleRecheck: ReturnType<typeof setTimeout> | null = null;
+
+  // E-02/H4: ?week=YYYY-MM-DD (Torn-UTC Monday) swaps the daily recap for
+  // the weekly summary. Read reactively from $app/state so SSR and the
+  // client's first render agree (no hydration mismatch on cold load /
+  // producer deep links) and back/forward navigation updates the view.
+  // The API validates the key and owns week semantics.
+  const weekParam = $derived(page.url.searchParams.get("week") ?? "");
 
   async function load() {
     refreshing = true;
@@ -281,8 +290,13 @@
       </div>
     {/if}
 
-    <!-- Daily Summary: what actually happened today (or any picked day) -->
-    <DailySummary />
+    <!-- Daily Summary: what actually happened today (or any picked day).
+         With ?week=, the weekly summary takes its place instead (E-02). -->
+    {#if weekParam}
+      <WeeklySummary week={weekParam} />
+    {:else}
+      <DailySummary />
+    {/if}
 
     <!-- LIVE STATE: the four bars as open rows -->
     <section aria-label="Live bars" class="section-rule">

@@ -322,6 +322,11 @@ export function moneyPlanFor(category: string, title: string): MoneyPlan | null 
   // {balance, deposited|withdrawn, property_id} — balance-sheet movement
   // between the player's own pools, never income/expense (2.6.0).
   if (c === "vault") return { category: "vault", direction: "neutral", skip: false, transfer: true };
+  // Ammo purchases (P0-04): payload {ammo, quantity, value} — `value` is the
+  // explicit cash cost (already in MONEY_AMOUNT_KEYS). Category-anchored like
+  // Vault: every ammo-category cash payload is a purchase. Zero/missing
+  // value never reaches here (signMoneyLog returns unknown amount first).
+  if (c === "ammo") return { category: "ammo", direction: "expense", skip: false, transfer: false };
   if (is(/^bank invest/)) return { category: "city_bank", direction: "neutral", skip: false, transfer: true };
   if (is(/^bank (withdraw|withdrawal)/)) return { category: "city_bank", direction: "neutral", skip: false, transfer: true };
   if (is(/^bank deposit/)) return { category: "city_bank", direction: "neutral", skip: false, transfer: true };
@@ -484,6 +489,10 @@ export function routeLog(category: string, title: string): LogRoute {
   // between the player's own pools, routed to the ledger as neutral
   // transfers (2.6.0) — previously timeline-only.
   if (c === "vault") return "money";
+  // Ammo purchases (category "Ammo", payload {ammo, quantity, value}):
+  // routed to the ledger as expenses (P0-04) — previously timeline-only
+  // (repair-only handling in repair/money-transfers.ts).
+  if (c === "ammo") return "money";
   if (/^travel fee$/.test(t)) return "money";
 
   // Travel: transitions and abroad purchases.

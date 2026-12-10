@@ -1,5 +1,5 @@
-import { TornApiError, normalizeDonatorStatus, type TornEndpoints, type TornRequestParams, type BackwardStopReason, type TornUserAttack } from "@tornscope/torn-api";
-import type { KeyCapabilities, SyncResource } from "@tornscope/shared";
+import { TornApiError, normalizeDonatorStatus, type TornEndpoints, type TornRequestParams, type BackwardStopReason, type TornUserAttack, type TornUserMoney } from "@tornscope/torn-api";
+import { normalizeTornTimestamp, type KeyCapabilities, type SyncResource } from "@tornscope/shared";
 import {
   encryptionFromEnv,
   insertConsumptionEvents,
@@ -10,6 +10,9 @@ import {
   insertNetworthSnapshot,
   insertPersonalStatSnapshot,
   insertBarsSnapshot,
+  insertMoneySnapshot,
+  snapshotEducationState,
+  type MoneySnapshotInput,
   insertRehabEvents,
   insertTimelineEvents,
   insertTravelTransitions,
@@ -62,6 +65,12 @@ export interface SyncHandlerArgs {
   apiKey: string;
   torn: TornEndpoints;
   lastTimestamp: bigint | null;
+  /** Resumable-walk state from SyncState (P0-07): events/attacks resume
+   *  an interrupted backward walk instead of restarting at the top. */
+  walkBoundary?: bigint | null;
+  walkResumeBefore?: bigint | null;
+  walkInitial?: boolean | null;
+  walkNewestSeen?: bigint | null;
   /** Report cumulative records successfully written so far. */
   /** Manual "Sync Now": walk every category, ignoring adaptive nextRunAt. */
   force?: boolean;
@@ -88,6 +97,12 @@ export type SyncHandlerResult = {
   stopReason?: BackwardStopReason | "api_error";
   /** Oldest source timestamp seen during the walk. */
   sourceEarliestAt?: bigint | null;
+  /** Resumable-walk state to persist (P0-07): nulls clear on completion,
+   *  undefined leaves state untouched (snapshot handlers). */
+  walkBoundary?: bigint | null;
+  walkResumeBefore?: bigint | null;
+  walkInitial?: boolean | null;
+  walkNewestSeen?: bigint | null;
   /** Categories that failed this sync (each recorded in its own state). */
   failedCategories?: number;
   totalCategories?: number;
@@ -287,6 +302,74 @@ export const syncBars: SyncHandler = async ({ userId, torn }) => {
 };
 
 /* -------------------------------------------------------------------------- */
+/* money + education snapshots (P0-01/P0-02)                                   */
+/* -------------------------------------------------------------------------- */
+
+/** Pure payload conversion for /user/money (exported for unit tests). */
+export function moneySnapshotInputFrom(
+  money: TornUserMoney["money"],
+  capturedAt: Date,
+  nowSec: number,
+): MoneySnapshotInput {
+  const city = money.city_bank;
+  const invested = city?.invested_at ?? null;
+  const bi = (n: number): bigint => BigInt(Math.round(n));
+  return {
+    capturedAt,
+    points: bi(money.points),
+    wallet: bi(money.wallet),
+    company: bi(money.company),
+    vault: bi(money.vault),
+    caymanBank: bi(money.cayman_bank),
+    cityBankAmount: city ? bi(city.amount) : null,
+    cityBankProfit: city?.profit != null ? bi(city.profit) : null,
+    cityBankDuration: city ? city.duration : null,
+    cityBankInterestRate: city ? city.interest_rate : null,
+    cityBankUntil: city?.until != null ? new Date(normalizeTornTimestamp(city.until, nowSec) * 1000) : null,
+    cityBankInvestedAt: invested !== null && invested >= 1e9 ? new Date(normalizeTornTimestamp(invested, nowSec) * 1000) : null,
+    factionMoney: money.faction ? bi(money.faction.money) : null,
+    factionPoints: money.faction ? bi(money.faction.points) : null,
+    dailyNetworth: bi(money.daily_networth),
+    raw: money,
+  };
+}
+
+/**
+ * /user/money snapshot (hourly, poll-time capturedAt — the payload carries
+ * no Torn timestamp). Until this resource existed the endpoint was live-only
+ * (Today reads) and bank-position history was discarded.
+ */
+export const syncMoney: SyncHandler = async ({ userId, torn }) => {
+  const ctx = getWorkerContext();
+  const now = new Date();
+  const result = await torn.userMoney();
+  await insertMoneySnapshot(ctx.db, userId, moneySnapshotInputFrom(result.money, now, Math.floor(now.getTime() / 1000)));
+  return { records: 1 };
+};
+
+/**
+ * /user/education snapshot, change-gated (P0-02): a row is written only
+ * when the completed-set/current course changes or the last row is >1h old.
+ * A course entering `complete` is thereby dated to the poll window
+ * (prevCapturedAt, capturedAt] — never an exact instant.
+ */
+export const syncEducation: SyncHandler = async ({ userId, torn }) => {
+  const ctx = getWorkerContext();
+  const now = new Date();
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const result = await torn.userEducation();
+  const current = result.education.current;
+  const written = await snapshotEducationState(ctx.db, userId, {
+    capturedAt: now,
+    complete: [...new Set(result.education.complete)],
+    currentId: current?.id ?? null,
+    currentUntil: current ? new Date(normalizeTornTimestamp(current.until, nowSec) * 1000) : null,
+    raw: result.education,
+  }, now);
+  return { records: written ? 1 : 0 };
+};
+
+/* -------------------------------------------------------------------------- */
 /* Log-based resources                                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -384,6 +467,170 @@ export function advanceCursor(maxSeen: number | null, previous: bigint | null): 
 }
 
 /**
+ * Did a backward walk provably reach its lower boundary?
+ *
+ * Only `history_boundary_reached` (stopped at the planned boundary) and
+ * `source_exhausted` (Torn served everything it holds) prove the segment
+ * below the newest seen row was walked. `max_pages` / `cursor_stalled` /
+ * `callback_stop` mean the segment [boundaryTs, oldestSeen) was NOT walked.
+ */
+export function walkReachedBoundary(stopReason: BackwardStopReason): boolean {
+  return stopReason === "history_boundary_reached" || stopReason === "source_exhausted";
+}
+
+/**
+ * Cursor advance gated on walk completeness (P0-06).
+ *
+ * Advancing past an un-walked segment (the old unconditional behaviour)
+ * permanently skipped those rows: the next walk plans its boundary from
+ * the advanced cursor and never revisits the gap. On an incomplete walk
+ * the previous cursor is kept — null stays null, so an initial backfill
+ * remains `initial` and replays from the top (dedup makes replay safe).
+ * The walk's rows are still persisted; only the cursor does not move.
+ */
+export function gatedAdvanceCursor(
+  maxSeen: number | null,
+  previous: bigint | null,
+  stopReason: BackwardStopReason,
+): bigint | null {
+  return walkReachedBoundary(stopReason) ? advanceCursor(maxSeen, previous) : previous;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Resumable walks (P0-07, review correction C2)                               */
+/* -------------------------------------------------------------------------- */
+
+export interface WalkResumeFields {
+  walkBoundary: bigint | null;
+  walkResumeBefore: bigint | null;
+  walkInitial: boolean | null;
+  /** Newest timestamp seen by ANY segment of this walk chain (completion
+   *  cursor base — segment-local max would fixed-point below true newest). */
+  walkNewestSeen: bigint | null;
+}
+
+export const EMPTY_WALK_RESUME: WalkResumeFields = {
+  walkBoundary: null,
+  walkResumeBefore: null,
+  walkInitial: null,
+  walkNewestSeen: null,
+};
+
+/** Chain-global newest seen across walk segments (null when nothing seen). */
+export function chainNewestSeen(previous: WalkResumeFields, segmentNewest: number | null): number | null {
+  const prev = previous.walkNewestSeen != null ? Number(previous.walkNewestSeen) : null;
+  if (prev === null) return segmentNewest;
+  if (segmentNewest === null) return prev;
+  return Math.max(prev, segmentNewest);
+}
+
+export interface ResolvedWalkPlan extends CategoryWalkPlan {
+  /** When set, this run resumes an interrupted walk: page down from `to`
+   *  (inclusive upper bound) toward the ORIGINAL boundary instead of
+   *  restarting at the newest page. */
+  resumeBefore: number | null;
+}
+
+/**
+ * Plan a backward walk honoring persisted resume state. A resumed walk
+ * keeps its ORIGINAL boundary and persist filtering (walkInitial), so a
+ * multi-run backfill drains segment-by-segment to exactly the target the
+ * first run chose — never a moving boundary. Without resume state this is
+ * exactly `planCategoryWalk`.
+ */
+export function resolveWalkPlan(
+  lastTimestamp: bigint | null,
+  resume: WalkResumeFields,
+  initialHistoryDays: number,
+  nowSec = Math.floor(Date.now() / 1000),
+): ResolvedWalkPlan {
+  if (resume.walkResumeBefore !== null && resume.walkBoundary !== null) {
+    const boundaryTs = Number(resume.walkBoundary);
+    const initial = resume.walkInitial === true;
+    return {
+      initial,
+      boundaryTs,
+      persistFromTs: initial ? boundaryTs : 0,
+      resumeBefore: Number(resume.walkResumeBefore),
+    };
+  }
+  return { ...planCategoryWalk(lastTimestamp, initialHistoryDays, nowSec), resumeBefore: null };
+}
+
+/**
+ * Next resume state after a walk segment. Completed walks clear the state.
+ * Incomplete walks persist (boundary, oldestSeen + overlap, initial) so
+ * the next run resumes just below the oldest row seen — the overlap
+ * re-covers the boundary second (dedup makes replay idempotent). An
+ * incomplete walk that saw NO rows keeps the previous state untouched.
+ */
+export function nextWalkResume(
+  plan: CategoryWalkPlan,
+  stopReason: BackwardStopReason,
+  oldestTimestamp: number | null,
+  segmentNewest: number | null,
+  previous: WalkResumeFields,
+): WalkResumeFields {
+  const chainNewest = chainNewestSeen(previous, segmentNewest);
+  if (walkReachedBoundary(stopReason)) return { ...EMPTY_WALK_RESUME };
+  if (oldestTimestamp === null) {
+    // No rows this segment: keep prior resume position, but never lose a
+    // newer chain-global observation.
+    return chainNewest !== null && (previous.walkNewestSeen === null || BigInt(chainNewest) > previous.walkNewestSeen)
+      ? { ...previous, walkNewestSeen: BigInt(chainNewest) }
+      : previous;
+  }
+  const rawResumeBefore = oldestTimestamp + CURSOR_OVERLAP_SECONDS;
+  // Monotone clamp: resumeBefore never regresses upward across segments
+  // (a sub-overlap segment would otherwise re-walk upward forever).
+  const resumeBefore =
+    previous.walkResumeBefore !== null ? Math.min(Number(previous.walkResumeBefore), rawResumeBefore) : rawResumeBefore;
+  return {
+    walkBoundary: BigInt(plan.boundaryTs),
+    walkResumeBefore: BigInt(resumeBefore),
+    walkInitial: plan.initial,
+    walkNewestSeen: chainNewest !== null ? BigInt(chainNewest) : null,
+  };
+}
+
+/**
+ * Per-category page allowance for one run: never more than the run budget
+ * remaining, so one dense category cannot consume the whole 300-page
+ * budget and starve sibling categories on every run (review C2). The
+ * 400-page absolute walk cap still applies as the outer bound.
+ */
+export function categoryPageAllowance(
+  pagesWalkedThisRun: number,
+  runBudget: number,
+  absoluteCap = 400,
+  remainingCategories = 1,
+): number {
+  const remaining = runBudget - pagesWalkedThisRun;
+  if (remaining <= 0) return 1; // caller already budget-gates starts; keep ≥1 for a bounded segment
+  // Share the remaining budget across still-due categories so one dense
+  // category drains in segments WITHOUT consuming every run whole
+  // (review C2/MEDIUM-1): siblings progress every cycle.
+  const share = Math.max(1, Math.floor(remaining / Math.max(1, remainingCategories)));
+  return Math.min(absoluteCap, share);
+}
+
+/**
+ * Bridge-seed timestamp for a stateless category (review C1): capped at
+ * the initial-history window start so seeding NEVER skips the backfill
+ * window for categories that were never walked (the seven added in
+ * P0-03). Categories genuinely migrated from resource-level sync simply
+ * re-walk to the window start once — dedup makes that idempotent.
+ */
+export function bridgeSeedTimestamp(
+  resourceCursor: bigint,
+  initialHistoryDays: number,
+  nowSec: number,
+): bigint {
+  const windowStart = BigInt(Math.max(0, nowSec - initialHistoryDays * 86_400));
+  return resourceCursor < windowStart ? resourceCursor : windowStart;
+}
+
+/**
  * Incremental + historical log sync, CATEGORY-AWARE.
  *
  * Torn's /user/log returns the NEWEST page first and exposes older pages
@@ -435,7 +682,11 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
       status: state?.status ?? "active",
       now: nowSec,
     });
-    dueCategories.push({ category, state, priority: schedule.priority });
+    // P0-07: a category with a walk in flight resumes after hot categories
+    // (priority 2, retry tier) so its bounded segments rotate with siblings
+    // instead of starving them (review C2).
+    const priority = state?.walkResumeBefore != null ? 2 : schedule.priority;
+    dueCategories.push({ category, state, priority });
   }
   dueCategories.sort((a, b) => a.priority - b.priority);
 
@@ -445,6 +696,7 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
   const stopReasons: BackwardStopReason[] = [];
   let sourceEarliest: number | null = null;
   let failedCategories = 0;
+  let anyIncompleteCategory = false;
   const totalCategories = categoryIds.length;
   let categoriesProcessed = 0;
 
@@ -459,25 +711,41 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
     categoriesProcessed += 1;
     let state = existingState;
     if (state === null && resourceCursor !== null) {
-      // Migration bridge: the resource-level backfill already stored this
-      // category's window — seed from its watermark instead of re-walking.
+      // Migration bridge (C1-corrected): seed from the resource watermark
+      // CAPPED at the initial-history window start. Seeding at the raw
+      // watermark silently skipped the backfill window for categories that
+      // were never walked (e.g. the seven added in P0-03) — dense ones lost
+      // everything below the newest page. The cap makes seeding mean
+      // "walk to the window start", identical to an initial walk; genuinely
+      // migrated categories re-walk once (dedup-safe).
       await upsertSyncCategoryState(ctx.db, args.userId, resource, category.id, {
         categoryTitle: category.title,
         status: "active",
-        lastTimestamp: resourceCursor,
+        lastTimestamp: bridgeSeedTimestamp(resourceCursor, ctx.initialHistoryDays, nowSec),
         lastSuccessAt: new Date(),
       });
       state = await getSyncCategoryState(ctx.db, args.userId, resource, category.id);
-      logger.info({ userId: args.userId, resource, category: category.id }, "category cursor seeded from resource watermark");
+      logger.info({ userId: args.userId, resource, category: category.id }, "category cursor seeded from resource watermark (window-capped)");
     }
 
-    const plan = planCategoryWalk(state?.lastTimestamp ?? null, ctx.initialHistoryDays, nowSec);
+    const previousResume: WalkResumeFields = {
+      walkBoundary: state?.walkBoundary ?? null,
+      walkResumeBefore: state?.walkResumeBefore ?? null,
+      walkInitial: state?.walkInitial ?? null,
+      walkNewestSeen: state?.walkNewestSeen ?? null,
+    };
+    const plan = resolveWalkPlan(state?.lastTimestamp ?? null, previousResume, ctx.initialHistoryDays, nowSec);
     let categoryRecords = 0;
     let maxSeen: number | null = null;
 
     try {
       const walk = await args.torn.iterateUserLogsBackward(
-        { category: category.id, from: plan.boundaryTs, limit: 100 },
+        {
+          category: category.id,
+          from: plan.boundaryTs,
+          ...(plan.resumeBefore !== null ? { to: plan.resumeBefore } : {}),
+          limit: 100,
+        },
         async (logs, _metadata) => {
           logger.debug({ userId: args.userId, category: category.id, page: logs.length, stage: "page_received" }, "log page received");
           if (logs.length === 0) return;
@@ -502,7 +770,15 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
           }
           args.onProgress?.(records + categoryRecords);
         },
-        { maxPages: 400, boundaryTs: plan.boundaryTs }
+        {
+          maxPages: categoryPageAllowance(
+            pagesWalked,
+            SCHEDULE_THRESHOLDS.RUN_PAGE_BUDGET,
+            400,
+            Math.max(1, dueCategories.length - categoriesProcessed + 1),
+          ),
+          boundaryTs: plan.boundaryTs,
+        }
       );
 
       pagesWalked += walk.pages;
@@ -523,17 +799,30 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
         status: "active",
         now: nowSec,
       });
+      // P0-06: an incomplete walk (page cap hit before the boundary) must
+      // not advance the cursor past the un-walked segment, and the category
+      // stays promptly due so the next run resumes the drain instead of
+      // sleeping at a decayed adaptive interval.
+      const incompleteWalk = !walkReachedBoundary(walk.stopReason);
+      if (incompleteWalk) anyIncompleteCategory = true;
+      const resume = nextWalkResume(plan, walk.stopReason, walk.oldestTimestamp, maxSeen, previousResume);
       await upsertSyncCategoryState(ctx.db, args.userId, resource, category.id, {
         categoryTitle: category.title,
         status: walk.stopReason === "source_exhausted" ? "source_exhausted" : "active",
-        lastTimestamp: advanceCursor(maxSeen, previousCursor),
+        // Completion cursor from the CHAIN-global newest seen (C2 HIGH-1):
+        // segment-local max fixed-points below the true newest row.
+        lastTimestamp: gatedAdvanceCursor(chainNewestSeen(previousResume, maxSeen), previousCursor, walk.stopReason),
+        walkBoundary: resume.walkBoundary,
+        walkResumeBefore: resume.walkResumeBefore,
+        walkInitial: resume.walkInitial,
+        walkNewestSeen: resume.walkNewestSeen,
         lastSuccessAt: new Date(),
         lastWalkPages: walk.pages,
         lastRecordsInserted: categoryRecords,
         sourceEarliestAt: walk.oldestTimestamp !== null ? BigInt(walk.oldestTimestamp) : null,
         errorMessage: null,
-        nextRunAt: new Date(schedule.nextRunAt * 1000),
-        frequencySeconds: schedule.nextFrequencySeconds,
+        nextRunAt: new Date((incompleteWalk ? nowSec + SCHEDULE_THRESHOLDS.HOT_FREQUENCY : schedule.nextRunAt) * 1000),
+        frequencySeconds: incompleteWalk ? SCHEDULE_THRESHOLDS.HOT_FREQUENCY : schedule.nextFrequencySeconds,
         lastActivityAt,
         consecutiveEmptyRuns,
       });
@@ -581,7 +870,10 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
   return {
     records,
     pagesWalked,
-    lastTimestamp: maxTimestamp > 0 ? BigInt(maxTimestamp) : null,
+    // P0-06: with any incomplete category the resource watermark must not
+    // advance either — it seeds new categories (migration bridge), and a
+    // gapped watermark would mis-seed them past un-walked history.
+    lastTimestamp: anyIncompleteCategory || failedCategories > 0 ? resourceCursor : maxTimestamp > 0 ? BigInt(maxTimestamp) : null,
     stopReason: failedCategories > 0 ? "api_error" : walkStopReason,
     sourceEarliestAt: sourceEarliest !== null ? BigInt(sourceEarliest) : null,
     failedCategories,
@@ -625,12 +917,20 @@ export const syncTravelLogs: SyncHandler = async (args) =>
 // "Property", "Shops", "Item market", "Donator", "Offshore bank", "Piggy
 // bank", "Loan", "Gym". The normalizer decides which entries are actual
 // movements.
+// P0-03: the final seven keywords complete the walk scope — Vault (money
+// route, neutral transfers), the five domain families whose normalisers
+// already route by exact category (hunting/missions/racing/bounties/
+// education → ActivityEvent, cash stays semantic-only by doctrine), and
+// Ammo (routed by P0-04). Fetching is per-category cursor-safe: new
+// categories backfill their Torn-retained window on first walk.
+export const MONEY_LOG_KEYWORDS: readonly string[] = [
+  "trade", "money", "bazaar", "bank", "casino", "stock", "salary", "points", "auction", "crime", "mug", "payout",
+  "company", "job", "property", "shop", "item market", "donator", "offshore", "piggy", "loan", "upkeep", "faction", "attacking",
+  "gym", "vault", "hunting", "missions", "racing", "bounties", "education", "ammo",
+];
+
 export const syncMoneyLogs: SyncHandler = async (args) =>
-  syncLogsByCategories(args, "money_logs", await resolveCategoryIds(args.userId, [
-    "trade", "money", "bazaar", "bank", "casino", "stock", "salary", "points", "auction", "crime", "mug", "payout",
-    "company", "job", "property", "shop", "item market", "donator", "offshore", "piggy", "loan", "upkeep", "faction", "attacking",
-    "gym",
-  ]));
+  syncLogsByCategories(args, "money_logs", await resolveCategoryIds(args.userId, MONEY_LOG_KEYWORDS));
 
 /* -------------------------------------------------------------------------- */
 /* events (Torn events -> timeline)                                           */
@@ -694,13 +994,20 @@ export const syncAttacks: SyncHandler = async (args) => {
     return { records: 0, pagesWalked: 0 };
   }
   const myId = account.tornId;
-  const boundaryTs = historyBoundaryTs(args.lastTimestamp, ctx.initialHistoryDays);
+  const previousResume: WalkResumeFields = {
+    walkBoundary: args.walkBoundary ?? null,
+    walkResumeBefore: args.walkResumeBefore ?? null,
+    walkInitial: args.walkInitial ?? null,
+    walkNewestSeen: args.walkNewestSeen ?? null,
+  };
+  const plan = resolveWalkPlan(args.lastTimestamp, previousResume, ctx.initialHistoryDays);
+  const boundaryTs = plan.boundaryTs;
 
   let records = 0;
   let maxSeen: number | null = null;
 
   const walk = await args.torn.iterateUserAttacksBackward(
-    { from: boundaryTs, limit: 100 },
+    { from: boundaryTs, ...(plan.resumeBefore !== null ? { to: plan.resumeBefore } : {}), limit: 100 },
     async (attacks) => {
       if (attacks.length === 0) return;
       const inputs = attacks.map((a) => normalizeAttack(a, myId));
@@ -716,10 +1023,17 @@ export const syncAttacks: SyncHandler = async (args) => {
   );
   logger.info({ userId: args.userId, pages: walk.pages, stopReason: walk.stopReason, oldest: walk.oldestTimestamp }, "attacks backward walk finished");
 
+  const resume = nextWalkResume(plan, walk.stopReason, walk.oldestTimestamp, maxSeen, previousResume);
   return {
     records,
     pagesWalked: walk.pages,
-    lastTimestamp: maxSeen !== null ? BigInt(maxSeen) : args.lastTimestamp,
+    // P0-06: never advance past a segment the page cap left un-walked.
+    // Completion advances from the chain-global newest (C2 HIGH-1).
+    lastTimestamp: gatedAdvanceCursor(chainNewestSeen(previousResume, maxSeen), args.lastTimestamp, walk.stopReason),
+    walkBoundary: resume.walkBoundary,
+    walkResumeBefore: resume.walkResumeBefore,
+    walkInitial: resume.walkInitial,
+    walkNewestSeen: resume.walkNewestSeen,
     stopReason: walk.stopReason,
     sourceEarliestAt: walk.oldestTimestamp !== null ? BigInt(walk.oldestTimestamp) : null,
   };
@@ -727,14 +1041,21 @@ export const syncAttacks: SyncHandler = async (args) => {
 
 export const syncEvents: SyncHandler = async (args) => {
   const ctx = getWorkerContext();
-  const boundaryTs = historyBoundaryTs(args.lastTimestamp, ctx.initialHistoryDays);
-  const enforceBoundary = args.lastTimestamp === null;
+  const previousResume: WalkResumeFields = {
+    walkBoundary: args.walkBoundary ?? null,
+    walkResumeBefore: args.walkResumeBefore ?? null,
+    walkInitial: args.walkInitial ?? null,
+    walkNewestSeen: args.walkNewestSeen ?? null,
+  };
+  const plan = resolveWalkPlan(args.lastTimestamp, previousResume, ctx.initialHistoryDays);
+  const boundaryTs = plan.boundaryTs;
+  const enforceBoundary = plan.initial;
 
   let records = 0;
   let maxTimestamp = args.lastTimestamp !== null ? Number(args.lastTimestamp) : 0;
 
   const walk = await args.torn.iterateUserEventsBackward(
-    { from: boundaryTs, limit: 100 },
+    { from: boundaryTs, ...(plan.resumeBefore !== null ? { to: plan.resumeBefore } : {}), limit: 100 },
     async (events) => {
       if (events.length === 0) return;
       const inWindow = enforceBoundary ? events.filter((e) => e.timestamp >= boundaryTs) : events;
@@ -750,10 +1071,16 @@ export const syncEvents: SyncHandler = async (args) => {
   );
   logger.debug({ userId: args.userId, pages: walk.pages, stopReason: walk.stopReason, oldest: walk.oldestTimestamp }, "events backward walk finished");
 
+  const resume = nextWalkResume(plan, walk.stopReason, walk.oldestTimestamp, maxTimestamp > 0 ? maxTimestamp : null, previousResume);
   return {
     records,
     pagesWalked: walk.pages,
-    lastTimestamp: maxTimestamp > 0 ? BigInt(maxTimestamp) : null,
+    // P0-06: never advance past a segment the page cap left un-walked.
+    lastTimestamp: gatedAdvanceCursor(chainNewestSeen(previousResume, maxTimestamp > 0 ? maxTimestamp : null), args.lastTimestamp, walk.stopReason),
+    walkBoundary: resume.walkBoundary,
+    walkResumeBefore: resume.walkResumeBefore,
+    walkInitial: resume.walkInitial,
+    walkNewestSeen: resume.walkNewestSeen,
     stopReason: walk.stopReason,
     sourceEarliestAt: walk.oldestTimestamp !== null ? BigInt(walk.oldestTimestamp) : null,
   };
@@ -1053,4 +1380,6 @@ export const SYNC_HANDLERS: Record<SyncResource, SyncHandler> = {
   organized_crimes: syncOrganizedCrimes,
   faction_basic: syncFactionBasic,
   torn_catalog: syncTornCatalog,
+  money: syncMoney,
+  education: syncEducation,
 };

@@ -63,6 +63,10 @@ export interface DataFreshnessDomainMeta {
 export const DATA_FRESHNESS_DOMAINS: readonly DataFreshnessDomainMeta[] = [
   { id: "profile", label: "Profile", resources: ["profile"] },
   { id: "money", label: "Money logs", resources: ["money_logs"] },
+  // M10: bank/money snapshots have an independent capability (Limited) —
+  // worst-wins across the money_logs domain would mask fresh logs behind
+  // a permanently unavailable domain for custom keys.
+  { id: "bank", label: "Bank & wallet", resources: ["money"] },
   { id: "networth", label: "Net worth", resources: ["networth"] },
   { id: "bars", label: "Bars", resources: ["bars"] },
   { id: "battle_stats", label: "Battle stats", resources: ["personal_stats"] },
@@ -73,6 +77,7 @@ export const DATA_FRESHNESS_DOMAINS: readonly DataFreshnessDomainMeta[] = [
   { id: "combat", label: "Attacks", resources: ["attacks"] },
   { id: "faction", label: "Faction", resources: ["faction", "faction_basic", "ranked_wars", "chains"] },
   { id: "organized_crime", label: "Organized crime", resources: ["organized_crimes"] },
+  { id: "education", label: "Education", resources: ["education"] },
   { id: "stocks", label: "Stocks", resources: [], live: true },
   { id: "merits", label: "Merits", resources: [], live: true },
 ];

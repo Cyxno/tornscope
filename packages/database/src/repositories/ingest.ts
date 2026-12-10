@@ -363,6 +363,110 @@ export async function insertBarsSnapshot(db: PrismaClientType, userId: string, i
   });
 }
 
+export interface MoneySnapshotInput {
+  capturedAt: Date;
+  points: bigint;
+  wallet: bigint;
+  company: bigint;
+  vault: bigint;
+  caymanBank: bigint;
+  cityBankAmount: bigint | null;
+  cityBankProfit: bigint | null;
+  cityBankDuration: number | null;
+  cityBankInterestRate: number | null;
+  cityBankUntil: Date | null;
+  cityBankInvestedAt: Date | null;
+  factionMoney: bigint | null;
+  factionPoints: bigint | null;
+  dailyNetworth: bigint;
+  raw: unknown;
+}
+
+/** /user/money snapshot (poll-time capturedAt); upsert dedupes retries. */
+export async function insertMoneySnapshot(db: PrismaClientType, userId: string, input: MoneySnapshotInput): Promise<void> {
+  if (!isPlausibleIngestedDate(input.capturedAt)) {
+    console.warn(`[ingest-guard] rejected implausible money snapshot timestamp ${input.capturedAt.toISOString()} — snapshot dropped, never persisted`);
+    return;
+  }
+  const raw = input.raw === undefined ? Prisma.JsonNull : (input.raw as Prisma.InputJsonValue);
+  await db.moneySnapshot.upsert({
+    where: { userId_capturedAt: { userId, capturedAt: input.capturedAt } },
+    create: { userId, ...input, raw },
+    update: { ...input, raw },
+  });
+}
+
+export interface EducationSnapshotInput {
+  capturedAt: Date;
+  complete: number[];
+  currentId: number | null;
+  currentUntil: Date | null;
+  raw: unknown;
+}
+
+/** Defensive read of a stored `complete` JSON value as a course-id set. */
+export function educationCompleteSet(value: unknown): Set<number> {
+  if (!Array.isArray(value)) return new Set();
+  return new Set(value.filter((v): v is number => typeof v === "number" && Number.isFinite(v)));
+}
+
+/**
+ * Pure change detection for the education snapshot gate: the completed-set,
+ * current course, or its Torn-published completion estimate differs.
+ */
+export function educationStateChanged(
+  last: { complete: unknown; currentId: number | null; currentUntil: Date | null },
+  next: { complete: readonly number[]; currentId: number | null; currentUntil: Date | null },
+): boolean {
+  if (last.currentId !== next.currentId) return true;
+  const lastUntil = last.currentUntil?.getTime() ?? null;
+  const nextUntil = next.currentUntil?.getTime() ?? null;
+  // M11: seconds-remaining-shaped `until` values jitter by fetch latency
+  // (±seconds) — treat ≤5s drift as unchanged, not a state change.
+  if (lastUntil !== nextUntil && (lastUntil === null || nextUntil === null || Math.abs(lastUntil - nextUntil) > 5_000)) return true;
+  const lastSet = educationCompleteSet(last.complete);
+  if (lastSet.size !== next.complete.length) return true;
+  return next.complete.some((id) => !lastSet.has(id));
+}
+
+/**
+ * Persist an education snapshot only when state changed or the last
+ * snapshot is older than an hour (mirrors snapshotUserState gating), so
+ * a completion is dated to the (prevCapturedAt, capturedAt] poll window
+ * without a row per hourly poll in steady state. Returns true if written.
+ */
+export async function snapshotEducationState(
+  db: PrismaClientType,
+  userId: string,
+  state: EducationSnapshotInput,
+  now = new Date(),
+): Promise<boolean> {
+  if (!isPlausibleIngestedDate(state.capturedAt)) {
+    console.warn(`[ingest-guard] rejected implausible education snapshot timestamp ${state.capturedAt.toISOString()} — snapshot dropped, never persisted`);
+    return false;
+  }
+  const last = await db.educationSnapshot.findFirst({
+    where: { userId },
+    orderBy: { capturedAt: "desc" },
+  });
+  // M11: staleness must exceed the hourly poll cadence (was 1h ≈ cadence,
+  // so nearly every poll wrote a row) — use 2h.
+  const stale = !last || now.getTime() - last.capturedAt.getTime() > 7_200_000;
+  if (last && !stale && !educationStateChanged(last, state)) return false;
+
+  await db.educationSnapshot.create({
+    data: {
+      userId,
+      capturedAt: state.capturedAt,
+      complete: state.complete as Prisma.InputJsonValue,
+      currentId: state.currentId,
+      currentUntil: state.currentUntil,
+      raw: state.raw === undefined ? Prisma.JsonNull : (state.raw as Prisma.InputJsonValue),
+    },
+  });
+  return true;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Faction                                                                    */
 /* -------------------------------------------------------------------------- */

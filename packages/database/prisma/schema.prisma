@@ -73,6 +73,8 @@ model User {
   personalStatSnapshot PersonalStatSnapshot[]
   barsSnapshots        BarsSnapshot[]
   networthSnapshots    NetworthSnapshot[]
+  moneySnapshots       MoneySnapshot[]
+  educationSnapshots   EducationSnapshot[]
   drugEvents           DrugEvent[]
   consumptionEvents    ConsumptionEvent[]
   crimeEvents          CrimeEvent[]
@@ -223,6 +225,18 @@ model SyncState {
   /// Torn API pages fetched by the last sync — verifies incremental syncs
   /// stay lightweight vs the initial backfill.
   lastWalkPages    Int?
+  /// Resumable backward-walk state (P0-07): when a walk stops at the page
+  /// cap before reaching its boundary, the NEXT walk resumes below
+  /// walkResumeBefore toward walkBoundary instead of restarting at the
+  /// newest page. walkInitial preserves the original persist filtering.
+  /// All null = no walk in flight.
+  walkBoundary     BigInt?
+  walkResumeBefore BigInt?
+  walkInitial      Boolean?
+  /// Newest timestamp seen by ANY segment of the in-flight walk — the
+  /// completion cursor advances from this, not the final segment's local
+  /// max (which would fixed-point below the true newest row).
+  walkNewestSeen   BigInt?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -270,6 +284,15 @@ model SyncCategoryState {
   /// Last walk that actually found rows above the category cursor.
   lastActivityAt      DateTime?
   consecutiveEmptyRuns Int      @default(0)
+  /// Resumable backward-walk state (P0-07), as on SyncState: an incomplete
+  /// (page-capped) walk persists (walkBoundary, walkResumeBefore,
+  /// walkInitial) so the next run resumes the segment instead of
+  /// restarting from the newest page. All null = no walk in flight.
+  walkBoundary        BigInt?
+  walkResumeBefore    BigInt?
+  walkInitial         Boolean?
+  /// Chain-global newest seen across walk segments (completion cursor base).
+  walkNewestSeen      BigInt?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -379,6 +402,54 @@ model NetworthSnapshot {
   company     BigInt   @default(0)
   points      BigInt   @default(0)
   raw         Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, capturedAt])
+  @@index([userId, capturedAt])
+}
+
+/// /user/money snapshot (hourly, poll-time capturedAt — the payload carries
+/// no Torn timestamp). Torn exposes money positions live-only; this table is
+/// the only bank/wallet-position history. Nullable city-bank/faction columns
+/// mirror the endpoint's nullability.
+model MoneySnapshot {
+  id                 String   @id @default(cuid())
+  userId             String
+  capturedAt         DateTime
+  points             BigInt   @default(0)
+  wallet             BigInt   @default(0)
+  company            BigInt   @default(0)
+  vault              BigInt   @default(0)
+  caymanBank         BigInt   @default(0)
+  cityBankAmount     BigInt?
+  cityBankProfit     BigInt?
+  cityBankDuration   Int?
+  cityBankInterestRate Float?
+  cityBankUntil      DateTime?
+  cityBankInvestedAt DateTime?
+  factionMoney       BigInt?
+  factionPoints      BigInt?
+  dailyNetworth      BigInt   @default(0)
+  raw                Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, capturedAt])
+  @@index([userId, capturedAt])
+}
+
+/// /user/education snapshot (hourly polls, change-gated writes). A course
+/// appearing in `complete` between polls dates its completion only to the
+/// (prevCapturedAt, capturedAt] window — never to an exact instant.
+model EducationSnapshot {
+  id           String   @id @default(cuid())
+  userId       String
+  capturedAt   DateTime
+  complete     Json
+  currentId    Int?
+  currentUntil DateTime?
+  raw          Json?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import ProvenanceBadge from "./ProvenanceBadge.svelte";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
   import type { DataConfidenceMetaDto } from "@tornscope/shared";
@@ -19,10 +20,13 @@
     confidence,
     confidenceTooltip,
     loading = false,
+    deltaChip,
   }: {
     label: string;
     value: string;
     delta?: string | null;
+    /** Optional rich delta rendering (B-03 DeltaChip); takes precedence over `delta`. */
+    deltaChip?: Snippet;
     provenance?: "exact" | "derived" | "estimated";
     tone?: "neutral" | "positive" | "negative" | "accent";
     sub?: string | null;
@@ -58,7 +62,9 @@
   {:else}
     <div class="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
       <span class="tnum text-[22px] font-semibold leading-tight {toneClass[tone]}" title={title ?? undefined}>{value}</span>
-      {#if delta}
+      {#if deltaChip}
+        {@render deltaChip()}
+      {:else if delta}
         <span class="tnum text-xs font-medium {delta.startsWith('-') ? 'text-negative' : 'text-positive'}">{delta}</span>
       {/if}
     </div>

@@ -3,8 +3,10 @@ import {
   buildEnergyCappedHours,
   buildEnergyLedger,
   detectTrainingSessions,
+  extractTornHighWaters,
   shapeEnergyInputs,
   extractStatCounters,
+  type PersonalRecordsInput,
   type BattlestatPoint,
   type EnergyObservation,
   type GoalFacts,
@@ -404,5 +406,131 @@ export async function gatherDecisionFacts(db: PrismaClientType, userId: string, 
         })),
       networthPerDay: null, // filled by the service from recent money income pace
     },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Personal Records facts (C-01)                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * All-time fact gather for `buildPersonalRecords` — deliberately NOT the
+ * 130d insight gather: records captioned "all stored history" must be
+ * computed over all stored rows. Bounds: bars fetch newest-first capped
+ * at 250k rows (~2.4 years at 5-min cadence; the training window caption
+ * reflects the sessions actually covered), session-evidence families
+ * capped at 20k rows each (oldest-first, sparse families), snapshots and
+ * money uncapped like the existing Economy records gather (their row
+ * shapes are narrow; multi-year ledgers stay a documented follow-up if
+ * measurements ever demand SQL aggregation).
+ */
+export async function gatherRecordsFacts(
+  db: PrismaClientType,
+  userId: string,
+  nowSec: number,
+  period?: { from: number; to: number; label: string },
+): Promise<PersonalRecordsInput> {
+  const [networthRows, moneyRows, trips, drugRows, barsDescRows, statRows, refillRows, xanaxEcstasyRows, consumptionRows, combatRows, latestStats] =
+    await Promise.all([
+      db.networthSnapshot.findMany({ where: { userId }, orderBy: { capturedAt: "asc" }, select: SNAPSHOT_SELECT }),
+      db.moneyEvent.findMany({
+        where: { userId },
+        orderBy: { occurredAt: "asc" },
+        select: { id: true, occurredAt: true, category: true, direction: true, amount: true },
+      }),
+      loadTripsWindow(db, userId, 0, nowSec),
+      db.drugEvent.findMany({
+        where: { userId },
+        orderBy: { occurredAt: "asc" },
+        select: { occurredAt: true, outcome: true },
+      }),
+      db.barsSnapshot.findMany({
+        where: { userId },
+        orderBy: { capturedAt: "desc" },
+        take: 250_000,
+        select: { capturedAt: true, energyCurrent: true, energyMaximum: true, happyCurrent: true },
+      }),
+      db.personalStatSnapshot.findMany({
+        where: { userId },
+        orderBy: { capturedAt: "asc" },
+        select: { capturedAt: true, stats: true },
+      }),
+      // H3: evidence fetched NEWEST-first (desc + reverse below) so caps
+      // align with the bars window — oldest-first caps silently dropped
+      // all recent competing/gain evidence and fabricated sessions.
+      db.timelineEvent.findMany({
+        where: { userId, title: "Points energy refill use" },
+        orderBy: { occurredAt: "desc" },
+        take: 20_000,
+        select: { occurredAt: true, metadata: true },
+      }),
+      db.drugEvent.findMany({
+        where: { userId, drugName: { in: ["Xanax", "Ecstasy"] } },
+        orderBy: { occurredAt: "desc" },
+        take: 20_000,
+        select: { occurredAt: true, drugName: true, outcome: true },
+      }),
+      db.consumptionEvent.findMany({
+        where: { userId, category: { in: ["energy", "candy", "happy_jump"] } },
+        orderBy: { occurredAt: "desc" },
+        take: 20_000,
+        select: { occurredAt: true, category: true, metadata: true },
+      }),
+      db.combatEvent.findMany({
+        where: { userId, direction: "outgoing" },
+        orderBy: { occurredAt: "desc" },
+        take: 20_000,
+        select: { occurredAt: true },
+      }),
+      db.personalStatSnapshot.findFirst({
+        where: { userId },
+        orderBy: { capturedAt: "desc" },
+        select: { capturedAt: true, stats: true },
+      }),
+    ]);
+
+  const barsRows = [...barsDescRows].reverse();
+  const bars: EnergyObservation[] = barsRows.map((r) => ({
+    t: Math.floor(r.capturedAt.getTime() / 1000),
+    energyCurrent: r.energyCurrent,
+    energyMaximum: r.energyMaximum,
+    happyCurrent: r.happyCurrent,
+  }));
+  const statSeries: BattlestatPoint[] = buildBattlestatSeries(
+    statRows.map((r) => ({ capturedAt: Math.floor(r.capturedAt.getTime() / 1000), stats: r.stats })),
+  );
+  const counterSeries = statRows.map((r) => ({ t: Math.floor(r.capturedAt.getTime() / 1000), ...extractStatCounters(r.stats) }));
+  // H3: desc fetches reversed back to the asc order shapeEnergyInputs expects.
+  refillRows.reverse();
+  xanaxEcstasyRows.reverse();
+  consumptionRows.reverse();
+  combatRows.reverse();
+  const shaped = shapeEnergyInputs(refillRows, xanaxEcstasyRows, consumptionRows, combatRows);
+  const ledger = buildEnergyLedger(bars, shaped.gains, shaped.competing);
+  const sessions = detectTrainingSessions(ledger, statSeries, counterSeries);
+
+  const highWaters = extractTornHighWaters(
+    latestStats?.stats ?? null,
+    latestStats ? Math.floor(latestStats.capturedAt.getTime() / 1000) : null,
+  );
+
+  return {
+    networthSnapshots: networthRows.map(networthRowToFields),
+    moneyEvents: moneyRows.map((r) => ({
+      id: r.id,
+      occurredAt: Math.floor(r.occurredAt.getTime() / 1000),
+      category: r.category,
+      direction: r.direction,
+      amount: bigintToNumber(r.amount) ?? 0,
+    })),
+    travelTrips: trips,
+    drugEvents: drugRows.map((r) => ({ occurredAt: Math.floor(r.occurredAt.getTime() / 1000), outcome: r.outcome })),
+    sessions,
+    counters: {
+      killstreakBest: highWaters.killstreakBest?.value ?? null,
+      largestMug: highWaters.largestMug?.value ?? null,
+      at: highWaters.killstreakBest?.at ?? highWaters.largestMug?.at ?? null,
+    },
+    period,
   };
 }

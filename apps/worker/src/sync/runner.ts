@@ -220,6 +220,10 @@ export async function runResourceSync(
         apiKey,
         torn,
         lastTimestamp: claim.state.lastTimestamp,
+        walkBoundary: claim.state.walkBoundary ?? null,
+        walkResumeBefore: claim.state.walkResumeBefore ?? null,
+        walkInitial: claim.state.walkInitial ?? null,
+        walkNewestSeen: claim.state.walkNewestSeen ?? null,
         force: opts.force === true,
         capabilities: caps,
         onProgress,
@@ -245,6 +249,11 @@ export async function runResourceSync(
       // Zero-due adaptive cycles omit these — the last full walk's coverage
       // data stays visible instead of being overwritten with nulls.
       lastTimestamp: result.lastTimestamp ?? undefined,
+      // P0-07 resume state: null clears (walk completed), undefined untouched.
+      walkBoundary: result.walkBoundary,
+      walkResumeBefore: result.walkResumeBefore,
+      walkInitial: result.walkInitial,
+      walkNewestSeen: result.walkNewestSeen,
       stopReason: result.stopReason,
       sourceEarliestAt: result.sourceEarliestAt,
       lastWalkPages: result.pagesWalked,

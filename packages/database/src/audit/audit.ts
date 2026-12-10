@@ -91,7 +91,7 @@ async function main(): Promise<void> {
       ["TornAccount", tornAccount],
       ["ApiCredential", credentials],
       ["SyncState", syncStates],
-      ["SyncRun", syncRuns],
+      ["SyncRun (90d retained)", syncRuns],
       ["UserSnapshot", userSnapshots],
       ["NetworthSnapshot", networth],
       ["PersonalStatSnapshot", personalStats],

@@ -458,6 +458,65 @@ suite("economy analytics — capability and dataset gating", () => {
   });
 });
 
+suite("economy compare (A-02)", () => {
+  it("no compare param → no compare block (backward compatible payload)", async () => {
+    const p = await makeProfile("ECO-CMP-OFF", FULL_CAPS);
+    await caughtUpStates(p.id);
+    await seedEconomyDay(p.id);
+    const s = await getEconomySummary(p.id, range);
+    expect(s.compare).toBeUndefined();
+  });
+
+  it("compare=prev widens the fetch: baseline window + lens deltas; current figures unchanged", async () => {
+    const p = await makeProfile("ECO-CMP-ON", FULL_CAPS);
+    await caughtUpStates(p.id);
+    await seedEconomyDay(p.id);
+    // Previous-window salary (the equal-duration day before `range`).
+    await db.moneyEvent.create({
+      data: {
+        userId: p.id,
+        occurredAt: new Date((dayStart - DAY + 3600) * 1000),
+        category: "salary",
+        direction: "income",
+        amount: 500_000n,
+        source: "test",
+        sourceRef: `eco:cmp-prev-salary:${p.id}`,
+      },
+    });
+    const off = await getEconomySummary(p.id, range);
+    const on = await getEconomySummary(p.id, range, "prev");
+    // Widening must not change any current-window figure — including the
+    // wallet bridge and cash breakdowns (review H1 regression).
+    expect(on.cashFlow.trueIncome).toBe(off.cashFlow.trueIncome);
+    expect(on.networth.current.value).toBe(off.networth.current.value);
+    expect(on.wallet).toEqual(off.wallet);
+    expect(on.economicEffect.incomeCategories).toEqual(off.economicEffect.incomeCategories);
+    expect(on.economicEffect.expenseCategories).toEqual(off.economicEffect.expenseCategories);
+    expect(on.compare).toBeDefined();
+    expect(on.compare!.baselineWindow).toEqual({
+      from: range.from! - DAY - 1,
+      to: range.from! - 1,
+      label: "Previous period",
+    });
+    expect(on.compare!.money.trueIncome.baseline).toBe(500_000);
+    expect(on.compare!.money.trueIncome.current).toBe(365_000 + 1_200_000);
+    expect(on.compare!.money.trueIncome.delta).toBe(365_000 + 1_200_000 - 500_000);
+    // No networth snapshots seeded → closing comparison unavailable, never zero.
+    expect(on.compare!.networth.closing.coverage).toBe("unavailable");
+    expect(on.compare!.networth.closing.delta).toBeNull();
+  });
+
+  it("preset=all with compare → baselineWindow null and unavailable comparisons", async () => {
+    const p = await makeProfile("ECO-CMP-ALL", FULL_CAPS);
+    await caughtUpStates(p.id);
+    const s = await getEconomySummary(p.id, { preset: "all" }, "prev");
+    expect(s.compare).toBeDefined();
+    expect(s.compare!.baselineWindow).toBeNull();
+    expect(s.compare!.money.trueIncome.coverage).toBe("unavailable");
+    expect(s.compare!.money.trueIncome.delta).toBeNull();
+  });
+});
+
 afterAll(async () => {
   for (const id of cleanupIds) {
     try {

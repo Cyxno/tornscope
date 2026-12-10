@@ -1,4 +1,6 @@
 export * from "./series.js";
+export * from "./period-compare.js";
+export * from "./records.js";
 export * from "./money.js";
 export * from "./travel.js";
 export * from "./drugs.js";

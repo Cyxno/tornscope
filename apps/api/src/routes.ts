@@ -36,6 +36,7 @@ import { getMerits } from "./services/merits.js";
 import { buildAccountEffects } from "@tornscope/analytics";
 import { getStocks } from "./services/stocks.js";
 import { getDailySummary } from "./services/dailySummary.js";
+import { getWeeklySummary } from "./services/weeklySummary.js";
 import { getMe, getApiKeyStatus, saveApiKey, validateApiKey, linkProfile, deleteApiKey, setDemoView, deleteProfile, signOutOtherSessions } from "./services/me.js";
 import { deleteEmptyProfile } from "@tornscope/database";
 import { getSyncStatus, getSyncHealth, requestManualSync, retryFailedSyncs, retrySyncNow, restartBackfill } from "./services/syncStatus.js";
@@ -59,6 +60,7 @@ import {
   type AlertRuleUpdateInput,
 } from "./services/alerts.js";
 import { getInsights } from "./services/insights.js";
+import { getPersonalRecords } from "./services/records.js";
 import { getDecisions, getDecisionPrefs, updateDecisionPrefs, DECISION_DOMAINS } from "./services/decisions.js";
 import { getCasinoSummary } from "./services/casino.js";
 import { getRewardsSummary } from "./services/rewards.js";
@@ -75,6 +77,14 @@ function parseRange(query: Record<string, unknown>) {
   const parsed = DateRangeSchema.safeParse(query);
   if (!parsed.success) throw errors.validation(parsed.error.flatten());
   return parsed.data;
+}
+
+/** Optional period-over-period selector (A-02): `?compare=prev` or absent. */
+function parseCompare(query: Record<string, unknown>): "prev" | undefined {
+  const raw = query.compare;
+  if (raw === undefined) return undefined;
+  if (raw === "prev") return "prev";
+  throw errors.validation({ compare: ["must be \"prev\" when present"] });
 }
 
 function parsePagination(query: Record<string, unknown>) {
@@ -167,7 +177,7 @@ export function registerRoutes(app: FastifyInstance): void {
   app.get("/api/dashboard", async (req) => {
     const user = currentUser(req);
     const range = parseRange(req.query as Record<string, unknown>);
-    return getDashboard(user.id, range);
+    return getDashboard(user.id, range, parseCompare(req.query as Record<string, unknown>));
   });
 
   // Live status: absolute timestamps + client-side countdowns; short-lived
@@ -201,6 +211,14 @@ export function registerRoutes(app: FastifyInstance): void {
     return getDailySummary(user, date);
   });
 
+  // Weekly Summary (E-02): one Torn-UTC Monday week — GET /api/weekly-summary?week=YYYY-MM-DD
+  app.get("/api/weekly-summary", async (req) => {
+    const user = currentUser(req);
+    const q = req.query as Record<string, unknown>;
+    const week = typeof q.week === "string" && q.week.trim() !== "" ? q.week.trim() : undefined;
+    return getWeeklySummary(user, week);
+  });
+
   app.get("/api/networth", async (req) => {
     const user = currentUser(req);
     const range = parseRange(req.query as Record<string, unknown>);
@@ -217,7 +235,7 @@ export function registerRoutes(app: FastifyInstance): void {
   app.get("/api/economy", async (req) => {
     const user = currentUser(req);
     const range = parseRange(req.query as Record<string, unknown>);
-    return getEconomySummary(user.id, range);
+    return getEconomySummary(user.id, range, parseCompare(req.query as Record<string, unknown>));
   });
 
   // Progression & Energy Intelligence: battlestats, energy ledger, training
@@ -229,7 +247,7 @@ export function registerRoutes(app: FastifyInstance): void {
     // cached; null when either source is unavailable (never partial).
     // Account effects (2.8.4): combined over merits + completed courses.
     const [progression, educationResult, merits] = await Promise.all([
-      getProgression(user.id, range),
+      getProgression(user.id, range, parseCompare(req.query as Record<string, unknown>)),
       getEducationProgress(user),
       getMerits(user),
     ]);
@@ -565,6 +583,14 @@ export function registerRoutes(app: FastifyInstance): void {
   // Deterministic personal insights (curated rule set over stored history).
   app.get("/api/insights", async (req) => {
     return getInsights(currentUser(req).id);
+  });
+
+  // Personal Records (C-02): consolidated all-time + period records over
+  // stored history — zero Torn calls, brief per-preset cache.
+  app.get("/api/records", async (req) => {
+    const user = currentUser(req);
+    const range = parseRange(req.query as Record<string, unknown>);
+    return getPersonalRecords(user.id, range);
   });
 
   // Decision Intelligence (2.3.0): deterministic decision signals over

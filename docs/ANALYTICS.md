@@ -190,8 +190,11 @@ cleanup (docs/HOSTED-SECURITY.md) is the only data lifecyle.
 - Rehab cost/AP requires AP values on every costed visit.
 - Demo data includes representative deep-analytics rows (gym/OD/archive
   logs) so the pages render meaningfully in demo mode.
-- Money-ledger walk scope: a few categories with money-shaped payloads
-  (Bounties, Vault, Hunting, Missions, Racing upgrades, Education, Ammo)
-  are not part of the money_logs walk keywords, so their rows stay
-  timeline-only — a sync-scope decision, listed here rather than silently
-  treated as complete.
+- Money-ledger walk scope (closed by Phase 0): Bounties, Vault, Hunting,
+  Missions, Racing upgrades, Education and Ammo are now part of the
+  money_logs walk. Vault and Ammo rows reach the ledger (Vault as neutral
+  own-pool transfers, Ammo as expenses); Hunting/Missions/Racing/Bounties/
+  Education stay ActivityEvent-only by doctrine — their cash is
+  semantic-only and never enters MoneyEvent. Ammo rows currently classify
+  as semantics `unknown` in the economy lenses (pre-existing since 2.6.0
+  repair rows); counting them as true expenses is a tracked follow-up.

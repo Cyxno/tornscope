@@ -8,7 +8,9 @@
   import CommandCenter from "$lib/components/CommandCenter.svelte";
   import GoalsMini from "$lib/components/GoalsMini.svelte";
   import HeadsUp from "$lib/components/HeadsUp.svelte";
-  import { dateRange, me, prefs, overviewSectionOrder, setDashboardMode, DASHBOARD_MODES } from "$lib/state.svelte";
+  import { dateRange, me, prefs, overviewSectionOrder, setDashboardMode, DASHBOARD_MODES, comparePrev } from "$lib/state.svelte";
+  import CompareToggle from "$lib/components/CompareToggle.svelte";
+  import DeltaChip from "$lib/components/DeltaChip.svelte";
   import { clientPermissionMessage } from "$lib/capabilities";
   import { confidenceTitle } from "$lib/confidence";
   import { formatDateInZone, formatRelative, greetingForHour } from "$lib/reltime";
@@ -161,7 +163,12 @@
     scheduleTravelRefresh();
     try {
       const [dash, summaryRes, ocsRes] = await Promise.all([
-        endpoints.dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }),
+        endpoints.dashboard({
+          preset: dateRange.preset,
+          from: dateRange.from,
+          to: dateRange.to,
+          compare: comparePrev.enabled ? "prev" : undefined,
+        }),
         endpoints.dailySummary().catch(() => null),
         endpoints.factionOcs({ preset: "30d" }).catch(() => null),
       ]);
@@ -200,6 +207,7 @@
   $effect(() => {
     void dateRange.preset;
     void dateRange.from;
+    void comparePrev.enabled;
     void reloadToken;
     void me.loaded;
     void meUserId;
@@ -248,6 +256,14 @@
   });
 
   const period = $derived(periodLabel(dateRange.preset));
+
+  // E-02: deep link to the last COMPLETED Torn-UTC week (Monday key).
+  const lastWeekKey = (() => {
+    const n = new Date();
+    const day = (n.getUTCDay() + 6) % 7;
+    const monday = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() - day - 7));
+    return monday.toISOString().slice(0, 10);
+  })();
 
   // Greeting follows the DISPLAY zone clock — a UTC host/browser must never
   // greet "Good morning" at the user's local noon (V1.0 sanity pass).
@@ -375,8 +391,10 @@
           <a href="/sync" class="text-fg-faint underline decoration-border underline-offset-2 transition-colors hover:text-fg-muted">health</a>
         </p>
       </div>
-      <div class="flex min-w-0 max-w-full items-center gap-3">
+      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-3">
         <SegmentedDateRange />
+        <CompareToggle />
+        <a class="text-link shrink-0 text-xs font-medium" href="/today?week={lastWeekKey}">Last week →</a>
         <div class="flex items-center rounded-full border border-border bg-surface p-0.5" role="group" aria-label="Presentation mode">
           {#each DASHBOARD_MODES as m (m.value)}
             <button
@@ -490,10 +508,12 @@
           <div class="md:pr-6">
             <dt class="text-[11px] font-medium text-fg-faint" title="Earned or received-for-good money — raises economic value directly. Asset sales are NOT income (they are conversion).">{period} true income</dt>
             <dd class="tnum mt-1 text-[20px] font-semibold text-positive">{formatMoneyCompact(data.financial.trueIncome)}</dd>
+            <dd class="mt-0.5"><DeltaChip comparison={data.compare?.money.trueIncome} format="money" baselineLabel={data.compare?.baselineWindow?.label} /></dd>
           </div>
           <div class="md:px-6">
             <dt class="text-[11px] font-medium text-fg-faint" title="Value consumed or lost for good. Asset purchases are NOT costs — the value is still owned in another form.">{period} true costs</dt>
             <dd class="tnum mt-1 text-[20px] font-semibold text-negative">{formatMoneyCompact(data.financial.trueExpense)}</dd>
+            <dd class="mt-0.5"><DeltaChip comparison={data.compare?.money.trueExpense} format="money" baselineLabel={data.compare?.baselineWindow?.label} /></dd>
           </div>
           <div class="md:px-6">
             <dt class="text-[11px] font-medium text-fg-faint" title="Cash spent acquiring assets you still own, and cash received selling them — a change of form in both directions; neutral, not P&amp;L.">{period} asset movement</dt>

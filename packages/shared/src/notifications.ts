@@ -229,6 +229,12 @@ const CANONICAL_NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     requires: null, clickPath: "/today", provenance: "derived", config: ["summaryTimeMin"],
   },
   {
+    id: "weekly_summary_ready", label: "Weekly summary ready", group: "account", defaultEnabled: true,
+    description: "A nudge that your TornScope weekly summary is ready — once per week on Mondays (profile timezone). The summarized week runs Monday–Sunday in Torn time (UTC); delivery follows your daily-summary time.",
+    urgency: "normal", quietHours: "defer", maxDeferralAgeSeconds: 4 * 3600,
+    requires: null, clickPath: "/today", provenance: "derived", config: [],
+  },
+  {
     id: "progression_milestone", label: "Progression milestones", group: "account", defaultEnabled: true,
     description: "A battlestat crossed one of your milestone thresholds. Once per milestone, ever.",
     urgency: "normal", quietHours: "defer", maxDeferralAgeSeconds: 24 * 3600,

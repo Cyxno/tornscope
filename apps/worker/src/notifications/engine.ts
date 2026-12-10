@@ -37,6 +37,7 @@ import {
   evaluateProgressionProducer,
   evaluateEconomyProducer,
   evaluateDailySummaryProducer,
+  evaluateWeeklySummaryProducer,
 } from "./producers.js";
 import { evaluateGoalsProducer, evaluateInsightProducer, evaluateOcProducer } from "./goals.js";
 
@@ -972,6 +973,7 @@ async function evaluateUser(userId: string, timezone: string): Promise<void> {  
   await evaluateProgressionProducer(ctx, (state?.systemState ?? null) as Record<string, unknown> | null, updateSystemState);
   await evaluateEconomyProducer(ctx, (state?.systemState ?? null) as Record<string, unknown> | null, updateSystemState);
   await evaluateDailySummaryProducer(ctx, updateSystemState);
+  await evaluateWeeklySummaryProducer(ctx, updateSystemState);
   await evaluateGoalsProducer(ctx, (state?.systemState ?? null) as Record<string, unknown> | null, updateSystemState);
   await evaluateOcProducer(ctx, (state?.systemState ?? null) as Record<string, unknown> | null, updateSystemState);
   await evaluateInsightProducer(ctx, updateSystemState);

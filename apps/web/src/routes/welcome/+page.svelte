@@ -66,6 +66,9 @@
     organized_crimes: "Organized crimes",
     attacks: "Combat",
     torn_catalog: "Catalog",
+    bars: "Energy & happy bars",
+    money: "Bank & wallet snapshots",
+    education: "Education progress snapshots",
   };
 
   /** Step 1: validate against Torn without storing anything. Errors map to

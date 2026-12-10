@@ -1,9 +1,12 @@
 import {
   kpiAvailabilityFromConfidence,
+  periodLabel,
   resolveDateRange,
+  resolvePreviousWindow,
   type DateRangeInput,
   type KpiAvailability,
   type KpiValue,
+  type ProgressionCompareBlock,
   type ProgressionResponse,
   type SyncResource,
 } from "@tornscope/shared";
@@ -11,6 +14,9 @@ import {
   battlestatProgression,
   buildAccountCounters,
   buildBattlestatSeries,
+  compareBattlestatWindow,
+  numericComparison,
+  type ComparisonCoverage,
   buildEnergyCappedHours,
   buildEnergyLedger,
   buildTrainingIntelligence,
@@ -92,7 +98,11 @@ function medianOf(values: number[]): number | null {
   return sorted[Math.floor(sorted.length / 2)]!;
 }
 
-export async function getProgression(userId: string, rangeInput: DateRangeInput): Promise<Omit<ProgressionResponse, "education">> {
+export async function getProgression(
+  userId: string,
+  rangeInput: DateRangeInput,
+  compare?: "prev",
+): Promise<Omit<ProgressionResponse, "education">> {
   const db = getPrismaClient();
   const range = resolveDateRange(rangeInput);
   const from = range.from;
@@ -256,6 +266,55 @@ export async function getProgression(userId: string, rangeInput: DateRangeInput)
     availability,
   });
 
+  // B-02 compare block: a SEPARATE stats-only fetch over [prevFrom−30d, to]
+  // so every existing figure above (training baselines included) keeps its
+  // exact pre-compare semantics. The stat cap drops oldest rows first; a
+  // clipped previous window degrades through the adapter's coverage
+  // (tracked_since → partial, single/diverged → none), never silent zeros.
+  let compareBlock: ProgressionCompareBlock | undefined;
+  if (compare === "prev") {
+    const prevWindow = resolvePreviousWindow(range, rangeInput.preset);
+    const cmpFetchFrom = (prevWindow?.from ?? from) - BASELINE_WINDOW_SECONDS;
+    const cmpStatRows = await db.personalStatSnapshot.findMany({
+      where: { userId, capturedAt: { gte: new Date(cmpFetchFrom * 1000), lte: new Date(to * 1000) } },
+      orderBy: { capturedAt: "desc" },
+      take: STATS_MAX_ROWS,
+      select: { capturedAt: true, stats: true },
+    });
+    cmpStatRows.reverse();
+    const cmpShaped = cmpStatRows.map((r) => ({ capturedAt: sec(r.capturedAt), stats: r.stats }));
+    const cmpSeries = buildBattlestatSeries(cmpShaped);
+    const cmpStats = compareBattlestatWindow(cmpSeries, range, prevWindow);
+    const cmpRows = cmpShaped.map((r) => ({ t: r.capturedAt, stats: r.stats }));
+    const currCounters = buildAccountCounters(cmpRows, { from, to });
+    const prevCounters = prevWindow ? buildAccountCounters(cmpRows, { from: prevWindow.from, to: prevWindow.to }) : null;
+    const cmpStatsTruncated = cmpStatRows.length >= STATS_MAX_ROWS;
+    const counterCoverage = (
+      curr: { delta: number | null; points: number },
+      prev: { delta: number | null; points: number } | null,
+    ): ComparisonCoverage => {
+      if (!prevWindow || !prev) return "unavailable";
+      if (curr.points === 0 || prev.points === 0) return "unavailable";
+      if (curr.delta === null || prev.delta === null) return "none";
+      // Truncated compare fetch: baseline span may be shortened — partial,
+      // matching the battlestat adapter's degradation on the same fetch.
+      return cmpStatsTruncated ? "partial" : "full";
+    };
+    compareBlock = {
+      currentWindow: { from, to, label: periodLabel(rangeInput.preset) },
+      baselineWindow: prevWindow ? { from: prevWindow.from, to: prevWindow.to, label: prevWindow.label } : null,
+      battlestats: { gain: cmpStats.gain, closing: cmpStats.closing },
+      counters: currCounters.primary.map((c) => {
+        const p = prevCounters?.primary.find((x) => x.key === c.key) ?? null;
+        return {
+          key: c.key,
+          label: c.label,
+          comparison: numericComparison(c.delta, p?.delta ?? null, counterCoverage(c, p), "derived"),
+        };
+      }),
+    };
+  }
+
   return {
     range: { from, to },
     generatedAt: Math.floor(Date.now() / 1000),
@@ -376,6 +435,7 @@ export async function getProgression(userId: string, rangeInput: DateRangeInput)
         latestCounters?.awards != null && baselineCounters?.awards != null ? latestCounters.awards - baselineCounters.awards : null,
     },
     accountCounters: statRowsShaped.length > 0 ? accountCounters : null,
+    ...(compareBlock ? { compare: compareBlock } : {}),
   };
 }
 

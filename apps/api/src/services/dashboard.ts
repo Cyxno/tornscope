@@ -1,8 +1,11 @@
 import {
   autoInterval,
   kpiAvailabilityFromConfidence,
+  periodLabel,
   resolveDateRange,
+  resolvePreviousWindow,
   worstKpiAvailability,
+  type DashboardCompareBlock,
   type DashboardResponse,
   type DateRangeInput,
   type KpiAvailability,
@@ -19,12 +22,17 @@ import {
   calculateRehabStats,
   calculateTravelProfit,
   buildDailyTravelProfit,
+  compareMoneyWindow,
+  compareNetworthWindow,
+  downgradeForIncompleteWindow,
+  numericComparison,
 } from "@tornscope/analytics";
 import { bigintToNumber, getPrismaClient, isOcPayoutRow, loadMarketPrices } from "@tornscope/database";
 import { getLatestNetworth, getNetworthPeriodForRange } from "./networth.js";
 import { getProgressionGlimpse } from "./progression.js";
 import { loadAvailabilityContext } from "./availability.js";
 import { resourceConfidence } from "./confidence.js";
+import { fetchCompareSnapshots, toComparisonCoverage } from "./economy.js";
 
 /**
  * Overview dashboard: KPIs + widget series in one query pass.
@@ -38,16 +46,31 @@ import { resourceConfidence } from "./confidence.js";
  * value, travel profit) follow the SELECTED global range — labels are built
  * by the UI from the same range preset.
  */
-export async function getDashboard(userId: string, rangeInput: DateRangeInput): Promise<DashboardResponse> {
+export async function getDashboard(
+  userId: string,
+  rangeInput: DateRangeInput,
+  compare?: "prev",
+): Promise<DashboardResponse> {
   const db = getPrismaClient();
   const range = resolveDateRange(rangeInput);
   const from = new Date(range.from * 1000);
   const to = new Date(range.to * 1000);
+  // B-01: ?compare=prev widens ONLY the money fetch (one query over
+  // [prevFrom, to], capped on the widened path only — the legacy
+  // uncompare path keeps its exact current shape) + a networth snapshot
+  // read for the two-window anchors. All other gathers stay current-range.
+  // H1/H2: unfiltered consumers (wallet bridge, breakdowns) use the
+  // current-range filtered lists below, and the compare fetch runs
+  // newest-first so the cap can only truncate the baseline tail.
+  const prevWindow = compare === "prev" ? resolvePreviousWindow(range, rangeInput.preset) : null;
+  const fetchFrom = prevWindow ? new Date(prevWindow.from * 1000) : from;
+  const COMPARE_MAX_MONEY_ROWS = 250_000;
 
   const [latestNw, moneyRows, unknownMoneyRows, travelEvents, travelItems, travelTransitions, drugRows, consumptionRows, crimeRows, combatRows, rehabRows, rehabCandidates, timelineCount, timelineRows, marketPrices, confidenceCtx] = await Promise.all([
     getLatestNetworth(userId),
     db.moneyEvent.findMany({
-      where: { userId, occurredAt: { gte: from, lte: to } },
+      where: { userId, occurredAt: { gte: fetchFrom, lte: to } },
+      ...(compare === "prev" ? { orderBy: { occurredAt: "desc" as const }, take: COMPARE_MAX_MONEY_ROWS } : {}),
       select: { id: true, occurredAt: true, category: true, subcategory: true, direction: true, amount: true, description: true, source: true, metadata: true },
     }),
     db.moneyEvent.count({ where: { userId, direction: "unknown", occurredAt: { gte: from, lte: to } } }),
@@ -115,6 +138,13 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
     return t !== null && (acc === null || t > acc) ? t : acc;
   }, null);
 
+  if (compare === "prev") moneyRows.reverse(); // desc fetch → asc consumers
+  const oldestFetchedSec = moneyRows.length > 0 ? Math.floor(moneyRows[0]!.occurredAt.getTime() / 1000) : null;
+  const moneyCapHit = compare === "prev" && moneyRows.length >= COMPARE_MAX_MONEY_ROWS;
+  const truncatedCurrent = moneyCapHit && oldestFetchedSec !== null && oldestFetchedSec > range.from;
+  const truncatedBaseline = moneyCapHit && prevWindow !== null && oldestFetchedSec !== null && oldestFetchedSec > prevWindow.from;
+  const moneyRowsCurrent = moneyRows.filter((r) => r.occurredAt.getTime() >= from.getTime() && r.occurredAt.getTime() <= to.getTime());
+
   const moneyEvents = moneyRows.map((r) => ({
     id: r.id,
     occurredAt: Math.floor(r.occurredAt.getTime() / 1000),
@@ -128,6 +158,7 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
     // to the FACTION MEMBER BALANCE (earned, but never wallet cash).
     ocPayout: isOcPayoutRow(r),
   }));
+  const moneyEventsCurrent = moneyEvents.filter((e) => e.occurredAt >= range.from && e.occurredAt <= range.to);
   const agg = aggregateMoneyEvents(moneyEvents, range.from, range.to, autoInterval(range));
   const fin = aggregateMoneySemantics(moneyEvents, range.from, range.to);
 
@@ -192,9 +223,9 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
   // wallet flows or the bridge reports a phantom unreconciled gap of exactly
   // the payout. They remain income in the P&L — the money is owned, just not
   // wallet cash (Extended Wealth tracks the balance).
-  const factionBalanceCredits = moneyRows.reduce((sum, r) => (isOcPayoutRow(r) ? sum + (bigintToNumber(r.amount) ?? 0) : sum), 0);
+  const factionBalanceCredits = moneyRowsCurrent.reduce((sum, r) => (isOcPayoutRow(r) ? sum + (bigintToNumber(r.amount) ?? 0) : sum), 0);
   const wallet = buildWalletBridge(
-    moneyRows
+    moneyRowsCurrent
       .filter((r) => !isOcPayoutRow(r))
       .map((r) => ({ amount: bigintToNumber(r.amount) ?? 0, direction: r.direction as "income" | "expense" | "neutral" | "unknown", category: r.category })),
     walletStart ? bigintToNumber(walletStart.wallet) : null,
@@ -211,10 +242,13 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
   const moneyAvailability: KpiAvailability = (() => {
     let availability = kpiAvailabilityFromConfidence(cashFlowConfidence);
     if (unknownMoneyRows > 0) availability = worstKpiAvailability(availability, "incomplete");
+    // N2: a compare-path cap that ate into the CURRENT window makes the
+    // headline KPIs incomplete too — never silently "ok".
+    if (truncatedCurrent) availability = worstKpiAvailability(availability, "incomplete");
     // With PROVEN coverage an empty money set is a confirmed zero. Without
     // that proof, an empty set and a missing dataset are indistinguishable —
     // keep the log-activity evidence check for exactly that residual case.
-    if (moneyRows.length === 0 && availability === "ok" && cashFlowConfidence.confidence !== "complete" && timelineCount === 0) {
+    if (moneyRowsCurrent.length === 0 && availability === "ok" && cashFlowConfidence.confidence !== "complete" && timelineCount === 0) {
       availability = "unavailable";
     }
     return availability;
@@ -298,6 +332,66 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
   // Compact Progression glimpse — one bounded read for the single Overview stat.
   const progGlimpse = await getProgressionGlimpse(userId, range.from, range.to);
 
+  // B-01 compare block: only when ?compare=prev was requested.
+  let compareBlock: DashboardCompareBlock | undefined;
+  if (compare === "prev") {
+    const baselineConfidence = prevWindow
+      ? resourceConfidence(confidenceCtx, "money_logs", { range: { from: prevWindow.from, to: prevWindow.to } })
+      : null;
+    const baselineCoverage = baselineConfidence
+      ? toComparisonCoverage(
+          truncatedBaseline ? { ...baselineConfidence, confidence: "partial" as const, reason: "analysis_truncated" as const } : baselineConfidence,
+        )
+      : "unavailable";
+    const nowSec = Math.floor(Date.now() / 1000);
+    const currentCoverage = truncatedCurrent
+      ? ("partial" as const)
+      : downgradeForIncompleteWindow(toComparisonCoverage(cashFlowConfidence), range, nowSec);
+    const baselineUnknownCount = prevWindow
+      ? await db.moneyEvent.count({
+          where: { userId, direction: "unknown", occurredAt: { gte: new Date(prevWindow.from * 1000), lte: new Date(prevWindow.to * 1000) } },
+        })
+      : 0;
+    const moneyCmp = compareMoneyWindow(
+      moneyEvents,
+      range,
+      prevWindow,
+      {
+        current: currentCoverage,
+        baseline: downgradeForIncompleteWindow(baselineCoverage, prevWindow ?? range, nowSec),
+      },
+      { current: unknownMoneyRows, baseline: baselineUnknownCount },
+    );
+    const prevAgg = prevWindow
+      ? aggregateMoneyEvents(moneyEvents, prevWindow.from, prevWindow.to, autoInterval({ from: prevWindow.from, to: prevWindow.to }))
+      : null;
+    const cmpSnapshots = await fetchCompareSnapshots(db, userId, prevWindow?.from ?? range.from, range.to);
+    const nwCmp = compareNetworthWindow(cmpSnapshots, range, prevWindow);
+    const jointBaseline = downgradeForIncompleteWindow(baselineCoverage, prevWindow ?? range, nowSec);
+    const jointCoverage: "full" | "partial" | "unavailable" =
+      jointBaseline === "unavailable" || currentCoverage === "unavailable"
+        ? "unavailable"
+        : jointBaseline === "partial" || currentCoverage === "partial" || baselineUnknownCount > 0 || unknownMoneyRows > 0
+          ? "partial"
+          : "full";
+    compareBlock = {
+      currentWindow: { from: range.from, to: range.to, label: periodLabel(rangeInput.preset) },
+      baselineWindow: prevWindow ? { from: prevWindow.from, to: prevWindow.to, label: prevWindow.label } : null,
+      money: {
+        trueIncome: moneyCmp.comparisons.trueIncome,
+        trueExpense: moneyCmp.comparisons.trueExpense,
+        cashInflow: moneyCmp.comparisons.cashInflow,
+        cashOutflow: moneyCmp.comparisons.cashOutflow,
+      },
+      cashFlow: {
+        totalIncome: numericComparison(agg.totalIncome, prevAgg?.totalIncome ?? null, jointCoverage, "derived"),
+        totalExpenses: numericComparison(agg.totalExpenses, prevAgg?.totalExpenses ?? null, jointCoverage, "derived"),
+        netProfit: numericComparison(agg.netProfit, prevAgg?.netProfit ?? null, jointCoverage, "derived"),
+      },
+      networth: { closing: nwCmp.closing, change: nwCmp.change },
+    };
+  }
+
   return {
     range: { from: range.from, to: range.to, interval: autoInterval(range) },
     progression: {
@@ -360,7 +454,7 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
       cashReceived:
         moneyAvailability === "unavailable"
           ? null
-          : buildCashReceivedBreakdown(moneyEvents.map(({ category, direction, amount, ocPayout }) => ({ category, direction, amount, ocPayout }))),
+          : buildCashReceivedBreakdown(moneyEventsCurrent.map(({ category, direction, amount, ocPayout }) => ({ category, direction, amount, ocPayout }))),
       // Snapshot delta only — includes price moves and asset movement, so it
       // is labeled Net Worth Change, never profit or economic gain.
       economicGain: {
@@ -455,6 +549,7 @@ export async function getDashboard(userId: string, rangeInput: DateRangeInput): 
       rehab: rehabConfidence,
       networth: networthConfidence,
     },
+    ...(compareBlock ? { compare: compareBlock } : {}),
   };
 }
 

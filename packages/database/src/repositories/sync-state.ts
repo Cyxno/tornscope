@@ -30,6 +30,11 @@ export type SyncStateRow = {
   sourceEarliestAt: bigint | null;
   /** Torn API pages fetched by the last sync. */
   lastWalkPages: number | null;
+  /** Resumable-walk state (P0-07). */
+  walkBoundary: bigint | null;
+  walkResumeBefore: bigint | null;
+  walkInitial: boolean | null;
+  walkNewestSeen: bigint | null;
   frequencySeconds: number;
   /** Last write to this row — the liveness heartbeat for stale detection. */
   updatedAt: Date | null;
@@ -138,6 +143,12 @@ export interface CompletionUpdate {
   /** Machine reason code of the failure (torn kind or operational reason).
    * Cleared automatically on success; ignored on success paths. */
   errorKind?: string | null;
+  /** Resumable-walk state (P0-07): set on incomplete walks, null clears on
+   *  completion, undefined leaves untouched (snapshot handlers). */
+  walkBoundary?: bigint | null;
+  walkResumeBefore?: bigint | null;
+  walkInitial?: boolean | null;
+  walkNewestSeen?: bigint | null;
   now?: Date;
 }
 
@@ -172,6 +183,10 @@ export async function completeResource(db: PrismaClientType, userId: string, res
       stopReason: update.stopReason !== undefined ? update.stopReason : undefined,
       sourceEarliestAt: sourceEarliest,
       lastWalkPages: update.lastWalkPages !== undefined ? update.lastWalkPages : undefined,
+      walkBoundary: update.walkBoundary,
+      walkResumeBefore: update.walkResumeBefore,
+      walkInitial: update.walkInitial,
+      walkNewestSeen: update.walkNewestSeen,
       nextRunAt: update.nextRunAt ?? undefined,
     },
   });
@@ -217,6 +232,10 @@ export async function getSyncStates(db: PrismaClientType, userId: string): Promi
     stopReason: r.stopReason,
     sourceEarliestAt: r.sourceEarliestAt,
     lastWalkPages: r.lastWalkPages,
+    walkBoundary: r.walkBoundary,
+    walkResumeBefore: r.walkResumeBefore,
+    walkInitial: r.walkInitial,
+    walkNewestSeen: r.walkNewestSeen,
     frequencySeconds: r.frequencySeconds,
     updatedAt: r.updatedAt,
   }));
@@ -253,6 +272,11 @@ export interface SyncCategoryStateRow {
   frequencySeconds: number | null;
   lastActivityAt: Date | null;
   consecutiveEmptyRuns: number;
+  /** Resumable-walk state (P0-07). */
+  walkBoundary: bigint | null;
+  walkResumeBefore: bigint | null;
+  walkInitial: boolean | null;
+  walkNewestSeen: bigint | null;
   updatedAt: Date | null;
 }
 
@@ -271,6 +295,10 @@ function toCategoryRow(row: {
   frequencySeconds: number | null;
   lastActivityAt: Date | null;
   consecutiveEmptyRuns: number;
+  walkBoundary: bigint | null;
+  walkResumeBefore: bigint | null;
+  walkInitial: boolean | null;
+  walkNewestSeen: bigint | null;
   updatedAt: Date;
 }): SyncCategoryStateRow {
   return {
@@ -288,6 +316,10 @@ function toCategoryRow(row: {
     frequencySeconds: row.frequencySeconds,
     lastActivityAt: row.lastActivityAt,
     consecutiveEmptyRuns: row.consecutiveEmptyRuns,
+    walkBoundary: row.walkBoundary,
+    walkResumeBefore: row.walkResumeBefore,
+    walkInitial: row.walkInitial,
+    walkNewestSeen: row.walkNewestSeen,
     updatedAt: row.updatedAt,
   };
 }
@@ -320,6 +352,12 @@ export interface SyncCategoryStatePatch {
   frequencySeconds?: number | null;
   lastActivityAt?: Date | null;
   consecutiveEmptyRuns?: number;
+  /** Resumable-walk state (P0-07): null clears (walk completed),
+   *  undefined leaves untouched. */
+  walkBoundary?: bigint | null;
+  walkResumeBefore?: bigint | null;
+  walkInitial?: boolean | null;
+  walkNewestSeen?: bigint | null;
 }
 
 /**
@@ -354,6 +392,10 @@ export async function upsertSyncCategoryState(db: PrismaClientType, userId: stri
       frequencySeconds: patch.frequencySeconds ?? null,
       lastActivityAt: patch.lastActivityAt ?? null,
       consecutiveEmptyRuns: patch.consecutiveEmptyRuns ?? 0,
+      walkBoundary: patch.walkBoundary ?? null,
+      walkResumeBefore: patch.walkResumeBefore ?? null,
+      walkInitial: patch.walkInitial ?? null,
+      walkNewestSeen: patch.walkNewestSeen ?? null,
     },
     update: {
       categoryTitle: patch.categoryTitle ?? undefined,
@@ -368,6 +410,12 @@ export async function upsertSyncCategoryState(db: PrismaClientType, userId: stri
       frequencySeconds: patch.frequencySeconds ?? undefined,
       lastActivityAt: patch.lastActivityAt ?? undefined,
       consecutiveEmptyRuns: patch.consecutiveEmptyRuns ?? undefined,
+      // Direct assignment (not ?? undefined): null CLEARS resume state on
+      // completed walks; undefined leaves it untouched.
+      walkBoundary: patch.walkBoundary,
+      walkResumeBefore: patch.walkResumeBefore,
+      walkInitial: patch.walkInitial,
+      walkNewestSeen: patch.walkNewestSeen,
     },
   });
 }

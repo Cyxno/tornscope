@@ -2,6 +2,7 @@ import {
   buildCooldown,
   buildLiveBar,
   buildUpcomingEvents,
+  normalizeTornTimestamp,
   TORN_ACCESS_LEVELS,
   type BankStatus,
   type CooldownKind,
@@ -525,16 +526,9 @@ export function assembleCooldowns(nowSec: number, torn: TornUserCooldowns): Reco
   };
 }
 
-/**
- * Torn timestamps arrive as unix seconds, but defensive shapes exist: some
- * key vintages report education/bank end times as milliseconds or as
- * seconds-remaining. Normalize all three deterministically.
- */
-export function normalizeTornTimestamp(value: number, nowSec: number): number {
-  if (value >= 4e9) return Math.floor(value / 1000); // ms timestamp
-  if (value >= 1e9) return value; // unix seconds timestamp
-  return nowSec + value; // seconds remaining
-}
+// normalizeTornTimestamp now lives in @tornscope/shared (shared with worker ingest);
+// re-exported here so existing imports/tests keep working unchanged.
+export { normalizeTornTimestamp };
 
 export async function assembleEducation(
   nowSec: number,

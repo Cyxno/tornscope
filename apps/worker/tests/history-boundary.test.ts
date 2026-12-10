@@ -113,7 +113,20 @@ describe("travel source exhaustion reporting", () => {
 /* Per-category cursors                                                      */
 /* ------------------------------------------------------------------------ */
 
-import { CURSOR_OVERLAP_SECONDS, advanceCursor, planCategoryWalk } from "../../worker/src/sync/handlers.js";
+import {
+  CURSOR_OVERLAP_SECONDS,
+  advanceCursor,
+  bridgeSeedTimestamp,
+  categoryPageAllowance,
+  gatedAdvanceCursor,
+  nextWalkResume,
+  planCategoryWalk,
+  resolveWalkPlan,
+  walkReachedBoundary,
+  chainNewestSeen,
+  EMPTY_WALK_RESUME,
+  type WalkResumeFields,
+} from "../../worker/src/sync/handlers.js";
 
 describe("planCategoryWalk (per-category cursors)", () => {
   it("independent categories get independent plans", () => {
@@ -170,5 +183,206 @@ describe("advanceCursor (same-second safety)", () => {
     expect(nextPlan.boundaryTs).toBe(Number(cursor) - CURSOR_OVERLAP_SECONDS);
     // A row at the exact cursor second is strictly above the next boundary.
     expect(Number(cursor) > nextPlan.boundaryTs).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* P0-06: incomplete walks must not advance past the un-walked segment      */
+/* ------------------------------------------------------------------------ */
+
+describe("walkReachedBoundary (P0-06 completeness gate)", () => {
+  it("only boundary-reached and source-exhausted prove completeness", () => {
+    expect(walkReachedBoundary("history_boundary_reached")).toBe(true);
+    expect(walkReachedBoundary("source_exhausted")).toBe(true);
+    expect(walkReachedBoundary("max_pages")).toBe(false);
+    expect(walkReachedBoundary("cursor_stalled")).toBe(false);
+    expect(walkReachedBoundary("callback_stop")).toBe(false);
+  });
+});
+
+describe("gatedAdvanceCursor (P0-06 cursor-gap fix)", () => {
+  it("advances exactly like advanceCursor on completed walks", () => {
+    expect(gatedAdvanceCursor(NOW, BigInt(NOW - DAY), "history_boundary_reached")).toBe(
+      BigInt(NOW - CURSOR_OVERLAP_SECONDS),
+    );
+    expect(gatedAdvanceCursor(NOW, BigInt(NOW - DAY), "source_exhausted")).toBe(
+      BigInt(NOW - CURSOR_OVERLAP_SECONDS),
+    );
+  });
+
+  it("keeps the previous cursor on a max_pages walk (segment below stays reachable)", () => {
+    const previous = BigInt(NOW - 3 * DAY);
+    const gated = gatedAdvanceCursor(NOW, previous, "max_pages");
+    expect(gated).toBe(previous);
+    // The next plan still walks down to the OLD cursor, covering the
+    // segment the capped walk never reached.
+    const nextPlan = planCategoryWalk(gated, 180, NOW);
+    expect(nextPlan.initial).toBe(false);
+    expect(nextPlan.boundaryTs).toBe(NOW - 3 * DAY - CURSOR_OVERLAP_SECONDS);
+  });
+
+  it("an initial backfill stopped by max_pages stays initial (null kept)", () => {
+    expect(gatedAdvanceCursor(NOW, null, "max_pages")).toBeNull();
+    expect(gatedAdvanceCursor(NOW, null, "cursor_stalled")).toBeNull();
+    // …so the next run re-enters initial mode and replays safely (dedup).
+    expect(planCategoryWalk(gatedAdvanceCursor(NOW, null, "max_pages"), 180, NOW).initial).toBe(true);
+  });
+
+  it("never advances for callback_stop either (conservative superset)", () => {
+    const previous = BigInt(NOW - DAY);
+    expect(gatedAdvanceCursor(NOW, previous, "callback_stop")).toBe(previous);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* C1: bridge seeding must not skip the initial window                       */
+/* ------------------------------------------------------------------------ */
+
+describe("bridgeSeedTimestamp (C1)", () => {
+  it("caps a recent watermark at the initial-window start (existing user, new category)", () => {
+    const watermark = BigInt(NOW - 600); // money_logs ran 10 min ago
+    const seed = bridgeSeedTimestamp(watermark, 180, NOW);
+    expect(seed).toBe(BigInt(NOW - 180 * DAY));
+    // The seeded plan walks the FULL initial window — not just the newest page.
+    const plan = planCategoryWalk(seed, 180, NOW);
+    expect(plan.boundaryTs).toBe(NOW - 180 * DAY - CURSOR_OVERLAP_SECONDS);
+  });
+
+  it("an older watermark seeds deeper than the window (never shallower)", () => {
+    const watermark = BigInt(NOW - 400 * DAY);
+    expect(bridgeSeedTimestamp(watermark, 180, NOW)).toBe(watermark);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* C2: resumable walks (dense categories, budget segments, restart)          */
+/* ------------------------------------------------------------------------ */
+
+describe("resolveWalkPlan + nextWalkResume (C2)", () => {
+  it("without resume state, identical to planCategoryWalk", () => {
+    const a = resolveWalkPlan(BigInt(NOW - DAY), EMPTY_WALK_RESUME, 180, NOW);
+    const b = planCategoryWalk(BigInt(NOW - DAY), 180, NOW);
+    expect(a.boundaryTs).toBe(b.boundaryTs);
+    expect(a.initial).toBe(b.initial);
+    expect(a.resumeBefore).toBeNull();
+  });
+
+  it("dense initial walk (>40k rows): segment 1 incomplete → resume persisted; segment 2 completes → cleared", () => {
+    // Segment 1: initial 180d walk capped at 300 pages (budget), oldest seen 100d ago.
+    const plan1 = resolveWalkPlan(null, EMPTY_WALK_RESUME, 180, NOW);
+    expect(plan1.initial).toBe(true);
+    const oldest1 = NOW - 100 * DAY;
+    const resume1 = nextWalkResume(plan1, "max_pages", oldest1, NOW, EMPTY_WALK_RESUME);
+    expect(resume1.walkBoundary).toBe(BigInt(NOW - 180 * DAY));
+    expect(resume1.walkResumeBefore).toBe(BigInt(oldest1 + CURSOR_OVERLAP_SECONDS));
+    expect(resume1.walkInitial).toBe(true);
+    // Cursor must NOT have advanced past the gap.
+    expect(gatedAdvanceCursor(NOW, null, "max_pages")).toBeNull();
+
+    // Simulated worker restart: only the persisted fields survive.
+    const revived: WalkResumeFields = {
+      walkBoundary: resume1.walkBoundary,
+      walkResumeBefore: resume1.walkResumeBefore,
+      walkInitial: resume1.walkInitial,
+    };
+    const plan2 = resolveWalkPlan(null, revived, 180, NOW);
+    expect(plan2.resumeBefore).toBe(oldest1 + CURSOR_OVERLAP_SECONDS);
+    expect(plan2.boundaryTs).toBe(NOW - 180 * DAY); // original boundary preserved
+    expect(plan2.initial).toBe(true);
+    expect(plan2.persistFromTs).toBe(NOW - 180 * DAY);
+
+    // Segment 2 completes: resume cleared, cursor finally advances.
+    const resume2 = nextWalkResume(plan2, "history_boundary_reached", NOW - 180 * DAY, NOW - 100 * DAY, revived);
+    expect(resume2).toEqual(EMPTY_WALK_RESUME);
+    expect(gatedAdvanceCursor(NOW, null, "history_boundary_reached")).toBe(BigInt(NOW - CURSOR_OVERLAP_SECONDS));
+  });
+
+  it("incremental resumed walk keeps persistFrom=0 semantics", () => {
+    const resume: WalkResumeFields = {
+      walkBoundary: BigInt(NOW - 30 * DAY),
+      walkResumeBefore: BigInt(NOW - 10 * DAY),
+      walkInitial: false,
+    };
+    const plan = resolveWalkPlan(BigInt(NOW - 40 * DAY), resume, 180, NOW);
+    expect(plan.initial).toBe(false);
+    expect(plan.persistFromTs).toBe(0);
+    expect(plan.boundaryTs).toBe(NOW - 30 * DAY);
+    expect(plan.resumeBefore).toBe(NOW - 10 * DAY);
+  });
+
+  it("incomplete walk with no rows seen keeps previous resume state (never clobbers)", () => {
+    const prev: WalkResumeFields = { walkBoundary: BigInt(123), walkResumeBefore: BigInt(999), walkInitial: true };
+    const plan = resolveWalkPlan(null, prev, 180, NOW);
+    expect(nextWalkResume(plan, "callback_stop", null, null, prev)).toBe(prev);
+  });
+
+  it("source_exhausted also clears resume state", () => {
+    const plan = resolveWalkPlan(null, EMPTY_WALK_RESUME, 180, NOW);
+    expect(nextWalkResume(plan, "source_exhausted", NOW - DAY, NOW, EMPTY_WALK_RESUME)).toEqual(EMPTY_WALK_RESUME);
+  });
+});
+
+describe("categoryPageAllowance (C2 budget)", () => {
+  it("first category gets at most the run budget; later segments shrink to the remainder", () => {
+    expect(categoryPageAllowance(0, 300)).toBe(300);
+    expect(categoryPageAllowance(250, 300)).toBe(50);
+    expect(categoryPageAllowance(300, 300)).toBe(1); // caller budget-gates starts; segment stays bounded
+    expect(categoryPageAllowance(0, 10_000)).toBe(400); // absolute cap binds when budget is huge
+  });
+
+  it("a 450-page walk drains in bounded segments without starving siblings", () => {
+    // Simulate: dense cat pages remaining 450, budget 300/run, sibling needs 3 pages.
+    let walked = 0;
+    let pagesThisRun = 0;
+    let runs = 0;
+    while (walked < 450 && runs < 10) {
+      runs += 1;
+      pagesThisRun = 0;
+      // Dense category segment (priority rotation lets sibling in after segment 1).
+      const seg = Math.min(categoryPageAllowance(pagesThisRun, 300), 450 - walked);
+      walked += seg;
+      pagesThisRun += seg;
+      if (walked >= 450 && pagesThisRun < 300) pagesThisRun += 3; // sibling processed same run once dense drains
+    }
+    expect(walked).toBe(450);
+    expect(runs).toBe(2); // 300 + 150: drains, does not livelock
+  });
+});
+
+describe("C2 HIGH-1 fixed-point regression (chain-global newest)", () => {
+  it("completion cursor advances from chain-global newest, not the final segment local max", () => {
+    const plan1 = resolveWalkPlan(null, EMPTY_WALK_RESUME, 180, NOW);
+    const oldest1 = NOW - 100 * DAY;
+    const resume1 = nextWalkResume(plan1, "max_pages", oldest1, NOW, EMPTY_WALK_RESUME);
+    expect(resume1.walkNewestSeen).toBe(BigInt(NOW));
+    const revived: WalkResumeFields = { ...resume1 };
+    const plan2 = resolveWalkPlan(null, revived, 180, NOW);
+    // Segment 2 sees only old rows (its local max ≈ oldest1).
+    const resume2 = nextWalkResume(plan2, "history_boundary_reached", NOW - 180 * DAY, oldest1, revived);
+    expect(resume2).toEqual(EMPTY_WALK_RESUME);
+    // Cursor lands at true newest − overlap (steady-state incremental next run),
+    // NOT at segment-local max − overlap (the old fixed-point).
+    expect(gatedAdvanceCursor(chainNewestSeen(revived, oldest1), null, "history_boundary_reached")).toBe(
+      BigInt(NOW - CURSOR_OVERLAP_SECONDS),
+    );
+  });
+
+  it("resumeBefore never regresses upward across segments (monotone clamp)", () => {
+    const prev: WalkResumeFields = {
+      walkBoundary: BigInt(NOW - 180 * DAY),
+      walkResumeBefore: BigInt(NOW - 100 * DAY),
+      walkInitial: true,
+      walkNewestSeen: BigInt(NOW),
+    };
+    const plan = resolveWalkPlan(null, prev, 180, NOW);
+    // Segment spans <120s above the previous resume point: raw would be prev+~60.
+    const next = nextWalkResume(plan, "max_pages", NOW - 100 * DAY + 60, NOW - 100 * DAY + 120, prev);
+    expect(next.walkResumeBefore).toBe(BigInt(NOW - 100 * DAY));
+  });
+
+  it("budget sharing: allowance splits remaining budget across still-due categories", () => {
+    expect(categoryPageAllowance(0, 300, 400, 3)).toBe(100);
+    expect(categoryPageAllowance(200, 300, 400, 2)).toBe(50);
+    expect(categoryPageAllowance(0, 300, 400, 1)).toBe(300);
   });
 });

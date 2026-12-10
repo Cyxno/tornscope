@@ -75,6 +75,7 @@ import {
   evaluateProgressionProducer,
   evaluateEconomyProducer,
   evaluateDailySummaryProducer,
+  evaluateWeeklySummaryProducer,
 } from "../src/notifications/producers.js";
 import { nextWallClockOccurrence, localMinutesInZone, normalizeTypeToggles, pushDeliveryOptions } from "@tornscope/shared";
 
@@ -618,6 +619,58 @@ suite("daily summary producer", () => {
     // Same day again → the event unique constraint (pre-check) blocks a second.
     await evaluateDailySummaryProducer(ctxEarly, update);
     expect(await db.notificationEvent.findMany({ where: { userId, type: "daily_summary_ready" } })).toHaveLength(1);
+  });
+});
+
+suite("weekly summary producer (E-03)", () => {
+  // Fixed clocks: Mon 2026-12-07 09:00 UTC (fires) and Wed 2026-12-09 (no).
+  const MONDAY = Date.UTC(2026, 11, 7, 9) / 1000;
+  const WEDNESDAY = Date.UTC(2026, 11, 9, 9) / 1000;
+
+  it("fires once on local Monday at/after summary time, deduped by content week", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(MONDAY * 1000);
+      const userId = await makeProfile({ toggles: { weekly_summary_ready: true } });
+      const ctx = await ctxFor(userId, { toggles: { weekly_summary_ready: true } });
+      // Activation boundary must precede the faked Monday (ctxFor derives it
+      // from the real clock, which is AFTER the fixed 2026-12-07 instant
+      // in some environments — ingest would censor the event as pre-activation).
+      const ctxEarly = { ...ctx, enabledAtSec: MONDAY - 86_400, config: { ...ctx.config, summaryTimeMin: 0 } };
+      const update = async (): Promise<void> => {};
+      await evaluateWeeklySummaryProducer(ctxEarly, update);
+      const events = await db.notificationEvent.findMany({ where: { userId, type: "weekly_summary_ready" } });
+      expect(events).toHaveLength(1);
+      // Content = last completed Torn-UTC week (Mon 2026-11-30), never the running week.
+      expect(events[0]?.dedupeKey).toBe("weekly-summary:2026-11-30");
+      await evaluateWeeklySummaryProducer(ctxEarly, update);
+      expect(await db.notificationEvent.findMany({ where: { userId, type: "weekly_summary_ready" } })).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not fire on non-Monday local days, before the chosen minute, or when toggled off", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const userId = await makeProfile({ toggles: { weekly_summary_ready: true } });
+      const ctx = await ctxFor(userId, { toggles: { weekly_summary_ready: true } });
+      const update = async (): Promise<void> => {};
+      // Wednesday: no fire even past the minute.
+      vi.setSystemTime(WEDNESDAY * 1000);
+      await evaluateWeeklySummaryProducer({ ...ctx, config: { ...ctx.config, summaryTimeMin: 0 } }, update);
+      expect(await db.notificationEvent.findMany({ where: { userId, type: "weekly_summary_ready" } })).toHaveLength(0);
+      // Monday 09:00 UTC but summary time not reached (default 480 = 08:00 is reached; use 600 = 10:00).
+      vi.setSystemTime(MONDAY * 1000);
+      await evaluateWeeklySummaryProducer({ ...ctx, config: { ...ctx.config, summaryTimeMin: 600 } }, update);
+      expect(await db.notificationEvent.findMany({ where: { userId, type: "weekly_summary_ready" } })).toHaveLength(0);
+      // Toggle off on a qualifying Monday.
+      const offCtx = await ctxFor(userId, { toggles: { weekly_summary_ready: false } });
+      await evaluateWeeklySummaryProducer({ ...offCtx, config: { ...offCtx.config, summaryTimeMin: 0 } }, update);
+      expect(await db.notificationEvent.findMany({ where: { userId, type: "weekly_summary_ready" } })).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

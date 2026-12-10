@@ -2,6 +2,7 @@ import { getPrismaClient, bigintToNumber } from "@tornscope/database";
 import { buildBattlestatSeries, detectStatMilestones, type BattlestatPoint } from "@tornscope/analytics";
 import {
   capabilityLostCopy,
+  completedUtcWeekBefore,
   dayKeyInZone,
   localMinutesInZone,
   notificationType,
@@ -482,5 +483,49 @@ export async function evaluateDailySummaryProducer(ctx: IngestContext, updateSys
   }, ctx);
   if (outcome === "created") {
     await updateSystemState({ summary: { lastSentDayKey: dayKey } });
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Weekly summary ready (once per LOCAL Monday, at the daily-summary time)     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * E-03 (Decision 1): delivery is gated on the profile-timezone Monday at
+ * `summaryTimeMin` (the same preference as the daily summary — no second
+ * time control), while the CONTENT is always the last completed Torn-UTC
+ * Monday week. Dedupe is keyed by that content week, so a late tick later
+ * on Monday (or a timezone ahead of/behind UTC) can never double-send or
+ * summarize an unfinished week.
+ */
+export async function evaluateWeeklySummaryProducer(ctx: IngestContext, updateSystemState: SystemStatePatch): Promise<void> {
+  if (ctx.toggles["weekly_summary_ready"] !== true) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const localDayKey = dayKeyInZone(nowSec, ctx.timezone);
+  const localWeekday = new Date(`${localDayKey}T12:00:00Z`).getUTCDay();
+  if (localWeekday !== 1) return; // Mondays only (profile timezone)
+  if (localMinutesInZone(nowSec, ctx.timezone) < ctx.config.summaryTimeMin) return;
+
+  const content = completedUtcWeekBefore(nowSec);
+  const dedupeKey = `weekly-summary:${content.weekKey}`;
+
+  const db = getPrismaClient();
+  const existing = await db.notificationEvent.findUnique({
+    where: { userId_dedupeKey: { userId: ctx.userId, dedupeKey } },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  const outcome = await ingest(ctx.userId, {
+    type: "weekly_summary_ready",
+    dedupeKey,
+    occurredAt: nowSec,
+    title: "Weekly summary ready",
+    body: "Your TornScope weekly summary is prepared.",
+    clickPath: `/today?week=${content.weekKey}`,
+    provenance: "derived",
+  }, ctx);
+  if (outcome === "created") {
+    await updateSystemState({ weeklySummary: { lastSentWeekKey: content.weekKey } });
   }
 }

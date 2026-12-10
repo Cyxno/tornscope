@@ -35,6 +35,8 @@ import type {
   GoalsResponse,
   Goal,
   InsightsResponse,
+  PersonalRecordsResponse,
+  PeriodSummaryResponse,
   SystemHealthResponse,
   EnergySummaryResponse,
   LogsResponse,
@@ -151,12 +153,16 @@ export interface QueryRange {
   preset: string;
   from?: number;
   to?: number;
+  /** B-03: "prev" asks the compare-capable endpoints for the
+   *  period-over-period block; absent = legacy payloads (byte-identical). */
+  compare?: "prev";
 }
 
 export function rangeQuery(range: QueryRange, extra: Record<string, string> = {}): string {
   const params = new URLSearchParams({ preset: range.preset });
   if (range.from) params.set("from", String(range.from));
   if (range.to) params.set("to", String(range.to));
+  if (range.compare) params.set("compare", range.compare);
   for (const [k, v] of Object.entries(extra)) params.set(k, v);
   return params.toString();
 }
@@ -167,6 +173,7 @@ export const endpoints = {
   stocks: () => api.get<StocksResponse>("/stocks"),
   today: () => api.get<TodayResponse>("/today"),
   dailySummary: (date?: string) => api.get<DailySummaryResponse>(`/daily-summary${date ? `?date=${encodeURIComponent(date)}` : ""}`),
+  weeklySummary: (week?: string) => api.get<PeriodSummaryResponse>(`/weekly-summary${week ? `?week=${encodeURIComponent(week)}` : ""}`),
   dashboard: (range: QueryRange) => api.get<DashboardResponse>(`/dashboard?${rangeQuery(range)}`),
   networth: (range: QueryRange) => api.get<NetworthResponse>(`/networth?${rangeQuery(range)}`),
   economy: (range: QueryRange) => api.get<EconomySummaryResponse>(`/economy?${rangeQuery(range)}`),
@@ -264,6 +271,7 @@ export const endpoints = {
   updateGoal: (id: string, patch: { target?: number; note?: string | null; targetDate?: number | null; status?: "active" | "archived" }) => api.patch<{ goal: Goal }>(`/goals/${id}`, patch),
   deleteGoal: (id: string) => api.del<{ deleted: boolean }>(`/goals/${id}`),
   insights: () => api.get<InsightsResponse>("/insights"),
+  records: (range: QueryRange) => api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`),
   systemHealth: () => api.get<SystemHealthResponse>("/system/health"),
 
   // ---- 2.9.0 proactive alerts ----

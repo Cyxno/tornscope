@@ -122,6 +122,69 @@ export function resolveDayRange(dateKey: string | null | undefined, timezone: st
   return { dateKey: key, from: start, to: nextStart - 1, isToday: key === todayKey, ongoing: key === todayKey };
 }
 
+/* -------------------------------------------------------------------------- */
+/* Torn-UTC weeks (E-02 weekly reports — Decision 1)                           */
+/* -------------------------------------------------------------------------- */
+
+/** Monday (UTC) week start, unix seconds. Mirrors analytics `startOfWeek`. */
+export function startOfUtcWeek(tsSec: number): number {
+  const d = new Date(tsSec * 1000);
+  const day = (d.getUTCDay() + 6) % 7;
+  return Math.floor(tsSec / 86_400) * 86_400 - day * 86_400;
+}
+
+/** "YYYY-MM-DD" key of the Monday starting the UTC week containing `tsSec`. */
+export function mondayWeekKeyUtc(tsSec: number): string {
+  const d = new Date(startOfUtcWeek(tsSec) * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+export interface ResolvedUtcWeek {
+  /** Monday "YYYY-MM-DD" key identifying the week. */
+  weekKey: string;
+  from: number;
+  to: number;
+  /** True while the week is still running (completeness must be capped). */
+  ongoing: boolean;
+}
+
+/**
+ * Resolve a Torn-UTC Monday week to query bounds. Any valid day key is
+ * accepted and normalized to its week's Monday; empty means the current
+ * week. Future weeks are rejected (callers translate into a 4xx).
+ */
+export function resolveUtcWeekRange(
+  weekKey: string | null | undefined,
+  now: number = Math.floor(Date.now() / 1000),
+): ResolvedUtcWeek {
+  const currentMonday = startOfUtcWeek(now);
+  let from: number;
+  if (weekKey === undefined || weekKey === null || weekKey === "") {
+    from = currentMonday;
+  } else {
+    if (!isValidDayKey(weekKey)) throw new Error(`invalid week: ${weekKey}`);
+    const [y, m, d] = weekKey.split("-").map(Number) as [number, number, number];
+    from = startOfUtcWeek(Date.UTC(y, m - 1, d) / 1000 + 43_200); // midday avoids edge effects; startOfUtcWeek is day-based
+  }
+  if (from > currentMonday) throw new Error("week is in the future");
+  return {
+    weekKey: mondayWeekKeyUtc(from),
+    from,
+    to: from + 7 * 86_400 - 1,
+    ongoing: from === currentMonday,
+  };
+}
+
+/**
+ * The last COMPLETED Torn-UTC week strictly before `tsSec` — what the
+ * weekly-report producer summarizes (Decision 1): always a full Mon–Sun
+ * week, regardless of the delivery instant's timezone offset.
+ */
+export function completedUtcWeekBefore(tsSec: number): ResolvedUtcWeek {
+  const from = startOfUtcWeek(tsSec) - 7 * 86_400;
+  return { weekKey: mondayWeekKeyUtc(from), from, to: from + 7 * 86_400 - 1, ongoing: false };
+}
+
 function nextDayKey(key: string): string {
   const [y, m, d] = key.split("-").map(Number) as [number, number, number];
   const next = new Date(Date.UTC(y, m - 1, d + 1));

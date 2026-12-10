@@ -149,6 +149,18 @@ export const CooldownStateSchema = z.object({
 });
 export type CooldownState = z.infer<typeof CooldownStateSchema>;
 
+/**
+ * Torn timestamps arrive as unix seconds, but defensive shapes exist: some
+ * key vintages report education/bank end times as milliseconds or as
+ * seconds-remaining. Normalize all three deterministically.
+ * (Moved from apps/api today.ts so worker ingest can share it — P0-01/02.)
+ */
+export function normalizeTornTimestamp(value: number, nowSec: number): number {
+  if (value >= 4e9) return Math.floor(value / 1000); // ms timestamp
+  if (value >= 1e9) return value; // unix seconds timestamp
+  return nowSec + value; // seconds remaining
+}
+
 /** Build a cooldown state from Torn's seconds-remaining value. */
 export function buildCooldown(nowSec: number, kind: CooldownKind, secondsRemaining: number): CooldownState {
   const active = secondsRemaining > 0;

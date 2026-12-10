@@ -107,7 +107,7 @@ describe("buildDataFreshness", () => {
 
   it("returns every registered domain exactly once", () => {
     const table = buildDataFreshness([], NOW);
-    expect(table).toHaveLength(14);
-    expect(new Set(table.map((d) => d.domain)).size).toBe(14);
+    expect(table).toHaveLength(16);
+    expect(new Set(table.map((d) => d.domain)).size).toBe(16);
   });
 });

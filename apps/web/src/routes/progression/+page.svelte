@@ -9,7 +9,9 @@
     periodLabel,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
-  import { dateRange } from "$lib/state.svelte";
+  import { dateRange, comparePrev } from "$lib/state.svelte";
+  import CompareToggle from "$lib/components/CompareToggle.svelte";
+  import { deltaChipView } from "$lib/compare-view";
   import * as td from "$lib/time-display.svelte.js";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
@@ -26,16 +28,30 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   let reloadToken = $state(0);
+  // Section E events strip (D-01): failures degrade to an empty strip, never
+  // to a page error — the progression payload remains authoritative.
+  let timelineEvents = $state<Array<{ id: string; occurredAt: number; title: string; category: string | null }>>([]);
 
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
     error = null;
     try {
-      const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
+      const range = {
+        preset: dateRange.preset,
+        from: dateRange.from,
+        to: dateRange.to,
+        compare: comparePrev.enabled ? ("prev" as const) : undefined,
+      };
       const res = await endpoints.progression(range);
       if (!guard.isCurrent(seq)) return; // a newer range superseded this response
       progression = res;
+      try {
+        const tl = await endpoints.timeline(range, { limit: 12 });
+        if (guard.isCurrent(seq)) timelineEvents = tl.items;
+      } catch {
+        if (guard.isCurrent(seq)) timelineEvents = [];
+      }
     } catch (err) {
       if (!guard.isCurrent(seq)) return;
       error = err instanceof ApiClientError ? err.message : (err as Error).message;
@@ -47,6 +63,7 @@
   $effect(() => {
     void dateRange.preset;
     void dateRange.from;
+    void comparePrev.enabled;
     void reloadToken;
     void load();
   });
@@ -112,6 +129,13 @@
                 ? "all gym-attributed"
                 : null,
       });
+    }
+    // B-03: period-over-period gain delta rides the gain card's sub-line
+    // (only when the backend proved the comparison — never a bare dash).
+    const gainCmp = deltaChipView(p.compare?.battlestats.gain, "number", p.compare?.baselineWindow?.label ?? undefined);
+    if (gainCmp && gainCmp.text !== "—" && cards.length > 1) {
+      const gainCard = cards[cards.length - 1]!;
+      gainCard.sub = gainCard.sub ? `${gainCard.sub} · ${gainCmp.text}` : gainCmp.text;
     }
     if (p.summary.gainPerDay.value !== null) {
       cards.push({ label: "Gain per day", value: formatNumberCompact(p.summary.gainPerDay.value), provenance: "derived" });
@@ -232,6 +256,62 @@
   const milestones = $derived(progression?.battlestats.milestones ?? []);
   const levelChanges = $derived((progression?.profile.levelHistory ?? []).filter((row, i, all) => i === 0 || all[i - 1]!.level !== row.level));
 
+  /* ------------------- Section E: account timeline (D-01) ------------------- */
+  // Total-battlestat line over the same REAL hourly observations as section A
+  // (nothing interpolated; nulls break the line), with total-milestone pins at
+  // the first post-crossing observation. Pin labels name the threshold; the
+  // honest crossing window is listed under the chart.
+  const timelineChart = $derived.by(() => {
+    const series = progression?.battlestats.series ?? [];
+    if (series.length < 2) return null;
+    const shown = downsample(series);
+    const labels = shown.map((p) => dayLabel(p.t));
+    const data = shown.map((p) => p.total);
+    const marks = milestones
+      .filter((m) => m.kind === "total")
+      .flatMap((m) => {
+        const idx = shown.findIndex((p) => p.t >= m.crossedBetween[1]);
+        if (idx < 0 || data[idx] === null || data[idx] === undefined) return [];
+        return [{ name: `Crossed ${formatNumberCompact(m.threshold)}`, coord: [labels[idx]!, data[idx]!] as [string, number] }];
+      });
+    return { labels, times: shown.map((p) => p.t), data, marks };
+  });
+
+  const timelineChartOption = $derived.by(() => {
+    if (!timelineChart) return null;
+    return {
+      ...MOTION,
+      tooltip: axisTimeTooltip(timelineChart.times),
+      grid: GRID,
+      xAxis: timeAxis(timelineChart.labels),
+      yAxis: valueAxis(),
+      series: [
+        {
+          name: "Total battlestats",
+          type: "line" as const,
+          data: timelineChart.data,
+          showSymbol: false,
+          lineStyle: { color: C.accent, width: 2 },
+          itemStyle: { color: C.accent },
+          ...(timelineChart.marks.length > 0
+            ? {
+                markPoint: {
+                  symbol: "pin",
+                  symbolSize: 34,
+                  itemStyle: { color: C.accent },
+                  label: { formatter: "{b}", fontSize: 10, color: C.accent },
+                  data: timelineChart.marks,
+                },
+              }
+            : {}),
+        },
+      ],
+    };
+  });
+
+  const totalMilestones = $derived(milestones.filter((m) => m.kind === "total"));
+
+
   const capTimeSentence = $derived.by(() => {
     const e = progression?.energy;
     if (!e || e.cappedSeconds === null || e.cappedSeconds < 300) return null;
@@ -272,6 +352,7 @@
   >
     {#snippet actions()}
       <SegmentedDateRange />
+      <CompareToggle />
     {/snippet}
   </PageHeader>
 
@@ -785,6 +866,51 @@
           </div>
         </Panel>
       {/if}
+    </section>
+
+    <!-- ═══ E · Account timeline — total growth, milestone pins, recent events (D-01) ═══ -->
+    <section class="space-y-5">
+      <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">E</span> Account timeline — how the account developed</h2>
+      <div class="grid gap-5 lg:grid-cols-3">
+        <Panel
+          class="lg:col-span-2"
+          title="Total battlestats over time"
+          caption="Every point is a real hourly Torn observation — nothing is interpolated. Pins mark total-battlestat milestone crossings; the exact moment is only known within the window listed below."
+        >
+          {#if timelineChartOption}
+            <Chart option={timelineChartOption} height={240} />
+          {:else}
+            <StateMessage state="empty" compact title="Not enough observations in this range" hint="Stat snapshots collect hourly — widen the range or wait for the next syncs." />
+          {/if}
+          {#if totalMilestones.length > 0}
+            <ul class="mt-3 space-y-1.5 text-[13px]">
+              {#each totalMilestones as m (m.threshold + m.crossedBetween[0])}
+                <li class="flex items-baseline justify-between gap-3">
+                  <span class="text-fg">Total crossed {formatNumberCompact(m.threshold)}</span>
+                  <span class="tnum text-[11px] text-fg-faint" title="Crossed between these two observations">{td.displayDate(m.crossedBetween[0])} → {td.displayDate(m.crossedBetween[1])}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </Panel>
+        <Panel title="Recent account events" caption="Latest timeline entries in this range — full history lives on the Timeline page">
+          {#if timelineEvents.length === 0}
+            <StateMessage state="empty" compact title="Quiet in this range" hint="No timeline entries match this range, or timeline history is not available with the current API permissions." />
+          {:else}
+            <ul class="space-y-2.5 text-[13px]">
+              {#each timelineEvents as ev (ev.id)}
+                <li class="flex items-baseline justify-between gap-3">
+                  <span class="min-w-0 truncate text-fg" title={ev.title}>{ev.title}</span>
+                  <span class="tnum shrink-0 text-[11px] text-fg-faint">{td.displayDate(ev.occurredAt)}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <p class="mt-3 text-[12px]">
+            <a class="text-accent underline-offset-2 hover:underline" href="/timeline">Open full timeline →</a>
+          </p>
+        </Panel>
+      </div>
     </section>
 
   {/if}

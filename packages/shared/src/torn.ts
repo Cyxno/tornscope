@@ -191,6 +191,8 @@ export const SYNC_RESOURCES = [
   "organized_crimes",
   "attacks",
   "torn_catalog",
+  "money",
+  "education",
 ] as const;
 
 export type SyncResource = (typeof SYNC_RESOURCES)[number];
@@ -212,6 +214,8 @@ export const DEFAULT_SYNC_FREQUENCIES_SECONDS: Record<SyncResource, number> = {
   organized_crimes: 3600,
   attacks: 1800,
   torn_catalog: 86400,
+  money: 3600,
+  education: 3600,
 };
 
 /** Dedicated demo account — demo data is always scoped to this user only. */

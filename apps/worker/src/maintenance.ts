@@ -1,4 +1,4 @@
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, type PrismaClientType } from "@tornscope/database";
 import { getSetting, setSetting } from "@tornscope/database";
 import { logger } from "./env.js";
 
@@ -44,6 +44,8 @@ const HISTORY_TABLES = [
   "rehabEvents",
   "personalStatSnapshots",
   "factionArmoryEvents",
+  "moneySnapshots",
+  "educationSnapshots",
 ] as const;
 
 /** Pure eligibility check shared by the worker and tests. */
@@ -118,6 +120,59 @@ export async function runMaintenance(opts: MaintenanceOptions): Promise<Maintena
   return { guestsDeleted, sessionsDeleted: sessionsDeleted.count, skipped: false };
 }
 
+/**
+ * SyncRun retention (P0-08, Decision 2): sync-run rows are operational
+ * telemetry, not player history. Every functional reader looks back at
+ * most 48h (syncStatus fetches 48h for 24h incident/metrics derivation),
+ * so 90 days keeps ~45x headroom for investigations while bounding the
+ * ~1,477 rows/user/day append-only growth. Player-history tables are
+ * never touched by retention.
+ */
+export const SYNC_RUN_RETENTION_DAYS = 90;
+
+/** Pure cutoff for SyncRun retention (unit-testable without a DB). */
+export function syncRunCutoff(nowMs: number, retentionDays: number = SYNC_RUN_RETENTION_DAYS): Date {
+  return new Date(nowMs - retentionDays * 86_400_000);
+}
+
+/**
+ * Delete SyncRun rows older than the retention window, per user so the
+ * (userId, resource, startedAt) composite index serves each delete
+ * (a global startedAt-only delete could not prefix-use it). Returns the
+ * total deleted count. `db` is structural for mock-based unit tests.
+ */
+export async function cleanupSyncRuns(
+  db: PrismaClientType,
+  retentionDays: number = SYNC_RUN_RETENTION_DAYS,
+  nowMs: number = Date.now(),
+): Promise<number> {
+  const cutoff = syncRunCutoff(nowMs, retentionDays);
+  const users = await db.syncRun.findMany({ distinct: ["userId"], select: { userId: true } });
+  let deleted = 0;
+  for (const { userId } of users) {
+    // M12: bounded 5k-row batches (first post-deploy backlog can be
+    // multi-year); one user's failure must not abort the rest, and the
+    // returned count reflects only rows actually deleted.
+    try {
+      for (;;) {
+        const batch = await db.syncRun.findMany({
+          where: { userId, startedAt: { lt: cutoff } },
+          orderBy: { startedAt: "asc" },
+          take: 5000,
+          select: { id: true },
+        });
+        if (batch.length === 0) break;
+        const result = await db.syncRun.deleteMany({ where: { id: { in: batch.map((r) => r.id) } } });
+        deleted += result.count;
+        if (result.count < batch.length) break;
+      }
+    } catch (err) {
+      logger.warn({ userId, err: (err as Error).message }, "SyncRun retention failed for user; continuing");
+    }
+  }
+  return deleted;
+}
+
 /** Run at most once per day from the scheduler tick. */
 const MAINTENANCE_FLAG = "maintenance_last_run";
 
@@ -140,7 +195,16 @@ export async function maybeRunDailyMaintenance(): Promise<MaintenanceResult | nu
     await db.notificationDelivery.deleteMany({ where: { sentAt: { lt: notifCutoff } } }).catch(() => undefined);
     await db.notificationEvent.deleteMany({ where: { createdAt: { lt: eventCutoff } } }).catch(() => undefined);
     await db.pushSubscription.deleteMany({ where: { revokedAt: { lt: notifCutoff } } }).catch(() => undefined);
-    logger.info({ guestsDeleted: result.guestsDeleted, sessionsDeleted: result.sessionsDeleted }, "maintenance cleanup ran");
+    // SyncRun telemetry retention (P0-08): 90d, per-user batched; logged
+    // instead of silently swallowed so first-run backlog is observable.
+    const syncRunsDeleted = await cleanupSyncRuns(db).catch((err) => {
+      logger.warn({ err: (err as Error).message }, "SyncRun retention cleanup failed");
+      return 0;
+    });
+    logger.info(
+      { guestsDeleted: result.guestsDeleted, sessionsDeleted: result.sessionsDeleted, syncRunsDeleted },
+      "maintenance cleanup ran",
+    );
     return result;
   } catch (err) {
     logger.error({ err: (err as Error).message }, "maintenance cleanup failed");

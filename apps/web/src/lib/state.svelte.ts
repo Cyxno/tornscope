@@ -22,6 +22,17 @@ function storedDefaultPreset(): DateRangePreset {
 
 export const dateRange = $state<{ preset: DateRangePreset; from?: number; to?: number }>({ preset: storedDefaultPreset() });
 
+/**
+ * Period-over-period compare mode (B-03): session-only, deliberately NOT
+ * persisted (unlike the range preset) — a fresh visit always starts with
+ * compare off. Pages that mount CompareToggle read this at fetch time.
+ */
+export const comparePrev = $state<{ enabled: boolean }>({ enabled: false });
+
+export function setComparePrev(enabled: boolean): void {
+  comparePrev.enabled = enabled;
+}
+
 /** The Settings default range — the fallback for routes without their own
  *  remembered preset (keeps routes isolated from each other). */
 export function defaultPreset(): DateRangePreset {

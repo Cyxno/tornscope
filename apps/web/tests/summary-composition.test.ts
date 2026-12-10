@@ -53,6 +53,28 @@ describe("progression summary composition", () => {
   });
 });
 
+describe("progression Section E account timeline (D-01)", () => {
+  const chart = read("../../web/src/lib/components/Chart.svelte");
+
+  it("Section E exists after Energy flow and reuses milestone windows verbatim", () => {
+    const energy = progression.indexOf("Energy flow — where it came from");
+    const timeline = progression.indexOf("Account timeline — how the account developed");
+    expect(timeline).toBeGreaterThan(energy);
+    expect(progression).toContain("crossedBetween");
+    expect(progression).toContain('href="/timeline"');
+  });
+
+  it("milestone pins require the MarkPoint ECharts component registration", () => {
+    expect(chart).toContain("MarkPointComponent");
+    expect(progression).toContain("markPoint");
+    expect(progression).toContain('kind === "total"');
+  });
+
+  it("events strip degrades independently — timeline failure never blocks progression", () => {
+    expect(progression).toContain("endpoints.timeline(range, { limit: 12 })");
+  });
+});
+
 describe("product-wide summary rules", () => {
   it("the summary admission / zero / conditional composition rules are documented", () => {
     expect(uiDesign).toContain("Summary admission rule");

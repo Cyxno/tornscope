@@ -1,10 +1,14 @@
 import {
   autoInterval,
   kpiAvailabilityFromConfidence,
+  periodLabel,
   resolveDateRange,
+  resolvePreviousWindow,
   worstConfidence,
   worstKpiAvailability,
+  type DataConfidenceMeta,
   type DateRangeInput,
+  type EconomyCompareBlock,
   type EconomySummaryResponse,
   type KpiAvailability,
   type KpiValue,
@@ -22,10 +26,15 @@ import {
   buildWalletBridge,
   calculateTravelProfit,
   classifyReconciliation,
+  compareMoneyWindow,
+  compareNetworthWindow,
+  downgradeForIncompleteWindow,
   deriveBankInterest,
   explainedRatio,
   majorMoneyMovements,
+  type ComparisonCoverage,
   type ConsumptionEventLike,
+  type NetworthSnapshotFields,
   type ReconciliationQuality,
 } from "@tornscope/analytics";
 import { bigintToNumber, getPrismaClient, isOcPayoutRow, loadMarketPrices } from "@tornscope/database";
@@ -135,12 +144,99 @@ async function nonCashWealthGains(
  * sale payload rows + the non-cash gains pair — all issued in two batched
  * waves; no per-row queries anywhere.
  */
-export async function getEconomySummary(userId: string, rangeInput: DateRangeInput): Promise<EconomySummaryResponse> {
+/** Map dataset confidence onto the comparison-coverage ladder (A-02). */
+export function toComparisonCoverage(c: DataConfidenceMeta): ComparisonCoverage {
+  if (c.confidence === "complete") return "full";
+  if (c.confidence === "unavailable") return "unavailable";
+  return "partial"; // partial + stale_permission: retained data, unproven freshness
+}
+
+export const COMPARE_SNAPSHOT_SELECT = {
+  capturedAt: true, total: true, wallet: true, vault: true, pending: true, bookie: true,
+  cityBank: true, caymanBank: true, piggyBank: true, inventory: true, displayCase: true,
+  bazaar: true, trades: true, itemMarket: true, auctionHouse: true, enlistedCars: true,
+  property: true, stockMarket: true, company: true, loans: true, unpaidFees: true, points: true,
+} as const;
+
+/**
+ * M4: snapshots for two-window networth comparison with the TRUE
+ * at-or-before anchor for `from` (latest snapshot ≤ from) merged into the
+ * in-window range — so compare-block figures can never disagree with the
+ * single-period page figure for the same window (a 30d lookback fetch
+ * could miss the real anchor across long snapshot gaps).
+ */
+export async function fetchCompareSnapshots(
+  db: ReturnType<typeof getPrismaClient>,
+  userId: string,
+  fromSec: number,
+  toSec: number,
+): Promise<NetworthSnapshotFields[]> {
+  const fromDate = new Date(fromSec * 1000);
+  const toDate = new Date(toSec * 1000);
+  const [anchor, rows] = await Promise.all([
+    db.networthSnapshot.findFirst({
+      where: { userId, capturedAt: { lte: fromDate } },
+      orderBy: { capturedAt: "desc" },
+      select: COMPARE_SNAPSHOT_SELECT,
+    }),
+    db.networthSnapshot.findMany({
+      where: { userId, capturedAt: { gte: fromDate, lte: toDate } },
+      orderBy: { capturedAt: "asc" },
+      select: COMPARE_SNAPSHOT_SELECT,
+    }),
+  ]);
+  const merged = anchor && (rows.length === 0 || rows[0]!.capturedAt.getTime() > anchor.capturedAt.getTime()) ? [anchor, ...rows] : rows;
+  return merged.map(compareSnapshotFields);
+}
+
+export function compareSnapshotFields(r: {
+  capturedAt: Date; total: bigint; wallet: bigint; vault: bigint; pending: bigint; bookie: bigint;
+  cityBank: bigint; caymanBank: bigint; piggyBank: bigint; inventory: bigint; displayCase: bigint;
+  bazaar: bigint; trades: bigint; itemMarket: bigint; auctionHouse: bigint; enlistedCars: bigint;
+  property: bigint; stockMarket: bigint; company: bigint; loans: bigint; unpaidFees: bigint; points: bigint;
+}): NetworthSnapshotFields {
+  return {
+    capturedAt: Math.floor(r.capturedAt.getTime() / 1000),
+    total: Number(r.total),
+    loans: Number(r.loans),
+    unpaidFees: Number(r.unpaidFees),
+    wallet: Number(r.wallet),
+    vault: Number(r.vault),
+    pending: Number(r.pending),
+    bookie: Number(r.bookie),
+    cityBank: Number(r.cityBank),
+    caymanBank: Number(r.caymanBank),
+    piggyBank: Number(r.piggyBank),
+    inventory: Number(r.inventory),
+    displayCase: Number(r.displayCase),
+    bazaar: Number(r.bazaar),
+    trades: Number(r.trades),
+    itemMarket: Number(r.itemMarket),
+    auctionHouse: Number(r.auctionHouse),
+    enlistedCars: Number(r.enlistedCars),
+    property: Number(r.property),
+    stockMarket: Number(r.stockMarket),
+    company: Number(r.company),
+    points: Number(r.points),
+  };
+}
+
+export async function getEconomySummary(
+  userId: string,
+  rangeInput: DateRangeInput,
+  compare?: "prev",
+): Promise<EconomySummaryResponse> {
   const db = getPrismaClient();
   const range = resolveDateRange(rangeInput);
   const availCtx = await loadAvailabilityContext(userId);
   const from = new Date(range.from * 1000);
   const to = new Date(range.to * 1000);
+  // A-02: ?compare=prev widens ONLY the money fetch (one query over
+  // [prevFrom, to]); every other gather stays current-range. All pure
+  // aggregates filter to their window, so non-compare figures are
+  // byte-identical to the un-widened path.
+  const prevWindow = compare === "prev" ? resolvePreviousWindow(range, rangeInput.preset) : null;
+  const fetchFrom = prevWindow ? new Date(prevWindow.from * 1000) : from;
 
   // Hard row caps (roadmap #8): the aggregate math is order-independent, so
   // a pathological history cannot turn "preset=all" into an unbounded
@@ -158,8 +254,11 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
   const [moneyRows, unknownCount, consumptionRows, travelEvents, travelItems, marketPrices, nwPeriod, walletStart, walletEnd, ocRows, saleRows] =
     await Promise.all([
       db.moneyEvent.findMany({
-        where: { userId, occurredAt: { gte: from, lte: to } },
-        orderBy: { occurredAt: "asc" },
+        where: { userId, occurredAt: { gte: fetchFrom, lte: to } },
+        // H2: compare mode fetches newest-first so the cap can only ever
+        // truncate the BASELINE tail, never the current window (reversed
+        // back to asc below). Legacy path keeps its exact asc shape.
+        orderBy: { occurredAt: compare === "prev" ? "desc" : "asc" },
         take: ECONOMY_MAX_MONEY_ROWS,
         // No metadata here: the raw payload is only needed for valuing SOLD
         // inventory and detecting OC payouts, which get their own targeted
@@ -209,10 +308,15 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
         select: { category: true, direction: true, amount: true, metadata: true },
       }),
     ]);
+  if (compare === "prev") moneyRows.reverse(); // desc fetch → asc consumers
+  const oldestFetchedSec = moneyRows.length > 0 ? Math.floor(moneyRows[0]!.occurredAt.getTime() / 1000) : null;
+  const moneyCapHit = moneyRows.length >= ECONOMY_MAX_MONEY_ROWS;
+  const truncatedCurrent = compare === "prev" ? moneyCapHit && oldestFetchedSec !== null && oldestFetchedSec > range.from : moneyCapHit;
+  const truncatedBaseline = compare === "prev" && prevWindow ? moneyCapHit && oldestFetchedSec !== null && oldestFetchedSec > prevWindow.from : false;
   // Truncation disclosure (roadmap #9 remediation): hitting a cap means the
   // aggregates below cover only the earliest events of the requested range.
   const economyTruncated =
-    moneyRows.length >= ECONOMY_MAX_MONEY_ROWS ||
+    truncatedCurrent ||
     consumptionRows.length >= ECONOMY_MAX_AUX_ROWS ||
     ocRows.length >= ECONOMY_MAX_AUX_ROWS ||
     saleRows.length >= ECONOMY_MAX_AUX_ROWS;
@@ -246,6 +350,10 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
     // BALANCE, never the wallet — kept out of wallet flows below.
     ocPayout: ocRowIds.has(r.id),
   }));
+  // H1: every CURRENT-window consumer below must use this filtered list —
+  // the widened fetch (compare mode) otherwise leaks previous-window rows
+  // into the wallet bridge and cash breakdowns, which take no range param.
+  const moneyEventsCurrent = moneyEvents.filter((e) => e.occurredAt >= range.from && e.occurredAt <= range.to);
   const flow = aggregateMoneyEvents(moneyEvents, range.from, range.to, autoInterval(range));
   const semantics = aggregateMoneySemantics(moneyEvents, range.from, range.to);
   const sold = valueSoldInventory(saleRows, marketPrices);
@@ -257,7 +365,7 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
     if (unknownCount > 0) availability = worstKpiAvailability(availability, "incomplete");
     // Proven coverage + zero rows = a confirmed zero; anything less keeps
     // empty money sets from masquerading as $0.
-    if (moneyRows.length === 0 && availability === "ok" && cashFlowConfidence.confidence !== "complete") {
+    if (moneyEventsCurrent.length === 0 && availability === "ok" && cashFlowConfidence.confidence !== "complete") {
       availability = "unavailable";
     }
     return availability;
@@ -268,7 +376,7 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
   const closingWallet = walletEnd ? bigintToNumber(walletEnd.wallet) : null;
   const factionBalanceCredits = ocRows.reduce((sum, r) => (ocRowIds.has(r.id) ? sum + (bigintToNumber(r.amount) ?? 0) : sum), 0);
   const wallet = buildWalletBridge(
-    moneyEvents
+    moneyEventsCurrent
       .filter((e) => !e.ocPayout)
       .map((e) => ({ amount: e.amount, direction: e.direction, category: String(e.category) })),
     openingWallet,
@@ -304,8 +412,8 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
     provenance,
     availability: economicAvailability,
   });
-  const received = buildCashReceivedBreakdown(moneyEvents);
-  const spent = buildCashSpentBreakdown(moneyEvents);
+  const received = buildCashReceivedBreakdown(moneyEventsCurrent);
+  const spent = buildCashSpentBreakdown(moneyEventsCurrent);
   const economicEffect: EconomySummaryResponse["economicEffect"] = {
     income: economicKpi(economicIncome, bank.interestIncome > 0 ? "derived" : "exact"),
     expenses: economicKpi(economicExpenses, "exact"),
@@ -416,7 +524,51 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
 
   // Internal transfers (2.6.0): vault + bank movements. Accounting-neutral —
   // surfaced for visibility only, never part of income/expense/net.
-  const transfers = buildInternalTransfers(moneyRows);
+  const transfers = buildInternalTransfers(
+    moneyRows.filter((r) => r.occurredAt.getTime() >= from.getTime() && r.occurredAt.getTime() <= to.getTime()),
+  );
+
+  // A-02 compare block: present only when ?compare=prev was requested.
+  let compareBlock: EconomyCompareBlock | undefined;
+  if (compare === "prev") {
+    const baselineConfidence = prevWindow
+      ? resourceConfidence(availCtx, "money_logs" as SyncResource, {
+          range: { from: prevWindow.from, to: prevWindow.to },
+        })
+      : null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const baselineUnknownCount = prevWindow
+      ? await db.moneyEvent.count({
+          where: { userId, direction: "unknown", occurredAt: { gte: new Date(prevWindow.from * 1000), lte: new Date(prevWindow.to * 1000) } },
+        })
+      : 0;
+    const moneyCmp = compareMoneyWindow(
+      moneyEvents,
+      range,
+      prevWindow,
+      {
+        current: downgradeForIncompleteWindow(toComparisonCoverage(cashFlowConfidence), range, nowSec),
+        baseline: downgradeForIncompleteWindow(
+          baselineConfidence
+            ? toComparisonCoverage(
+                truncatedBaseline ? { ...baselineConfidence, confidence: "partial" as const, reason: "analysis_truncated" as const } : baselineConfidence,
+              )
+            : "unavailable",
+          prevWindow ?? range,
+          nowSec,
+        ),
+      },
+      { current: unknownCount, baseline: baselineUnknownCount },
+    );
+    const cmpSnapshots = await fetchCompareSnapshots(db, userId, prevWindow?.from ?? range.from, range.to);
+    const nwCmp = compareNetworthWindow(cmpSnapshots, range, prevWindow);
+    compareBlock = {
+      currentWindow: { from: range.from, to: range.to, label: periodLabel(rangeInput.preset) },
+      baselineWindow: prevWindow ? { from: prevWindow.from, to: prevWindow.to, label: prevWindow.label } : null,
+      money: moneyCmp.comparisons,
+      networth: { closing: nwCmp.closing, change: nwCmp.change },
+    };
+  }
 
   return {
     range: { from: range.from, to: range.to, interval: autoInterval(range) },
@@ -522,6 +674,7 @@ export async function getEconomySummary(userId: string, rangeInput: DateRangeInp
       travel: travelConfidence,
     },
     intelligence: await buildEconomyIntelligence(userId, range.from, range.to),
+    ...(compareBlock ? { compare: compareBlock } : {}),
   };
 }
 

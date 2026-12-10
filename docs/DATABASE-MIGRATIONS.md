@@ -224,6 +224,13 @@ diagnostics only — no schema change.
 |---|---|---|
 | `20261207120000_notification_event_lifecycle` | SAFE EXPAND (nullable add + index) | Notification reliability & observability (2.10.2). Adds nullable lifecycle timestamps to `NotificationEvent` (`detectedAt`, `scheduledAt`, `evaluatedAt`, `dispatchedAt`, `providerAcceptedAt`), a machine-readable `expiresAtReason` / `eventSource`, and a nullable `NotificationDelivery.providerAcceptedAt`. Adds a non-unique `(userId, status, detectedAt)` index for the diagnostics aggregate. **Additive only**: no existing column, row, default or constraint is touched; all pre-2.10.2 rows read NULL. Deadline schedules, stable timer occurrence ids and diagnostics counters live in the EXISTING `NotificationState.systemState` JSON — no further schema change. |
 
+## Post-2.10.2 migration delta (Phase 0 historical collection, unreleased)
+
+| Migration | Classification | Notes |
+|---|---|---|
+| `20261210090000_p0_money_education_snapshots` | SAFE EXPAND (new tables only) | Historical Progression Phase 0 (P0-01/P0-02). Adds `MoneySnapshot` (hourly `/user/money` positions, poll-time `capturedAt`, nullable city-bank/faction columns mirroring the endpoint) and `EducationSnapshot` (change-gated `/user/education` state; `complete` JSON + current course). **Additive only**: no existing table, column or row is touched; both tables start empty (snapshot history is from deploy — never fabricated retroactively). SQL verified statement-set identical to `prisma migrate diff` output against the 2.10.2 schema. |
+| `20261210120000_p0_walk_resume_columns` | SAFE EXPAND (nullable adds) | Review correction C2/P0-07: adds nullable `walkBoundary`/`walkResumeBefore`/`walkInitial`/`walkNewestSeen` to `SyncState` and `SyncCategoryState` so page-capped backward walks resume segment-by-segment instead of restarting at the newest page (chain-global newest drives the completion cursor). Existing rows read NULL (= no walk in flight); no data touched. |
+
 **Deployment contract (migrate-first, enforced at startup).** Old (2.10.1)
 app code CAN run against the expanded schema, but NEW (2.10.2) app code
 CANNOT run against the un-migrated 2.10.1 schema: the worker writes the new

@@ -88,6 +88,67 @@ export function resolveDateRange(input: DateRangeInput, now: number = Math.floor
   }
 }
 
+export interface PreviousWindow {
+  from: number;
+  to: number;
+  label: string;
+}
+
+/**
+ * The baseline window a selected range compares against (A-01 PoP engine).
+ *
+ * Trailing/custom presets compare against the equal-duration window
+ * immediately before the current one. Calendar presets compare against
+ * the previous equivalent calendar period (this_month → last full month,
+ * this_year → last full year). `all` has no baseline by definition.
+ * Returns null when no meaningful previous window exists (e.g. `all`, or
+ * a custom range starting at epoch 0) — callers must render comparisons
+ * as unavailable, never fabricate a baseline.
+ */
+export function resolvePreviousWindow(
+  resolved: DateRange,
+  preset: DateRangePreset,
+  now: number = Math.floor(Date.now() / 1000),
+): PreviousWindow | null {
+  const d = new Date(now * 1000);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  switch (preset) {
+    case "all":
+      return null;
+    case "this_month":
+      return {
+        from: Math.floor(Date.UTC(y, m - 1, 1) / 1000),
+        to: Math.floor(Date.UTC(y, m, 1) / 1000) - 1,
+        label: "Last Month",
+      };
+    case "prev_month":
+      return {
+        from: Math.floor(Date.UTC(y, m - 2, 1) / 1000),
+        to: Math.floor(Date.UTC(y, m - 1, 1) / 1000) - 1,
+        label: "Month Before Last",
+      };
+    case "this_year":
+      return {
+        from: Math.floor(Date.UTC(y - 1, 0, 1) / 1000),
+        to: Math.floor(Date.UTC(y, 0, 1) / 1000) - 1,
+        label: "Last Year",
+      };
+    case "today":
+    case "1d": {
+      const startOfToday = startOfDayUtc(now);
+      return { from: startOfToday - 86_400, to: startOfToday - 1, label: "Yesterday" };
+    }
+    default: {
+      const len = resolved.to - resolved.from;
+      if (len < 0 || resolved.from <= 0) return null;
+      const from = resolved.from - len - 1;
+      if (from < 0) return null;
+      return { from, to: resolved.from - 1, label: "Previous period" };
+    }
+  }
+}
+
 /**
  * Short human label for a range preset, used to prefix KPI labels so they
  * always match the selected period ("7D income", "This Year networth change").
@@ -180,6 +241,7 @@ export const ConfidenceReasonSchema = z.enum([
   "range_before_coverage",
   "source_unavailable",
   "day_in_progress",
+  "week_in_progress",
       "analysis_truncated",
 ]);
 export type ConfidenceReasonDto = z.infer<typeof ConfidenceReasonSchema>;
@@ -389,6 +451,44 @@ export const NetworthCategoryChangeSchema = z.object({
 });
 export type NetworthCategoryChangeDto = z.infer<typeof NetworthCategoryChangeSchema>;
 
+export const NumericComparisonSchema = z.object({
+  current: z.number().nullable(),
+  baseline: z.number().nullable(),
+  delta: z.number().nullable(),
+  deltaPct: z.number().nullable(),
+  coverage: z.enum(["full", "partial", "none", "unavailable"]),
+  provenance: ProvenanceSchema,
+});
+export type NumericComparisonDto = z.infer<typeof NumericComparisonSchema>;
+
+export const CompareWindowRefSchema = z.object({
+  from: z.number(),
+  to: z.number(),
+  label: z.string(),
+});
+
+/** Overview period-over-period block (B-01): present only with `?compare=prev`. */
+export const DashboardCompareBlockSchema = z.object({
+  currentWindow: CompareWindowRefSchema,
+  baselineWindow: CompareWindowRefSchema.nullable(),
+  money: z.object({
+    trueIncome: NumericComparisonSchema,
+    trueExpense: NumericComparisonSchema,
+    cashInflow: NumericComparisonSchema,
+    cashOutflow: NumericComparisonSchema,
+  }),
+  cashFlow: z.object({
+    totalIncome: NumericComparisonSchema,
+    totalExpenses: NumericComparisonSchema,
+    netProfit: NumericComparisonSchema,
+  }),
+  networth: z.object({
+    closing: NumericComparisonSchema,
+    change: NumericComparisonSchema,
+  }),
+});
+export type DashboardCompareBlock = z.infer<typeof DashboardCompareBlockSchema>;
+
 export const DashboardResponseSchema = z.object({
   range: z.object({ from: z.number(), to: z.number(), interval: z.string() }),
   netWorth: KpiValueSchema,
@@ -572,6 +672,8 @@ export const DashboardResponseSchema = z.object({
     rehab: DataConfidenceMetaSchema,
     networth: DataConfidenceMetaSchema,
   }),
+  /** Period-over-period comparison (B-01): present only with `?compare=prev`. */
+  compare: DashboardCompareBlockSchema.optional(),
 });
 export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
 
@@ -658,6 +760,34 @@ export const NetworthPositionLineSchema = z.object({
   change: z.number().nullable(),
 });
 export type NetworthPositionLine = z.infer<typeof NetworthPositionLineSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Period-over-period comparison block (A-01/A-02, additive)                   */
+/* -------------------------------------------------------------------------- */
+
+
+export const MoneyCompareBlockSchema = z.object({
+  cashInflow: NumericComparisonSchema,
+  cashOutflow: NumericComparisonSchema,
+  trueIncome: NumericComparisonSchema,
+  trueExpense: NumericComparisonSchema,
+  assetInflow: NumericComparisonSchema,
+  assetOutflow: NumericComparisonSchema,
+});
+
+/** Present only when the caller asked for `?compare=prev`. `baselineWindow`
+ *  is null when the selected preset has no meaningful previous window
+ *  (e.g. `all`) — comparisons then report coverage "unavailable". */
+export const EconomyCompareBlockSchema = z.object({
+  currentWindow: CompareWindowRefSchema,
+  baselineWindow: CompareWindowRefSchema.nullable(),
+  money: MoneyCompareBlockSchema,
+  networth: z.object({
+    closing: NumericComparisonSchema,
+    change: NumericComparisonSchema,
+  }),
+});
+export type EconomyCompareBlock = z.infer<typeof EconomyCompareBlockSchema>;
 
 export const EconomySummaryResponseSchema = z.object({
   range: z.object({ from: z.number(), to: z.number(), interval: z.string() }),
@@ -909,6 +1039,8 @@ export const EconomySummaryResponseSchema = z.object({
       mostProfitableTravelDay: z.object({ value: z.number(), at: z.number(), provenance: z.enum(["exact", "estimated"]) }).nullable(),
     }),
   }),
+  /** Period-over-period comparison (A-02): present only with `?compare=prev`. */
+  compare: EconomyCompareBlockSchema.optional(),
 });
 export type EconomySummaryResponse = z.infer<typeof EconomySummaryResponseSchema>;
 
@@ -1103,6 +1235,21 @@ export const DailySummaryResponseSchema = z.object({
   overallConfidence: DataConfidenceMetaSchema,
 });
 export type DailySummaryResponse = z.infer<typeof DailySummaryResponseSchema>;
+
+/** Weekly summary (E-02): the Daily Summary core over a Torn-UTC Monday
+ *  week. Sections and confidence semantics are identical to the daily
+ *  response; `compare` carries period-over-period deltas vs the previous
+ *  completed week when the caller asks for them in the service layer. */
+export const PeriodSummaryResponseSchema = DailySummaryResponseSchema.omit({ date: true, ongoingDay: true }).extend({
+  periodKind: z.literal("week"),
+  /** Monday "YYYY-MM-DD" (Torn UTC) identifying the week. */
+  periodKey: z.string(),
+  /** Human label, e.g. "Week of 7 Dec 2026 (Torn time)". */
+  label: z.string(),
+  ongoingWeek: z.boolean(),
+  compare: EconomyCompareBlockSchema.optional(),
+});
+export type PeriodSummaryResponse = z.infer<typeof PeriodSummaryResponseSchema>;
 
 /* -------------------------------------------------------------------------- */
 /* Crimes & Combat                                                             */
@@ -2480,6 +2627,103 @@ export const EducationProgressSchema = z.object({
 });
 export type EducationProgress = z.infer<typeof EducationProgressSchema>;
 
+/** Progression period-over-period block (B-02): present only with `?compare=prev`
+ *  on /api/progression. Battlestat gains are bracket deltas (derived);
+ *  counter growth uses the same reset-aware engine as Account progression. */
+export const ProgressionCompareBlockSchema = z.object({
+  currentWindow: CompareWindowRefSchema,
+  baselineWindow: CompareWindowRefSchema.nullable(),
+  battlestats: z.object({
+    gain: NumericComparisonSchema,
+    closing: NumericComparisonSchema,
+  }),
+  counters: z.array(
+    z.object({
+      key: z.string(),
+      label: z.string(),
+      comparison: NumericComparisonSchema,
+    }),
+  ),
+});
+export type ProgressionCompareBlock = z.infer<typeof ProgressionCompareBlockSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Personal Records (C-02)                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const RecordsWindowSchema = z.object({
+  kind: z.enum(["all_time", "coverage", "period"]),
+  from: z.number().nullable(),
+  to: z.number().nullable(),
+  label: z.string(),
+});
+export type RecordsWindowDto = z.infer<typeof RecordsWindowSchema>;
+
+export const FinancialRecordDtoSchema = z.object({
+  value: z.number(),
+  at: z.number(),
+  provenance: z.enum(["exact", "estimated"]),
+});
+
+export const RecordsFinancialSchema = z.object({
+  highestNetWorth: FinancialRecordDtoSchema.nullable(),
+  highestWalletBalance: FinancialRecordDtoSchema.nullable(),
+  bestIncomeDay: FinancialRecordDtoSchema.nullable(),
+  largestExpenseDay: FinancialRecordDtoSchema.nullable(),
+  highestDailyWealthGrowth: FinancialRecordDtoSchema.nullable(),
+  mostProfitableTravelDay: FinancialRecordDtoSchema.nullable(),
+});
+
+export const TrainingRecordDtoSchema = z.object({
+  value: z.number(),
+  at: z.number(),
+  sampleSize: z.number(),
+});
+
+export const TornHighWaterDtoSchema = z.object({
+  value: z.number(),
+  at: z.number().nullable(),
+  provenance: z.literal("exact"),
+  source: z.literal("torn_counter"),
+});
+
+export const PersonalRecordsResponseSchema = z.object({
+  generatedAt: z.number(),
+  financialWindow: RecordsWindowSchema,
+  financial: RecordsFinancialSchema,
+  periodFinancial: z
+    .object({
+      window: RecordsWindowSchema,
+      records: RecordsFinancialSchema,
+    })
+    .nullable(),
+  training: z.object({
+    window: RecordsWindowSchema,
+    provenance: z.literal("inferred"),
+    bestGainPerEnergyDay: TrainingRecordDtoSchema.nullable(),
+    bestStatGainDay: TrainingRecordDtoSchema.nullable(),
+    bestWeek: TrainingRecordDtoSchema.nullable(),
+  }),
+  streaks: z.object({
+    window: RecordsWindowSchema,
+    overall: z.object({
+      current: z.number(),
+      currentSince: z.number().nullable(),
+      longest: z.number(),
+      longestFrom: z.number().nullable(),
+      longestTo: z.number().nullable(),
+      lastUseAt: z.number().nullable(),
+      lastOverdoseAt: z.number().nullable(),
+    }),
+  }),
+  tornHighWaters: z.object({
+    killstreakBest: TornHighWaterDtoSchema.nullable(),
+    largestMug: TornHighWaterDtoSchema.nullable(),
+  }),
+  confidence: DataConfidenceMetaSchema,
+});
+export type PersonalRecordsResponse = z.infer<typeof PersonalRecordsResponseSchema>;
+
 export const ProgressionResponseSchema = z.object({
   range: z.object({ from: z.number(), to: z.number() }),
   generatedAt: z.number(),
@@ -2654,8 +2898,11 @@ export const ProgressionResponseSchema = z.object({
    *  HISTORY is not derivable (Torn publishes current/completed state only)
    *  and is therefore never fabricated. */
   education: EducationProgressSchema.nullable(),
+  /** Period-over-period comparison (B-02): present only with `?compare=prev`. */
+  compare: ProgressionCompareBlockSchema.optional(),
 });
 export type ProgressionResponse = z.infer<typeof ProgressionResponseSchema>;
+
 
 
 /* -------------------------------------------------------------------------- */

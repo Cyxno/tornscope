@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import type { InsightsResponse, DecisionSignalsResponse } from "@tornscope/shared";
+  import type { InsightsResponse, DecisionSignalsResponse, PersonalRecordsResponse } from "@tornscope/shared";
+  import { formatMoneyCompact, formatNumberCompact, formatSignedMoneyCompact } from "@tornscope/shared";
+  import ConfidenceBadge from "$lib/components/ConfidenceBadge.svelte";
   import { endpoints, decisions as decisionsApi, ApiClientError } from "$lib/api";
   import { ALL_NAV_ITEMS } from "$lib/nav";
   import { categoryChips, categoryLabel, clickPathLabel, comparisonParts, confidenceChip, evidenceLine, kindLabel, sortInsights } from "$lib/insights-view";
@@ -24,6 +26,8 @@
   let error = $state<string | null>(null);
   let category = $state<"all" | string>("all");
   let decisions = $state<DecisionSignalsResponse | null>(null);
+  let records = $state<PersonalRecordsResponse | null>(null);
+  let recordsError = $state<string | null>(null);
   let decisionError = $state<string | null>(null);
   let signalView = $state<"all" | "TREND" | "OPPORTUNITY" | "RISK">("all");
 
@@ -39,16 +43,22 @@
     else loading = true;
     error = null;
     decisionError = null;
+    recordsError = null; // M13: stale records error must not survive a successful retry
     try {
-      const [insights, dec] = await Promise.all([
+      const [insights, dec, rec] = await Promise.all([
         endpoints.insights(),
         decisionsApi.signals().catch((err) => {
           decisionError = err instanceof ApiClientError ? err.message : (err as Error).message;
           return null;
         }),
+        endpoints.records({ preset: "30d" }).catch((err) => {
+          recordsError = err instanceof ApiClientError ? err.message : (err as Error).message;
+          return null;
+        }),
       ]);
       data = insights;
       decisions = dec;
+      records = rec;
     } catch (err) {
       error = err instanceof ApiClientError ? err.message : (err as Error).message;
       if (!silent) data = null;
@@ -83,6 +93,51 @@
     if (!data) return [];
     const rows = category === "all" ? data.insights : data.insights.filter((i) => i.category === category);
     return sortInsights(rows);
+  });
+
+  /* Personal Records (C-02): consolidated all-time extremes + training bests.
+     Rows exist only when the underlying record is non-null — an absent
+     record is omitted, never rendered as a zero. */
+  interface RecordRow { label: string; value: string; at: number | null; provenance?: "exact" | "estimated" | "inferred"; note?: string }
+  const recordRows = $derived.by((): RecordRow[] => {
+    if (!records) return [];
+    const rows: RecordRow[] = [];
+    const fin = records.financial;
+    const pushFin = (label: string, rec: { value: number; at: number; provenance: "exact" | "estimated" } | null, signed = false) => {
+      if (rec) rows.push({ label, value: signed ? formatSignedMoneyCompact(rec.value) : formatMoneyCompact(rec.value), at: rec.at, provenance: rec.provenance });
+    };
+    pushFin("Highest net worth", fin.highestNetWorth);
+    pushFin("Highest wallet balance", fin.highestWalletBalance);
+    pushFin("Best income day", fin.bestIncomeDay);
+    pushFin("Largest expense day", fin.largestExpenseDay);
+    pushFin("Largest observed net-worth jump", fin.highestDailyWealthGrowth, true);
+    pushFin("Most profitable travel day", fin.mostProfitableTravelDay);
+    const pf = records.periodFinancial;
+    if (pf) {
+      const pushPeriod = (label: string, rec: { value: number; at: number; provenance: "exact" | "estimated" } | null) => {
+        if (rec) rows.push({ label: `${label} (${pf.window.label.toLowerCase()})`, value: formatMoneyCompact(rec.value), at: rec.at, provenance: rec.provenance });
+      };
+      pushPeriod("Best income day", pf.records.bestIncomeDay);
+      pushPeriod("Highest net worth", pf.records.highestNetWorth);
+    }
+    const tr = records.training;
+    if (tr.bestWeek) rows.push({ label: "Best training week", value: `+${formatNumberCompact(tr.bestWeek.value)}`, at: tr.bestWeek.at, provenance: "inferred", note: `${tr.bestWeek.sampleSize} sessions that week` });
+    if (tr.bestStatGainDay) rows.push({ label: "Best stat-gain day", value: `+${formatNumberCompact(tr.bestStatGainDay.value)}`, at: tr.bestStatGainDay.at, provenance: "inferred" });
+    if (tr.bestGainPerEnergyDay) rows.push({ label: "Best gain per energy day", value: tr.bestGainPerEnergyDay.value.toFixed(1), at: tr.bestGainPerEnergyDay.at, provenance: "inferred", note: `median of ${tr.bestGainPerEnergyDay.sampleSize} sessions` });
+    const streak = records.streaks.overall;
+    if (streak.longest > 0) {
+      rows.push({
+        label: "Longest drug good-streak",
+        value: `${streak.longest} use${streak.longest === 1 ? "" : "s"}`,
+        at: streak.longestFrom,
+        provenance: "exact",
+        note: streak.longestTo && streak.longestFrom ? `${td.displayDate(streak.longestFrom)} → ${td.displayDate(streak.longestTo)}` : undefined,
+      });
+    }
+    const hw = records.tornHighWaters;
+    if (hw.killstreakBest) rows.push({ label: "Best killstreak", value: formatNumberCompact(hw.killstreakBest.value), at: hw.killstreakBest.at, provenance: "exact", note: "Torn-reported counter" });
+    if (hw.largestMug) rows.push({ label: "Largest mug", value: formatMoneyCompact(hw.largestMug.value), at: hw.largestMug.at, provenance: "exact", note: "Torn-reported counter" });
+    return rows;
   });
 </script>
 
@@ -164,6 +219,49 @@
       </section>
     {/if}
 
+    <!-- ── Personal records (C-02): consolidated all-time + period extremes ── -->
+    <section aria-label="Personal records" class="space-y-3">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="section-label">Personal records</h2>
+        {#if records}
+          <ConfidenceBadge meta={records.confidence} />
+        {/if}
+      </div>
+      <p class="text-[12px] leading-relaxed text-fg-faint">
+        Verified extremes from your stored history — every record below is computed from the same snapshots and ledger
+        behind the rest of this page, with its date and window shown. Records without enough history are omitted, never
+        shown as zero.
+      </p>
+      {#if recordsError}
+        <StateMessage state="error" compact title="Personal records unavailable" hint={recordsError} />
+      {:else if !records}
+        <StateMessage state="loading" compact title="Loading records…" />
+      {:else if recordRows.length === 0}
+        <StateMessage state="empty" compact title="No records yet" hint="Records appear as TornScope accumulates snapshots and ledger history — check back after a few syncs." />
+      {:else}
+        <dl class="divide-y divide-border rounded-tile border border-border bg-surface px-4 shadow-panel">
+          {#each recordRows as row (row.label + row.at)}
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2.5">
+              <dt class="flex items-center gap-2 text-[13px] text-fg-muted">
+                {row.label}
+                {#if row.provenance}
+                  <ProvenanceBadge level={row.provenance} />
+                {/if}
+                {#if row.note}
+                  <span class="text-[11px] text-fg-faint">{row.note}</span>
+                {/if}
+              </dt>
+              <dd class="text-right">
+                <span class="tnum text-[15px] font-semibold text-fg">{row.value}</span>
+                {#if row.at !== null}
+                  <span class="tnum ml-2 text-[11px] text-fg-faint">{td.displayDate(row.at)}</span>
+                {/if}
+              </dd>
+            </div>
+          {/each}
+        </dl>
+      {/if}
+    </section>
 
   {#if loading && !data}
     <StateMessage state="loading" />

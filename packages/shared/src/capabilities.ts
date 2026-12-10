@@ -338,6 +338,8 @@ export const RESOURCE_REQUIREMENTS: Record<SyncResource, CapabilityKey | null> =
   chains: "canReadFactionChains",
   organized_crimes: "canReadFactionCrimes",
   torn_catalog: null,
+  money: "canReadUserMoney",
+  education: "canReadUserEducation",
 };
 
 export function resourceAllowed(caps: KeyCapabilities | null | undefined, resource: SyncResource): boolean {
@@ -375,6 +377,8 @@ export const RESOURCE_LABELS: Record<SyncResource, string> = {
   organized_crimes: "Organized crimes",
   attacks: "Combat & attack history",
   torn_catalog: "Item catalog (public)",
+  money: "Bank & wallet snapshots",
+  education: "Education progress snapshots",
 };
 
 export interface OnboardingAccessSummary {
@@ -577,6 +581,8 @@ export const RESOURCE_RECOVERABILITY: Record<SyncResource, Recoverability> = {
   chains: "source",
   organized_crimes: "source",
   torn_catalog: "source",
+  money: "from_start",
+  education: "from_start",
 };
 
 /** Short user-facing recoverability sentence per class (details view). */

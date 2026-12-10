@@ -118,8 +118,12 @@ export async function buildEconomyIntelligence(userId: string, from: number, to:
   const now = Math.floor(Date.now() / 1000);
   const velocityFrom = new Date((now - 92 * 86400) * 1000);
 
-  const [snapshotRows, moneyRows, travelAllRows, attributionRows] = await Promise.all([
+  const [snapshotRows, recordsSnapshotRows, moneyRows, travelAllRows, attributionRows] = await Promise.all([
     db.networthSnapshot.findMany({ where: { userId, capturedAt: { gte: velocityFrom } }, orderBy: { capturedAt: "asc" }, select: SNAPSHOT_SELECT }),
+    // Records are captioned all-time (Decision 3): fetch the full snapshot
+    // history for the records fields ONLY — velocity/projection/attribution
+    // keep their trailing-92d window above, byte-identical behaviour.
+    db.networthSnapshot.findMany({ where: { userId }, orderBy: { capturedAt: "asc" }, select: SNAPSHOT_SELECT }),
     // All-time (bounded by stored history) for records — 4 slim columns.
     db.moneyEvent.findMany({
       where: { userId },
@@ -152,7 +156,7 @@ export async function buildEconomyIntelligence(userId: string, from: number, to:
     projection: buildWealthProjection(snapshots, now),
     attribution: buildWealthAttribution({ moneyEvents: attributionRows.map(toEventLike), networthSnapshots: snapshots }, from, to),
     records: buildFinancialRecords({
-      networthSnapshots: snapshots,
+      networthSnapshots: recordsSnapshotRows.map(toFields),
       moneyEvents: moneyRows.map(toEventLike),
       travelTrips: travelAllRows,
     }),

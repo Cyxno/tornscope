@@ -60,6 +60,7 @@ interface MoneyRowLike {
   category: string;
   direction: string;
   amount: bigint;
+  description: string | null;
   metadata: unknown;
 }
 
@@ -82,22 +83,53 @@ export async function getDailySummary(
   user: { id: string; timezone: string; isDemo: boolean },
   dateInput: string | undefined
 ): Promise<DailySummaryResponse> {
-  const db = getPrismaClient();
-  const userId = user.id;
-
   let day: ReturnType<typeof resolveDayRange>;
   try {
     day = resolveDayRange(dateInput, user.timezone);
   } catch (err) {
     throw new AppError("invalid_date", (err as Error).message, 400);
   }
-  const range = { from: day.from, to: day.to };
+  const core = await buildSummaryForRange(user, { from: day.from, to: day.to }, {
+    ongoing: day.ongoing,
+    ongoingReason: "day_in_progress",
+    quietLabel: "Quiet day",
+    accountEventCap: 6,
+  });
+  return { date: day.dateKey, ongoingDay: day.ongoing, ...core };
+}
+
+/** Frame parameters that differ between the daily and weekly summaries. */
+export interface SummaryFrame {
+  /** The period has not ended yet (completeness capped, see core). */
+  ongoing: boolean;
+  /** Confidence reason applied while ongoing (`day_in_progress` / `week_in_progress`). */
+  ongoingReason: Exclude<DataConfidenceMeta["reason"], null>;
+  /** Fallback highlight label for an empty period. */
+  quietLabel: string;
+  /** Cap for account-event rows considered by highlights. */
+  accountEventCap: number;
+}
+
+/**
+ * Period-agnostic summary core (E-01): every figure below is computed from
+ * the explicit [from,to] range only. The daily wrapper resolves a
+ * profile-timezone calendar day; the weekly service resolves a Torn-UTC
+ * Monday week. Returns the DailySummaryResponse minus `date`/`ongoingDay`,
+ * which each caller's frame owns.
+ */
+export async function buildSummaryForRange(
+  user: { id: string; timezone: string; isDemo: boolean },
+  range: { from: number; to: number },
+  frame: SummaryFrame
+): Promise<Omit<DailySummaryResponse, "date" | "ongoingDay">> {
+  const db = getPrismaClient();
+  const userId = user.id;
   const ctx = await loadAvailabilityContext(userId);
 
   const [moneyRows, drugRows, consumptionRows, rehabRows, travelEvents, travelItems, marketPrices, xanaxItem, nwPeriod, crimeRows, combatRows, accountEvents, walletStart, walletEnd] = await Promise.all([
     db.moneyEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
-      select: { occurredAt: true, category: true, subcategory: true, direction: true, amount: true, metadata: true },
+      select: { occurredAt: true, category: true, subcategory: true, direction: true, amount: true, description: true, metadata: true },
     }),
     db.drugEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
@@ -134,7 +166,7 @@ export async function getDailySummary(
     db.timelineEvent.findMany({
       where: { userId, type: "torn_event", occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
       orderBy: [{ occurredAt: "asc" }],
-      take: 6,
+      take: frame.accountEventCap,
       select: { occurredAt: true, title: true },
     }),
     // Wallet reconciliation anchors — the SAME rule as the Economy page
@@ -167,7 +199,9 @@ export async function getDailySummary(
     subcategory: null,
     direction: r.direction as MoneyDirection,
     amount: bigintToNumber(r.amount) ?? 0,
-    description: null,
+    // M7: real description (same loader shape as Economy) so semantics
+    // classification matches the canonical pages exactly.
+    description: r.description,
     // Faction income carrying OC scenario metadata = earned, but credited to
     // the faction member balance — the canonical semantics keep it out of the
     // wallet bridge and split it in the received breakdown.
@@ -356,6 +390,7 @@ export async function getDailySummary(
     combat: combatRows.map((r) => ({ direction: r.direction as "outgoing" | "incoming", result: r.result })),
     accountEvents: accountEvents.map((e) => ({ occurredAt: sec(e.occurredAt), title: e.title })),
     moneyAvailability,
+    quietLabel: frame.quietLabel,
   });
 
   /* --------------------------- net worth drivers -------------------------- */
@@ -375,13 +410,13 @@ export async function getDailySummary(
     critical.confidence === "unavailable" && moneyConfidence.confidence !== "unavailable"
       ? { ...critical, confidence: "partial" }
       : critical;
-  if (day.ongoing) {
-    // The day has not ended — end-of-day completeness is unprovable, so cap
-    // at partial with the day_in_progress reason (keep coverage/freshness).
+  if (frame.ongoing) {
+    // The period has not ended — end-of-period completeness is unprovable,
+    // so cap at partial with the in-progress reason (keep coverage/freshness).
     if (overall.confidence === "complete") {
-      overall = { ...overall, confidence: "partial", reason: "day_in_progress" };
+      overall = { ...overall, confidence: "partial", reason: frame.ongoingReason };
     } else if (overall.reason === null) {
-      overall = { ...overall, reason: "day_in_progress" };
+      overall = { ...overall, reason: frame.ongoingReason };
     }
   }
 
@@ -390,11 +425,9 @@ export async function getDailySummary(
   const progGlimpse = await getProgressionGlimpse(user.id, range.from, range.to);
 
   return {
-    date: day.dateKey,
     timezone: user.timezone,
     range: { from: range.from, to: range.to },
     generatedAt: Math.floor(Date.now() / 1000),
-    ongoingDay: day.ongoing,
     netWorth: {
       start: nwPeriod.baseline?.total ?? null,
       startAt: nwPeriod.baseline?.capturedAt ?? null,
@@ -495,6 +528,7 @@ function buildHighlights(input: {
   combat: Array<{ direction: "outgoing" | "incoming"; result: string }>;
   accountEvents: Array<{ occurredAt: number; title: string }>;
   moneyAvailability: KpiAvailability;
+  quietLabel: string;
 }): DailyHighlight[] {
   const collected: Array<DailyHighlight & { priority: number }> = [];
   const { moneyEvents, sem } = input;
@@ -637,7 +671,7 @@ function buildHighlights(input: {
   }
 
   if (collected.length === 0) {
-    return [{ kind: "quiet_day", label: "Quiet day", amount: null, occurredAt: null, tone: "neutral" }];
+    return [{ kind: "quiet_day", label: input.quietLabel, amount: null, occurredAt: null, tone: "neutral" }];
   }
 
   return collected

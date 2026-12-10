@@ -6,7 +6,9 @@
   import { incomeLabel, expenseLabel, humanLabel } from "@tornscope/shared";
   import { tick } from "svelte";
   import { createLoadGuard } from "$lib/loadGuard";
-  import { dateRange, DATE_PRESETS, setPreset, setCustomRange, prefs, setDashboardMode, DASHBOARD_MODES } from "$lib/state.svelte";
+  import { dateRange, DATE_PRESETS, setPreset, setCustomRange, prefs, setDashboardMode, DASHBOARD_MODES, comparePrev } from "$lib/state.svelte";
+  import CompareToggle from "$lib/components/CompareToggle.svelte";
+  import DeltaChip from "$lib/components/DeltaChip.svelte";
   import EconomySimple from "$lib/components/EconomySimple.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
@@ -39,7 +41,12 @@
     const seq = summaryGuard.begin();
     error = null;
     try {
-      const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
+      const range = {
+        preset: dateRange.preset,
+        from: dateRange.from,
+        to: dateRange.to,
+        compare: comparePrev.enabled ? ("prev" as const) : undefined,
+      };
       const res = await endpoints.economy(range);
       if (!summaryGuard.isCurrent(seq)) return; // a newer range superseded this response
       economy = res;
@@ -85,6 +92,13 @@
     void direction;
     void loadSummary();
     void loadEvents(false);
+  });
+
+  // Compare toggle affects only the summary payload — never reset the
+  // ledger event list (review L3).
+  $effect(() => {
+    void comparePrev.enabled;
+    void loadSummary();
   });
 
   const period = $derived(periodLabel(dateRange.preset));
@@ -384,6 +398,7 @@
   >
     {#snippet actions()}
       <SegmentedDateRange />
+      <CompareToggle />
       <!-- Presentation mode: Simple answers "what happened?", Advanced keeps
            the full analytics surface (browser-local preference). -->
       <div class="flex items-center rounded-full border border-border bg-surface p-0.5" role="group" aria-label="Presentation mode">
@@ -487,7 +502,9 @@
                   confidence={economy.confidence?.networth}
                   tone={economy.networth.change.value === null || economy.networth.coverage === "none" ? "neutral" : economy.networth.change.value >= 0 ? "positive" : "negative"}
                   sub={economy.networth.changePct !== null ? `${economy.networth.changePct >= 0 ? "+" : ""}${economy.networth.changePct.toFixed(2)}%` : null}
-                />
+                >
+                  {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.networth.change} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+                </Stat>
                 <Stat
                   label="vs economic effect"
                   value={economy.economicEffect.net.value !== null ? formatSignedMoneyCompact(economy.economicEffect.net.value) : "—"}
@@ -888,8 +905,12 @@
               <!-- Neutral transport (V1.0 sign-is-not-sentiment): the wallet
                    totals carry NO sentiment; the economic splits (earned /
                    true expenses) inside the subs keep theirs. -->
-              <Stat label="{period} Wallet inflow" value={formatKpiValue(economy.cashFlow.income)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`earned ${formatMoneyCompact(economy.cashFlow.trueIncome)} · asset sales ${formatMoneyCompact(economy.cashFlow.assetInflow)} (movement)`} />
-              <Stat label="{period} Wallet outflow" value={formatKpiValue(economy.cashFlow.expenses)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`true expenses ${formatMoneyCompact(economy.cashFlow.trueExpense)} · asset purchases ${formatMoneyCompact(economy.cashFlow.assetOutflow)} (movement)`} />
+              <Stat label="{period} Wallet inflow" value={formatKpiValue(economy.cashFlow.income)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`earned ${formatMoneyCompact(economy.cashFlow.trueIncome)} · asset sales ${formatMoneyCompact(economy.cashFlow.assetInflow)} (movement)`}>
+                {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.money.cashInflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+              </Stat>
+              <Stat label="{period} Wallet outflow" value={formatKpiValue(economy.cashFlow.expenses)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`true expenses ${formatMoneyCompact(economy.cashFlow.trueExpense)} · asset purchases ${formatMoneyCompact(economy.cashFlow.assetOutflow)} (movement)`}>
+                {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.money.cashOutflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+              </Stat>
               <Stat
                 label="{period} Net cash movement"
                 value={formatKpiValue(economy.cashFlow.netCashFlow)}

@@ -290,6 +290,76 @@ suite("progression & energy intelligence", () => {
   });
 });
 
+suite("progression compare (B-02)", () => {
+  const dayStart = Math.floor(nowSec / DAY) * DAY;
+
+  async function seedCompareSeries(uid: string): Promise<void> {
+    const at = (offsetDays: number, strength: number, refills: number) => ({
+      userId: uid,
+      capturedAt: new Date((dayStart + offsetDays * DAY + 3600) * 1000),
+      networthTotal: null,
+      stats: {
+        battle_stats: { strength, defense: 500_000, speed: 400_000, dexterity: 300_000, total: strength + 1_200_000 },
+        other: { refills: { energy: refills }, awards: 10 },
+        drugs: { xanax: 5, ecstasy: 1 },
+      },
+    });
+    await db.personalStatSnapshot.createMany({
+      data: [
+        at(-20, 800_000, 3), // anchor before previous window (total 2.0M)
+        at(-13, 900_000, 5), // previous window (equal-duration 7d before current)
+        at(-8, 1_100_000, 8), // previous closing anchor (total 2.3M)
+        at(-1, 1_200_000, 11), // current window (total 2.4M)
+        at(0, 1_300_000, 13), // current closing (total 2.5M)
+      ],
+      skipDuplicates: true,
+    });
+  }
+
+  const cmpRange = { preset: "custom" as const, from: dayStart - 6 * DAY, to: dayStart + DAY - 1 };
+
+  it("without compare: no block; with compare: gains compared, current figures unchanged", async () => {
+    const p = await makeProfile("PROG-CMP", FULL_CAPS);
+    await caughtUpStates(p.id);
+    await seedCompareSeries(p.id);
+    const off = await getProgression(p.id, cmpRange);
+    expect(off.compare).toBeUndefined();
+    const on = await getProgression(p.id, cmpRange, "prev");
+    expect(on.compare).toBeDefined();
+    // Existing figures are byte-identical between modes.
+    expect(on.summary.totalDelta.value).toBe(off.summary.totalDelta.value);
+    expect(on.battlestats.deltaTotal).toBe(off.battlestats.deltaTotal);
+    expect(on.compare!.baselineWindow).toEqual({
+      from: dayStart - 13 * DAY,
+      to: dayStart - 6 * DAY - 1,
+      label: "Previous period",
+    });
+    // Current gain 2.3M→2.5M = +200k; previous gain 2.0M→2.3M = +300k.
+    expect(on.compare!.battlestats.gain.current).toBe(200_000);
+    expect(on.compare!.battlestats.gain.baseline).toBe(300_000);
+    expect(on.compare!.battlestats.gain.delta).toBe(-100_000);
+    expect(on.compare!.battlestats.closing.current).toBe(2_500_000);
+    expect(on.compare!.battlestats.closing.baseline).toBe(2_300_000);
+    // Primary counters ride along with reset-aware window growth.
+    expect(on.compare!.counters.length).toBeGreaterThan(0);
+    const refills = on.compare!.counters.find((c) => c.key.includes("refill"));
+    if (refills) {
+      expect(refills.comparison.current).toBe(2); // 11 → 13 in current window
+      expect(refills.comparison.baseline).toBe(3); // 5 → 8 in previous window
+    }
+  });
+
+  it("no stats history: comparisons unavailable, never zero", async () => {
+    const p = await makeProfile("PROG-CMP-EMPTY", FULL_CAPS);
+    await caughtUpStates(p.id);
+    const on = await getProgression(p.id, cmpRange, "prev");
+    expect(on.compare).toBeDefined();
+    expect(on.compare!.battlestats.gain.coverage).toBe("unavailable");
+    expect(on.compare!.battlestats.gain.delta).toBeNull();
+    expect(on.compare!.battlestats.closing.delta).toBeNull();
+  });
+});
+
 afterAll(async () => {
   for (const id of cleanupIds) {
     try {
