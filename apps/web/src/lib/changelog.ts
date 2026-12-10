@@ -30,8 +30,22 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.13.1",
+    version: "2.13.2",
     current: true,
+    summary:
+      "Live & Today: the Today page becomes a compact, mobile-first live operations dashboard inside the unchanged 2.13.1 editorial identity. Resources become scannable tiles with full-recovery countdowns, cooldowns gather into one ledger with unmistakable Ready states, travel collapses to a one-line status band, and your participating Organized Crime appears on Today for the first time. Overview still tells the story of your Torn life; Today now tells you what is happening right now — with substantially less scrolling on mobile. Presentation only: no API, database or data-collection changes, and no schema migration.",
+    changes: [
+      { kind: "Added", text: "ResourceBars on Today: Energy, Nerve, Happy and Life as compact tiles (2×2 on mobile, four across on desktop) showing current/maximum, percentage, a progress bar and the full-recovery countdown with its absolute completion time. Stacked bars keep their real over-cap numbers, a bar at its natural cap reads Full, and unknown regeneration reads as an honest dash — never a fabricated timer." },
+      { kind: "Added", text: "Cooldown center (TimerLedger): drug, booster and medical cooldowns, your participating Organized Crime, education and bank investment now read as one compact ledger in a fixed order. Ready states are chips (a mature bank investment warns as Ready to collect), active rows show the countdown and completion time, and unavailable or inactive entries say so instead of disappearing. Bank rows keep the expected payout and projected profit; education rows name the course." },
+      { kind: "Added", text: "Participating Organized Crime on Today: the at-a-glance OC row (name, tier, Planning/Recruiting state and ready-at countdown, linking to Faction) reuses the Overview cockpit's existing fetch. If that fetch fails, the row honestly reads Unavailable rather than silently vanishing." },
+      { kind: "Improved", text: "Travel presentation: destination, landing countdown, arrival time and a thin flight-progress bar in one compact band on desktop beside the ledger and as a single line on mobile; at home, abroad and unavailable states each collapse to one honest line with links to Travel history and Torn." },
+      { kind: "Improved", text: "Mobile density: the live section that previously pushed the first cooldown below a phone's first screen now fits resources, every cooldown, travel status and the upcoming list in roughly the first viewport at 390px — with no horizontal scrolling. The slim masthead keeps date, identity, status, sync state and Refresh in one glance." },
+      { kind: "Technical", text: "Same live semantics, new projection: every state still derives from the one canonical live board shared with Overview (identical payload and clock, identical state), polling, stale-while-revalidate and server-clock correction are unchanged, and the Daily/Weekly account record remains on Today below the live dashboard. No API, database, worker or data-collection changes, and no schema migration. Evidence (32 before/after captures across themes, viewports and scenarios) lives in docs/ui-redesign-2.13/live-today/." },
+    ],
+  },
+  {
+    version: "2.13.1",
+    current: false,
     summary:
       "Patch on 2.13.0 (Editorial Financial Intelligence): fixes a test pin that still referenced the retired Header component after the masthead migration. No behaviour, presentation or data changes — the 2.13.0 editorial redesign is unchanged.",
     changes: [

@@ -66,7 +66,10 @@ proves the tree is internally coherent whatever it is).
       documented in §10 of [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md);
       2.13.1 is a patch on the 2.13.0 editorial redesign (test-pin fix only), so its
       runbook recreates only web/api/worker with `--no-deps` and runs no
-      migration.
+      migration. **2.13.2** (Live & Today) follows the same runbook shape in
+      §10 of [RELEASE-NOTES-2.13.2.md](RELEASE-NOTES-2.13.2.md): a
+      frontend-only Today-route redesign with no migration, no schema
+      change and no new environment variables.
 - [ ] `.env.example` `TORNSCOPE_VERSION` updated to the release version.
 
 ## 6. Container image publication
