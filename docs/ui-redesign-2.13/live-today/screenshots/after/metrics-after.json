@@ -1,0 +1,90 @@
+[
+ {
+  "tag": "today-traveling-mobile-dark",
+  "label": "after",
+  "scrollHeight": 2840,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": 304,
+  "drugTop": 552,
+  "travelTop": 841,
+  "upcomingTop": 975
+ },
+ {
+  "tag": "today-traveling-desktop-dark",
+  "label": "after",
+  "scrollHeight": 1992,
+  "clientWidth": 1280,
+  "scrollWidth": 1280,
+  "energyTop": 332,
+  "drugTop": 479,
+  "travelTop": 450,
+  "upcomingTop": 584
+ },
+ {
+  "tag": "today-traveling-mobile-light",
+  "label": "after",
+  "scrollHeight": 2840,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": 304,
+  "drugTop": 552,
+  "travelTop": 841,
+  "upcomingTop": 975
+ },
+ {
+  "tag": "today-traveling-desktop-light",
+  "label": "after",
+  "scrollHeight": 1992,
+  "clientWidth": 1280,
+  "scrollWidth": 1280,
+  "energyTop": 332,
+  "drugTop": 479,
+  "travelTop": 450,
+  "upcomingTop": 584
+ },
+ {
+  "tag": "today-home-ready-mobile-dark",
+  "label": "after",
+  "scrollHeight": 2643,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": 304,
+  "drugTop": 555,
+  "travelTop": 803,
+  "upcomingTop": 887
+ },
+ {
+  "tag": "today-home-ready-mobile-light",
+  "label": "after",
+  "scrollHeight": 2643,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": 304,
+  "drugTop": 555,
+  "travelTop": 803,
+  "upcomingTop": 887
+ },
+ {
+  "tag": "today-stale-unavailable-mobile-dark",
+  "label": "after",
+  "scrollHeight": 2675,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": null,
+  "drugTop": 617,
+  "travelTop": 826,
+  "upcomingTop": 933
+ },
+ {
+  "tag": "today-stale-unavailable-mobile-light",
+  "label": "after",
+  "scrollHeight": 2675,
+  "clientWidth": 390,
+  "scrollWidth": 390,
+  "energyTop": null,
+  "drugTop": 617,
+  "travelTop": 826,
+  "upcomingTop": 933
+ }
+]
