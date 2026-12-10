@@ -30,8 +30,17 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.13.0",
+    version: "2.13.1",
     current: true,
+    summary:
+      "Patch on 2.13.0 (Editorial Financial Intelligence): fixes a test pin that still referenced the retired Header component after the masthead migration. No behaviour, presentation or data changes — the 2.13.0 editorial redesign is unchanged.",
+    changes: [
+      { kind: "Fixed", text: "Hosted CI on the 2.13.0 merge commit failed in the DB-backed test step: the onboarding environment-presentation pin read the retired Header component file. The pin now reads the editorial Masthead, which carries the same PUBLIC_ENV_LABEL chip. Test-only fix; ships as 2.13.1 per the immutable-tag policy (2.13.0 was never deployed)." },
+    ],
+  },
+  {
+    version: "2.13.0",
+    current: false,
     summary:
       "Editorial Financial Intelligence: a complete visual generation change, not a restyle. TornScope is now composed like a premium private financial publication — a newspaper masthead and section navigation instead of the sidebar, serif headline figures, ruled sections, charts as captioned analytical figures, and a dedicated Sections Index — across every route. The signature Then & Now figure aligns net-worth and total-battlestat history on one shared date axis. Presentation only: no API, database or data-collection changes, and no schema migration.",
     changes: [

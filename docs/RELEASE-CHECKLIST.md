@@ -58,13 +58,13 @@ proves the tree is internally coherent whatever it is).
 - [ ] Version bumped in root + all workspace `package.json` files (one
       value, enforced by `scripts/version-check.mjs`).
 - [ ] Upgrade/upgrade-checklist docs for operators updated when behavior,
-      env vars or migrations changed. **2.13.0:** the complete operator
+      env vars or migrations changed. **2.13.1:** the complete operator
       upgrade / backup / verification / rollback runbook is §10 of
-      [RELEASE-NOTES-2.13.0.md](RELEASE-NOTES-2.13.0.md). It follows the
+      [RELEASE-NOTES-2.13.1.md](RELEASE-NOTES-2.13.1.md). It follows the
       corrected GHCR prebuilt-image topology (`TORNSCOPE_VERSION`, one-shot
       `migrate` service, OCI revision / `x-tornscope-build` identity) first
       documented in §10 of [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md);
-      2.13.0 is presentation-only (complete editorial visual redesign), so its
+      2.13.1 is a patch on the 2.13.0 editorial redesign (test-pin fix only), so its
       runbook recreates only web/api/worker with `--no-deps` and runs no
       migration.
 - [ ] `.env.example` `TORNSCOPE_VERSION` updated to the release version.

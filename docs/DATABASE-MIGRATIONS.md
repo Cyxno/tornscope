@@ -17,7 +17,7 @@ Rehearsal against a genuine production copy (2026-12-10): both migrations applie
 cleanly, every pre-existing row count identical, new tables empty, walk
 columns NULL, second `migrate deploy` a no-op. **2.12.0 adds no migration**
 (UI-only release; see the 2.12.0 delta at the end of this document), so the
-production baseline stays at 36 migrations through 2.13.0.
+production baseline stays at 36 migrations through 2.13.1.
 
 ## The rules
 
@@ -317,6 +317,14 @@ are recreated (`docker compose up -d --no-deps web api worker`), leaving
 PostgreSQL and Redis untouched. Rollback is application-only (restore the
 previous version pin and web/worker digest pins); because the schema is
 unchanged, no database restore is ever needed for this release.
+
+## 2.13.1 migration delta (2.13.0 → 2.13.1)
+
+None. 2.13.1 is a test-pin-only patch on the 2.13.0 editorial release
+(no runtime code changes). No migration directory is added and the
+production baseline stays at `20261210120000_p0_walk_resume_columns`
+(36 migrations). Deployment follows §10 of RELEASE-NOTES-2.13.1.md
+(application services only, `--no-deps`, no migration run).
 
 ## 2.13.0 migration delta (2.12.0 → 2.13.0; Editorial Financial Intelligence)
 
