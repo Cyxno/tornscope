@@ -16,6 +16,11 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
   import Stat from "$lib/components/Stat.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Icon from "$lib/components/Icon.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
@@ -364,11 +369,11 @@
     <!-- ═══ Editorial masthead ═══ -->
     <section aria-labelledby="prog-masthead" class="rounded-card border border-border bg-surface px-5 py-5 shadow-panel sm:px-7">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="prog-masthead" class="section-label !tracking-[0.12em]">{rangeHeadline}</h2>
+        <h2 id="prog-masthead" class="section-label">{rangeHeadline}</h2>
         <div class="flex flex-wrap items-center gap-2">
-          <span class="chip chip-quiet !border-border !text-[10px]" title="Battlestat values recorded by Torn, hourly">exact</span>
-          <span class="chip chip-quiet !border-border !text-[10px]" title="Computed directly from exact observations">derived</span>
-          <span class="chip chip-quiet !border-border !text-[10px]" title="Pattern-based conclusion — evidence always shown">inferred</span>
+          <span class="chip chip-xs" title="Battlestat values recorded by Torn, hourly">exact</span>
+          <span class="chip chip-xs" title="Computed directly from exact observations">derived</span>
+          <span class="chip chip-xs" title="Pattern-based conclusion — evidence always shown">inferred</span>
         </div>
       </div>
       <p class="mt-3 max-w-4xl font-display text-lg leading-relaxed text-fg sm:text-xl">
@@ -396,12 +401,14 @@
 
     <!-- ═══ A · Battlestat progression ═══ -->
     <section class="space-y-5">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">A</span> Battlestat progression — hourly observations from Torn personal stats</h2>
-        {#if progression.battlestats.trackedSince !== null}
-          <span class="text-[11px] text-fg-faint">Tracked since {td.displayDate(progression.battlestats.trackedSince)}</span>
-        {/if}
-      </div>
+      <SectionHeader index="A" title="Battlestat progression — hourly observations from Torn personal stats">
+        {#snippet actions()}
+          {@const trackedSince = progression?.battlestats.trackedSince ?? null}
+          {#if trackedSince !== null}
+            <span class="text-[11px] text-fg-faint">Tracked since {td.displayDate(trackedSince)}</span>
+          {/if}
+        {/snippet}
+      </SectionHeader>
       {#if statBlocked && statAv}
         <StateMessage
           state={availabilityMessage(statAv).state}
@@ -427,7 +434,7 @@
              sources must never be labeled gym gains (real-user finding #13). -->
         {#if progression.battlestats.attribution && progression.summary.totalDelta.value !== null && progression.summary.totalDelta.value !== 0}
           <div class="rounded-tile border border-border bg-surface px-5 py-3">
-            <p class="text-[11px] font-medium uppercase tracking-[0.12em] text-fg-faint">Attribution of the {period} change</p>
+            <p class="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-faint">Attribution of the {period} change</p>
             <p class="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px]">
               <span class="text-fg-muted">Gym-attributed <span class="tnum font-medium text-fg">{progression.battlestats.attribution.gym !== null ? `+${formatNumberCompact(progression.battlestats.attribution.gym)}` : "—"}</span></span>
               <span class="text-fg-muted">Job/company <span class="tnum font-medium text-fg" title="Exact cumulative job stat counter delta — battlestats that grew outside the gym">{progression.battlestats.attribution.job !== null ? `+${formatNumberCompact(progression.battlestats.attribution.job)}` : "—"}</span></span>
@@ -439,18 +446,15 @@
 
         <Panel title="Stat history" caption="Every point is a real Torn observation — nothing is interpolated">
           {#snippet actions()}
-            <div class="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface p-1" role="group" aria-label="Chart mode">
-              <button
-                class="rounded-full px-2.5 py-1 text-[11px] font-medium transition-all {chartMode === 'absolute' ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-                onclick={() => (chartMode = "absolute")}
-                aria-pressed={chartMode === "absolute"}
-              >Absolute</button>
-              <button
-                class="rounded-full px-2.5 py-1 text-[11px] font-medium transition-all {chartMode === 'growth' ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-                onclick={() => (chartMode = "growth")}
-                aria-pressed={chartMode === "growth"}
-              >Growth</button>
-            </div>
+            <SegmentedControl
+              options={[
+                { value: "absolute", label: "Absolute" },
+                { value: "growth", label: "Growth" },
+              ]}
+              value={chartMode}
+              onchange={(v) => (chartMode = v as typeof chartMode)}
+              ariaLabel="Chart mode"
+            />
           {/snippet}
           {#if !statChartOption}
             <StateMessage state="empty" compact title="Not enough observations in this range" hint="Stat snapshots collect hourly — widen the range or wait for the next syncs." />
@@ -547,7 +551,7 @@
                       <span class="flex items-baseline gap-2">
                         <span class="tnum text-[11px] text-fg-faint" title="Current total (Torn cumulative counter)">{c.current !== null ? formatNumberCompact(c.current) : "—"}</span>
                         {#if c.delta !== null && c.delta !== 0}
-                          <span class="tnum font-medium {c.delta > 0 ? 'text-positive' : c.resetDetected ? 'text-warn' : 'text-negative'}"
+                          <span class="tnum font-medium {c.delta > 0 ? 'text-positive' : c.resetDetected ? 'text-warning' : 'text-negative'}"
                             title={c.resetDetected
                               ? "Torn's counter was observed resetting — the delta covers the period after the reset"
                               : c.delta > 0
@@ -561,9 +565,10 @@
                   {/each}
                 </ul>
                 {#if progression.accountCounters.secondary.length > 0}
-                  <details class="mt-3">
-                    <summary class="cursor-pointer select-none text-[12px] font-medium text-fg-muted transition-colors hover:text-fg">
-                      More progression stats ({progression.accountCounters.secondary.length})
+                  <details class="group mt-3">
+                    <summary class="flex cursor-pointer select-none items-center justify-between gap-3 text-[12px] font-medium text-fg-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+                      <span>More progression stats ({progression.accountCounters.secondary.length})</span>
+                      <Icon name="chevron-down" size={13} class="shrink-0 transition-transform group-open:rotate-180" />
                     </summary>
                     <ul class="mt-2.5 space-y-2.5 text-[13px]">
                       {#each progression.accountCounters.secondary as c (c.key)}
@@ -592,16 +597,16 @@
 
     <!-- ═══ B · Training ═══ -->
     <section class="space-y-5">
-      <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">B</span> Training — sessions inferred from energy declines and stat gains</h2>
+      <SectionHeader index="B" title="Training — sessions inferred from energy declines and stat gains" />
       {#if progression.training.sessions.length === 0}
         <StateMessage state="empty" title="No training sessions inferred in this range" hint="Sessions need bar history (energy declines) and hourly stat snapshots. Both accumulate automatically." />
       {:else}
-        <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-          <Stat label="Gain per energy (median)" value={progression.training.medianGainPerEnergy !== null ? progression.training.medianGainPerEnergy.toFixed(1) : "—"} provenance="estimated" confidence={progression.training.confidence} title="Observed battlestat gain divided by attributed training energy — an estimate, not an exact gym figure" />
-          <Stat label="Training days" value={String(progression.training.daysTrained)} provenance="estimated" confidence={progression.training.confidence} sub={`${progression.summary.sessions} session${progression.summary.sessions === 1 ? "" : "s"}`} />
-          <Stat label="Energy trained" value={progression.summary.energyTrained.value !== null ? `~${formatNumberCompact(progression.summary.energyTrained.value)}` : formatKpiValue(progression.summary.energyTrained, formatNumberCompact)} provenance="estimated" confidence={progression.training.confidence} sub={progression.training.avgEnergyPerTrainingDay !== null ? `~${formatNumberCompact(progression.training.avgEnergyPerTrainingDay)} per training day` : null} />
-          <Stat label="Happy jumps" value={String(progression.happyJumps.jumps.length)} provenance="estimated" confidence={progression.happyJumps.confidence} sub={`${progression.summary.likelyJumps} likely`} />
-        </div>
+        <StatStrip>
+          <KpiCard label="Gain per energy (median)" value={progression.training.medianGainPerEnergy !== null ? progression.training.medianGainPerEnergy.toFixed(1) : "—"} provenance="estimated" confidence={progression.training.confidence} title="Observed battlestat gain divided by attributed training energy — an estimate, not an exact gym figure" />
+          <KpiCard label="Training days" value={String(progression.training.daysTrained)} provenance="estimated" confidence={progression.training.confidence} sub={`${progression.summary.sessions} session${progression.summary.sessions === 1 ? "" : "s"}`} />
+          <KpiCard label="Energy trained" value={progression.summary.energyTrained.value !== null ? `~${formatNumberCompact(progression.summary.energyTrained.value)}` : formatKpiValue(progression.summary.energyTrained, formatNumberCompact)} provenance="estimated" confidence={progression.training.confidence} sub={progression.training.avgEnergyPerTrainingDay !== null ? `~${formatNumberCompact(progression.training.avgEnergyPerTrainingDay)} per training day` : null} />
+          <KpiCard label="Happy jumps" value={String(progression.happyJumps.jumps.length)} provenance="estimated" confidence={progression.happyJumps.confidence} sub={`${progression.summary.likelyJumps} likely`} />
+        </StatStrip>
 
         {#if ratioSentence}
           <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs leading-relaxed text-fg-muted">
@@ -664,15 +669,20 @@
 
         {#if progression.training.normalVsJump.normalSamples >= 2 || progression.training.normalVsJump.jumpSamples >= 2}
           <Panel title="Normal training vs happy jumps" caption="Personal medians only — compared when there are enough reliable sessions">
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div class="rounded-tile border border-border bg-surface-2 p-4">
-                <p class="text-[11px] font-medium text-fg-faint">Normal sessions <span class="text-fg-faint/70">({progression.training.normalVsJump.normalSamples} with gain/E)</span></p>
-                <p class="tnum mt-1 text-lg font-semibold text-fg">{progression.training.normalVsJump.normalMedianGainPerEnergy !== null ? `${progression.training.normalVsJump.normalMedianGainPerEnergy.toFixed(1)} / E` : "—"}</p>
-              </div>
-              <div class="rounded-tile border border-accent/30 bg-accent/5 p-4">
-                <p class="text-[11px] font-medium text-fg-faint">Happy-jump sessions <span class="text-fg-faint/70">({progression.training.normalVsJump.jumpSamples} with gain/E)</span></p>
-                <p class="tnum mt-1 text-lg font-semibold text-accent">{progression.training.normalVsJump.jumpMedianGainPerEnergy !== null ? `${progression.training.normalVsJump.jumpMedianGainPerEnergy.toFixed(1)} / E` : "—"}</p>
-              </div>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <KpiCard
+                flat
+                label={`Normal sessions (${progression.training.normalVsJump.normalSamples} with gain/E)`}
+                valueSize="md"
+                value={progression.training.normalVsJump.normalMedianGainPerEnergy !== null ? `${progression.training.normalVsJump.normalMedianGainPerEnergy.toFixed(1)} / E` : "—"}
+              />
+              <KpiCard
+                flat
+                label={`Happy-jump sessions (${progression.training.normalVsJump.jumpSamples} with gain/E)`}
+                valueSize="md"
+                tone="accent"
+                value={progression.training.normalVsJump.jumpMedianGainPerEnergy !== null ? `${progression.training.normalVsJump.jumpMedianGainPerEnergy.toFixed(1)} / E` : "—"}
+              />
             </div>
           </Panel>
         {/if}
@@ -699,15 +709,15 @@
                     <td class="tnum text-right text-fg-muted">{session.gainPerEnergy !== null ? session.gainPerEnergy.toFixed(1) : "—"}</td>
                     <td>
                       {#if session.primaryStat === "mixed"}
-                        <span class="chip chip-quiet !border-border !px-1.5 !text-[9px] !uppercase">mixed</span>
+                        <span class="chip chip-quiet chip-xs">mixed</span>
                       {:else if session.primaryStat}
-                        <span class="chip chip-quiet !border-border !px-1.5 !text-[9px] !uppercase">{session.primaryStat}</span>
+                        <span class="chip chip-quiet chip-xs">{session.primaryStat}</span>
                       {:else}
                         <span class="text-fg-faint">—</span>
                       {/if}
                     </td>
                     <td>
-                      <span class="chip {session.inference === 'likely' ? 'chip-positive' : 'chip-warning'} !px-1.5 !text-[9px] !uppercase" title={session.evidence.join(" · ")}>{session.inference}</span>
+                      <span class="chip {session.inference === 'likely' ? 'chip-positive' : 'chip-warning'} chip-xs" title={session.evidence.join(" · ")}>{session.inference}</span>
                       {#if session.bracketShared}<span class="ml-1 text-[10px] text-fg-faint">shared window</span>{/if}
                     </td>
                   </tr>
@@ -725,7 +735,7 @@
 
     <!-- ═══ C · Happy jumps ═══ -->
     <section class="space-y-5">
-      <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">C</span> Happy jumps — inferred, evidence on request</h2>
+      <SectionHeader index="C" title="Happy jumps — inferred, evidence on request" />
       {#if progression.happyJumps.jumps.length === 0}
         <StateMessage state="empty" title="No happy jumps inferred in this range" hint="A jump needs a large training burst plus preparation evidence (Xanax cluster, Ecstasy, refill) — Torn has no direct happy-jump record." />
       {:else}
@@ -737,7 +747,7 @@
                   <p class="text-[13px] font-semibold text-fg">
                     {td.displayDate(jump.trainedFrom)}
                     <span class="ml-2 font-normal text-fg-muted">Likely happy jump</span>
-                    <span class="ml-2 chip {jump.confidence === 'likely' ? 'chip-positive' : 'chip-warning'} !px-1.5 !text-[9px] !uppercase">{jump.confidence}</span>
+                    <span class="ml-2 chip {jump.confidence === 'likely' ? 'chip-positive' : 'chip-warning'} chip-xs">{jump.confidence}</span>
                   </p>
                   <p class="mt-1 text-[11.5px] text-fg-faint">
                     Preparation
@@ -751,19 +761,19 @@
                 <span class="text-fg-faint transition-transform group-open:rotate-180">▾</span>
               </summary>
               <div class="grid gap-px overflow-hidden border-t border-border bg-border sm:grid-cols-4">
-                <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Energy used</p><p class="tnum mt-1 text-lg font-semibold text-negative">{jump.energySpent !== null ? formatNumberCompact(jump.energySpent) : "—"}</p></div>
-                <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Observed gain</p><p class="tnum mt-1 text-lg font-semibold text-positive">{jump.totalGain !== null ? `+${formatNumberCompact(jump.totalGain)}` : "—"}</p></div>
-                <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Gain per energy</p><p class="tnum mt-1 text-lg font-semibold text-fg">{jump.gainPerEnergy !== null ? jump.gainPerEnergy.toFixed(1) : "—"}</p></div>
-                <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Peak observed happy</p><p class="tnum mt-1 text-lg font-semibold text-fg">{jump.peakHappyObserved !== null ? jump.peakHappyObserved : "—"}</p></div>
+                <Stat label="Energy used" valueSize="md" value={jump.energySpent !== null ? formatNumberCompact(jump.energySpent) : "—"} tone="negative" />
+                <Stat label="Observed gain" valueSize="md" value={jump.totalGain !== null ? `+${formatNumberCompact(jump.totalGain)}` : "—"} tone="positive" />
+                <Stat label="Gain per energy" valueSize="md" value={jump.gainPerEnergy !== null ? jump.gainPerEnergy.toFixed(1) : "—"} />
+                <Stat label="Peak observed happy" valueSize="md" value={jump.peakHappyObserved !== null ? String(jump.peakHappyObserved) : "—"} />
               </div>
               <div class="border-t border-border px-5 py-4">
-                <p class="text-[11px] font-medium uppercase tracking-[0.12em] text-fg-faint">Why TornScope classified this as a {jump.confidence} happy jump</p>
+                <p class="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-faint">Why TornScope classified this as a {jump.confidence} happy jump</p>
                 <ul class="mt-2 space-y-1 text-xs leading-relaxed text-fg-muted">
                   {#each jump.evidence as line (line)}
                     <li>· {line}</li>
                   {/each}
                 </ul>
-                <p class="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-fg-faint">Missing</p>
+                <p class="mt-3 text-[11px] font-medium uppercase tracking-[0.14em] text-fg-faint">Missing</p>
                 <ul class="mt-1 space-y-1 text-xs leading-relaxed text-fg-faint">
                   {#each jump.missing as line (line)}
                     <li>· {line}</li>
@@ -777,7 +787,7 @@
     </section>
     <!-- ═══ D · Energy flow ═══ -->
     <section class="space-y-5">
-      <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">D</span> Energy flow — where it came from, where it went</h2>
+      <SectionHeader index="D" title="Energy flow — where it came from, where it went" />
       {#if energyBlocked && energyAv}
         <StateMessage
           state={availabilityMessage(energyAv).state}
@@ -849,16 +859,16 @@
         </div>
 
         <Panel title="Energy reconciliation" caption="Opening plus delivered gains plus derived regeneration, minus inferred spend and unresolved gains, against what the bars show">
-          <div class="grid grid-cols-2 gap-px overflow-hidden rounded-tile border border-border bg-border md:grid-cols-6">
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Opening energy</p><p class="tnum mt-1 text-lg font-semibold text-fg">{progression.energy.reconciliation.opening !== null ? progression.energy.reconciliation.opening : "—"}</p></div>
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint" title="Delivered energy from logs (refills exact, Xanax +250 per use) inside bar coverage">Delivered gains</p><p class="tnum mt-1 text-lg font-semibold text-positive">{progression.energy.sources.filter((s) => s.category !== "Natural regen (derived)").reduce((sum, s) => sum + s.amount, 0) !== 0 ? `+${formatNumberCompact(progression.energy.sources.filter((s) => s.category !== "Natural regen (derived)").reduce((sum, s) => sum + s.amount, 0))}` : "0"}</p></div>
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Derived regen</p><p class="tnum mt-1 text-lg font-semibold text-positive">{progression.energy.derivedRegen !== null ? `+${formatNumberCompact(progression.energy.derivedRegen)}` : "—"}</p></div>
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint" title="Observed declines plus delivered energy credited inside them (consumption between snapshots)">Inferred spend</p><p class="tnum mt-1 text-lg font-semibold text-negative">{progression.energy.uses.reduce((sum, u) => sum + u.amount, 0) !== 0 ? `-${formatNumberCompact(progression.energy.uses.reduce((sum, u) => sum + u.amount, 0))}` : "0"}</p></div>
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint" title="Delivered gains that cannot be placed between two snapshots — consumed, banked above the natural max, or wasted; not observable">Unresolved</p><p class="tnum mt-1 text-lg font-semibold text-fg-muted">{progression.energy.unresolvedGains !== null ? `±${formatNumberCompact(progression.energy.unresolvedGains)}` : "0"}</p></div>
-            <div class="bg-surface p-4"><p class="text-[11px] font-medium text-fg-faint">Closing energy</p><p class="tnum mt-1 text-lg font-semibold text-fg">{progression.energy.reconciliation.closing !== null ? progression.energy.reconciliation.closing : "—"}</p></div>
+          <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
+            <KpiCard flat label="Opening energy" valueSize="md" value={progression.energy.reconciliation.opening !== null ? String(progression.energy.reconciliation.opening) : "—"} />
+            <KpiCard flat label="Delivered gains" valueSize="md" tone="positive" title="Delivered energy from logs (refills exact, Xanax +250 per use) inside bar coverage" value={progression.energy.sources.filter((s) => s.category !== "Natural regen (derived)").reduce((sum, s) => sum + s.amount, 0) !== 0 ? `+${formatNumberCompact(progression.energy.sources.filter((s) => s.category !== "Natural regen (derived)").reduce((sum, s) => sum + s.amount, 0))}` : "0"} />
+            <KpiCard flat label="Derived regen" valueSize="md" tone="positive" value={progression.energy.derivedRegen !== null ? `+${formatNumberCompact(progression.energy.derivedRegen)}` : "—"} />
+            <KpiCard flat label="Inferred spend" valueSize="md" tone="negative" title="Observed declines plus delivered energy credited inside them (consumption between snapshots)" value={progression.energy.uses.reduce((sum, u) => sum + u.amount, 0) !== 0 ? `-${formatNumberCompact(progression.energy.uses.reduce((sum, u) => sum + u.amount, 0))}` : "0"} />
+            <KpiCard flat label="Unresolved" valueSize="md" title="Delivered gains that cannot be placed between two snapshots — consumed, banked above the natural max, or wasted; not observable" value={progression.energy.unresolvedGains !== null ? `±${formatNumberCompact(progression.energy.unresolvedGains)}` : "0"} />
+            <KpiCard flat label="Closing energy" valueSize="md" value={progression.energy.reconciliation.closing !== null ? String(progression.energy.reconciliation.closing) : "—"} />
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-fg-faint">
-            <span class="{energyQualityChip.cls} chip !px-1.5 !text-[9px] !uppercase">{energyQualityChip.label}</span>
+            <span class="{energyQualityChip.cls} chip chip-xs">{energyQualityChip.label}</span>
             {#if capTimeSentence}<span>{capTimeSentence}.</span>{/if}
             {#if progression.energy.unresolvedGains !== null}
               <span title="Delivered gains (mostly Xanax) that cannot be placed between two snapshots. Verified mechanic: Torn's energy bar can hold up to 1,000, so a Xanax delivers in full even at a full natural bar — when the player trains before the next poll, the energy is consumed unobserved. Unresolved is not lost: it may have been spent, or may still be banked above the natural maximum.">{formatNumberCompact(progression.energy.unresolvedGains)} of delivered gains can't be placed between snapshots (consumed between polls, banked above the natural max, or wasted) — shown, never silently dropped.</span>
@@ -870,7 +880,7 @@
 
     <!-- ═══ E · Account timeline — total growth, milestone pins, recent events (D-01) ═══ -->
     <section class="space-y-5">
-      <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">E</span> Account timeline — how the account developed</h2>
+      <SectionHeader index="E" title="Account timeline — how the account developed" />
       <div class="grid gap-5 lg:grid-cols-3">
         <Panel
           class="lg:col-span-2"
@@ -907,7 +917,7 @@
             </ul>
           {/if}
           <p class="mt-3 text-[12px]">
-            <a class="text-accent underline-offset-2 hover:underline" href="/timeline">Open full timeline →</a>
+            <a class="text-link" href="/timeline">Open full timeline →</a>
           </p>
         </Panel>
       </div>

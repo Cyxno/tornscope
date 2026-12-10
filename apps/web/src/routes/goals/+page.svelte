@@ -26,6 +26,10 @@
   } from "$lib/goals-view";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -171,8 +175,20 @@
     }
   }
 
-  async function remove(view: GoalView) {
-    if (!confirm("Delete this goal? This cannot be undone.")) return;
+  // Delete goes through the shared ConfirmDialog (2.12 P2) — the pending
+  // view is captured here and consumed by confirmDelete.
+  let pendingDelete = $state<GoalView | null>(null);
+  let deleteOpen = $state(false);
+
+  function remove(view: GoalView) {
+    pendingDelete = view;
+    deleteOpen = true;
+  }
+
+  async function confirmDelete() {
+    const view = pendingDelete;
+    pendingDelete = null;
+    if (!view) return;
     busyId = view.goal.id;
     actionError = null;
     try {
@@ -196,18 +212,12 @@
     description="Set a target — TornScope projects when you'll reach it from your own recorded history. Projections, not predictions."
   >
     {#snippet actions()}
-      <div class="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface p-1" role="group" aria-label="Projection window">
-        {#each LOOKBACKS as days (days)}
-          <button
-            class="rounded-full px-3 py-1 text-xs font-medium transition-all {lookback === days ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-            aria-pressed={lookback === days}
-            title={`Project from the last ${days} days of history`}
-            onclick={() => setLookback(days)}
-          >
-            {days} days
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={LOOKBACKS.map((days) => ({ value: String(days), label: `${days} days`, title: `Project from the last ${days} days of history` }))}
+        value={String(lookback)}
+        onchange={(v) => setLookback(Number(v) as ProjectionLookbackDays)}
+        ariaLabel="Projection window"
+      />
     {/snippet}
   </PageHeader>
 
@@ -217,7 +227,7 @@
     <StateMessage state="error" title="Could not load goals" hint={error} action={{ label: "Retry", run: () => void load() }} />
   {:else if data}
     {#if actionError}
-      <div class="rounded-tile border border-negative/25 bg-negative/5 px-4 py-2.5 text-[13px] text-negative" role="alert">{actionError}</div>
+      <Notice tone="error">{actionError}</Notice>
     {/if}
 
     <!-- Create form -->
@@ -258,7 +268,7 @@
         </label>
         <label class="block text-xs text-fg-muted">
           <span class="mb-1 block">Target date <span class="font-normal text-fg-faint">(optional)</span></span>
-          <input type="date" class="input w-full [color-scheme:dark]" bind:value={targetDate} />
+          <input type="date" class="input w-full" bind:value={targetDate} />
         </label>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:col-span-2 lg:col-span-4">
           <button type="submit" class="btn btn-accent btn-sm" disabled={creating}>
@@ -304,10 +314,10 @@
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <h3 class="text-[14px] font-semibold text-fg">{label}</h3>
                       {#if view.goal.status === "achieved"}
-                        <span class="chip chip-positive !px-1.5 !text-[9px] !uppercase">Achieved</span>
+                        <span class="chip chip-positive chip-xs">Achieved</span>
                       {/if}
                       {#if view.goal.targetDate !== null}
-                        <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">By {td.displayDate(view.goal.targetDate)}</span>
+                        <span class="chip chip-quiet chip-xs">By {td.displayDate(view.goal.targetDate)}</span>
                       {/if}
                     </div>
                     {#if view.goal.note}
@@ -348,7 +358,7 @@
                     </label>
                     <label class="block text-xs text-fg-muted">
                       <span class="mb-1 block">Target date</span>
-                      <input type="date" class="input w-full [color-scheme:dark]" bind:value={editTargetDate} />
+                      <input type="date" class="input w-full" bind:value={editTargetDate} />
                     </label>
                     <div class="flex items-center gap-2 sm:col-span-3">
                       <button type="submit" class="btn btn-accent btn-sm" disabled={busyId === view.goal.id}>
@@ -398,7 +408,7 @@
                       {#if view.projection.observedChangePerDay !== null}
                         <span class="tnum text-fg-muted"> · recent growth {formatVelocity(view.projection.observedChangePerDay, unit)} (observed)</span>
                       {/if}
-                      <span class={`chip ml-2 ${chip.class} !px-1.5 !text-[9px] !font-semibold !uppercase !tracking-wide`} title={chip.title}>{chip.label}</span>
+                      <span class={`chip ml-2 ${chip.class} chip-xs font-semibold`} title={chip.title}>{chip.label}</span>
                       <details class="mt-1.5 text-xs text-fg-faint">
                         <summary class="cursor-pointer select-none hover:text-fg-muted">Based on</summary>
                         <span>{STAT_PROJECTION_ASSUMPTIONS}</span>
@@ -408,7 +418,7 @@
                       {#if velocity}
                         <span class="tnum text-fg-muted"> · {velocity}</span>
                       {/if}
-                      <span class={`chip ml-2 ${chip.class} !px-1.5 !text-[9px] !font-semibold !uppercase !tracking-wide`} title={chip.title}>{chip.label}</span>
+                      <span class={`chip ml-2 ${chip.class} chip-xs font-semibold`} title={chip.title}>{chip.label}</span>
                     {:else}
                       <span class="text-fg-muted">{insufficientReasonLabel(view.projection.insufficientReason)}</span>
                       {#if isStatProjection(view.projection.model) && view.projection.observedChangePerDay !== null}
@@ -423,7 +433,7 @@
         {/if}
 
         {#if groups.archived.length > 0}
-          <p class="section-label pt-2">Archived</p>
+          <SectionHeader title="Archived" class="pt-2" />
           <div class="space-y-2">
             {#each groups.archived as view (view.goal.id)}
               {@const label = metricLabel(data.metrics, view.goal.metric)}
@@ -431,7 +441,7 @@
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-tile border border-border/60 px-4 py-2.5">
                 <span class="text-[13px] font-medium text-fg-muted">{label}</span>
                 <span class="tnum text-[11px] text-fg-faint">target {formatGoalValue(view.goal.target, unit)}</span>
-                <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Archived</span>
+                <span class="chip chip-quiet chip-xs">Archived</span>
                 <div class="ml-auto flex items-center gap-2">
                   <button class="btn btn-sm" disabled={busyId === view.goal.id} onclick={() => void setStatus(view, "active")}>Unarchive</button>
                   <button class="btn btn-danger btn-sm" disabled={busyId === view.goal.id} onclick={() => void remove(view)}>Delete</button>
@@ -450,4 +460,12 @@
       {/if}
     </section>
   {/if}
+
+  <ConfirmDialog
+    bind:open={deleteOpen}
+    title="Delete this goal?"
+    body="This cannot be undone."
+    confirmLabel="Delete goal"
+    onconfirm={() => void confirmDelete()}
+  />
 </div>

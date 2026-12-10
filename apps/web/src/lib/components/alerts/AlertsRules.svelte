@@ -4,6 +4,7 @@
   import Panel from "$lib/components/Panel.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import type {
     AlertRuleDto,
     AlertRulesResponse,
@@ -215,15 +216,7 @@
 </script>
 
 {#if notice}
-  <div
-    class="mb-4 rounded-tile border px-4 py-2.5 text-[13px] {notice.tone === 'ok'
-      ? 'border-positive/25 bg-positive/5 text-fg'
-      : 'border-negative/30 bg-negative/5 text-negative'}"
-    role="status"
-  >
-    {notice.text}
-    <button class="ml-2 underline decoration-border underline-offset-2 hover:text-fg-muted" onclick={() => (notice = null)}>Dismiss</button>
-  </div>
+  <Notice tone={notice.tone === "ok" ? "success" : "error"} class="mb-4" onDismiss={() => (notice = null)}>{notice.text}</Notice>
 {/if}
 
 {#if loading && !data}
@@ -262,7 +255,7 @@
       <label class="flex shrink-0 items-center gap-2" title={rule?.enabled === true ? "Disable this rule" : "Enable this rule"}>
         <input
           type="checkbox"
-          class="h-4 w-4 accent-teal-400"
+          class="h-4 w-4 accent-accent"
           checked={rule?.enabled === true}
           disabled={busy === (rule?.id ?? meta.id)}
           onchange={(e) => void setEnabled(meta, (e.currentTarget as HTMLInputElement).checked)}
@@ -278,7 +271,7 @@
           <div class="flex flex-wrap gap-x-4 gap-y-1.5">
             {#each ["drug", "booster", "medical"] as kind (kind)}
               <label class="flex items-center gap-2 text-[13px] text-fg">
-                <input type="checkbox" class="h-4 w-4 accent-teal-400" bind:checked={draft.cooldowns[kind as "drug"]} />
+                <input type="checkbox" class="h-4 w-4 accent-accent" bind:checked={draft.cooldowns[kind as "drug"]} />
                 {kind}
               </label>
             {/each}
@@ -305,7 +298,7 @@
         <div class="flex items-end">
           <label class="flex items-center justify-between gap-3 w-full">
             <span class="text-[12px] font-medium text-fg-muted">Quiet hours</span>
-            <input type="checkbox" class="h-4 w-4 accent-teal-400" bind:checked={draft.quietEnabled} />
+            <input type="checkbox" class="h-4 w-4 accent-accent" bind:checked={draft.quietEnabled} />
           </label>
         </div>
       </div>

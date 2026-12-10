@@ -17,6 +17,11 @@
   import { explainWealthStory } from "@tornscope/shared";
   import ConfidenceBadge from "$lib/components/ConfidenceBadge.svelte";
   import Chart from "$lib/components/Chart.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Panel from "$lib/components/Panel.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import { decisions as decisionsApi } from "$lib/api";
   import type { DecisionSignalsResponse } from "@tornscope/shared";
@@ -317,6 +322,32 @@
     };
   });
 
+  /* Sparkline for the net-worth KPI card (2.12): the SAME series the trend
+     chart below renders — no new data, a compact read of it in Zone B. */
+  const sparkOption = $derived.by(() => {
+    if (!data || data.networthSeries.length === 0) return null;
+    const interval = data.range.interval;
+    return {
+      ...MOTION,
+      tooltip: axisTimeTooltip(data.networthSeries.map((p) => p.t), moneyTooltipValue()),
+      grid: { left: 2, right: 2, top: 6, bottom: 2, containLabel: false },
+      xAxis: { type: "category", data: data.networthSeries.map((p) => (interval === "hour" ? hourLabel(p.t) : dayLabel(p.t))), show: false, boundaryGap: false },
+      yAxis: { type: "value", show: false, scale: true },
+      series: [
+        {
+          name: "Net worth",
+          type: "line" as const,
+          data: data.networthSeries.map((p) => p.total),
+          showSymbol: false,
+          smooth: 0.25,
+          lineStyle: { color: C.accent, width: 1.5 },
+          areaStyle: tealArea(),
+          emphasis: { disabled: true },
+        },
+      ],
+    };
+  });
+
   /* Today story: drivers scaled to the largest absolute movement */
   const drivers = $derived(todaySummary?.netWorth.drivers ?? []);
 
@@ -395,17 +426,13 @@
         <SegmentedDateRange />
         <CompareToggle />
         <a class="text-link shrink-0 text-xs font-medium" href="/today?week={lastWeekKey}">Last week →</a>
-        <div class="flex items-center rounded-full border border-border bg-surface p-0.5" role="group" aria-label="Presentation mode">
-          {#each DASHBOARD_MODES as m (m.value)}
-            <button
-              class="rounded-full px-3 py-1 text-xs font-medium transition-colors {prefs.mode === m.value ? 'bg-accent-strong text-bg' : 'text-fg-muted hover:text-fg'}"
-              aria-pressed={prefs.mode === m.value}
-              onclick={() => setDashboardMode(m.value)}
-            >
-              {m.label}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl
+          options={DASHBOARD_MODES.map((m) => ({ value: m.value, label: m.label }))}
+          value={prefs.mode}
+          onchange={(v) => setDashboardMode(v as (typeof DASHBOARD_MODES)[number]["value"])}
+          ariaLabel="Presentation mode"
+          activeTone="accent"
+        />
       </div>
     </header>
 
@@ -429,119 +456,121 @@
     </div>
 
     {#if data}
-    <!-- ══ ZONE B · FINANCIAL SNAPSHOT — figures, no chart ══ -->
+    {@const snap = data}
+    <!-- ══ ZONE B · FINANCIAL SNAPSHOT — KPI cards (2.12: the hero figure and
+         the old open <dl> strip become cards; same figures, same titles,
+         same DeltaChip comparisons — presentation only) ══ -->
     <section class="section-rule" aria-label="Financial snapshot">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span class="section-label">Net worth</span>
-          <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint">exact · official Torn figure</span>
-          <ConfidenceBadge meta={data.confidence?.networth} tooltip={confidenceTitle(data.confidence?.networth, data.lastSyncAt !== null ? `last sync ${formatRelative(data.lastSyncAt)}` : undefined)} />
-        </div>
-        <a href="/money" class="text-link shrink-0 text-xs font-medium">View economy →</a>
-      </div>
+      <SectionHeader title="Net worth" href="/money" linkLabel="View economy →">
+        <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint">exact · official Torn figure</span>
+        <ConfidenceBadge meta={snap.confidence?.networth} tooltip={confidenceTitle(snap.confidence?.networth, snap.lastSyncAt !== null ? `last sync ${formatRelative(snap.lastSyncAt)}` : undefined)} />
+      </SectionHeader>
 
-      <div class="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-2">
-        {#if nw}
-          <p class="hero-num tnum text-fg">
-            <span class="mr-1 text-[0.55em] font-medium text-fg-muted">{nw.symbol}</span>{nw.magnitude}
-          </p>
-        {:else}
-          <p class="font-display text-4xl text-fg-faint">No snapshot yet</p>
-        {/if}
-        <p class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13.5px]">
-          {#if data.networthCoverage === "none"}
-            <span class="tnum font-semibold text-fg-muted">Insufficient history</span>
-            <span class="text-fg-faint">— change needs two snapshots in range</span>
-          {:else}
-            <span
-              class="tnum text-lg font-semibold {data.networthChange.value === null
-                ? 'text-fg-muted'
-                : data.networthChange.value >= 0
-                  ? 'text-positive'
-                  : 'text-negative'}"
-            >
-              {data.networthChange.value === null ? "—" : formatSignedMoneyCompact(data.networthChange.value)}
-            </span>
-            {#if data.networthChangePct !== null}
-              <span class="tnum text-fg-muted">{data.networthChangePct >= 0 ? "+" : ""}{data.networthChangePct.toFixed(2)}%</span>
+      <StatStrip class="mt-4" cols={prefs.mode === "simple" ? 4 : 5}>
+        <KpiCard label="Net worth" value={nw ? `${nw.symbol}${nw.magnitude}` : "—"} valueSize="hero">
+          {#snippet delta()}
+            {#if snap.networthCoverage !== "none"}
+              <span
+                class="tnum text-[15px] font-semibold {snap.networthChange.value === null
+                  ? 'text-fg-muted'
+                  : snap.networthChange.value >= 0
+                    ? 'text-positive'
+                    : 'text-negative'}"
+              >
+                {snap.networthChange.value === null ? "—" : formatSignedMoneyCompact(snap.networthChange.value)}
+              </span>
+              {#if snap.networthChangePct !== null}
+                <span class="tnum text-xs text-fg-muted">{snap.networthChangePct >= 0 ? "+" : ""}{snap.networthChangePct.toFixed(2)}%</span>
+              {/if}
             {/if}
-            <span class="text-fg-faint" title="Snapshot delta from official Torn net worth: includes item/stock/property price moves, cash and asset movement. Not a profit figure.">
-              · {data.financial.netWorthMeasuredFrom !== null ? td.displayDate(data.financial.netWorthMeasuredFrom) : "—"} → {data.financial.netWorthMeasuredTo !== null ? td.displayDate(data.financial.netWorthMeasuredTo) : "now"}{data.networthCoverage === "partial" ? " · partial coverage" : ""}
-            </span>
-          {/if}
-        </p>
-        {#if data.extendedWealth.value !== null}
-          <p class="text-xs text-fg-faint" title="Official Torn net worth plus wealth Torn does not count in that figure.">
-            Extended <span class="tnum font-medium text-fg-muted">{formatMoneyCompact(data.extendedWealth.value)}</span>
-          </p>
-        {/if}
-      </div>
+          {/snippet}
+          {#snippet sub()}
+            {#if !nw}
+              <span>No snapshot yet — snapshots appear as the worker runs.</span>
+            {:else if snap.networthCoverage === "none"}
+              <span class="tnum font-semibold text-fg-muted">Insufficient history</span>
+              <span class="text-fg-faint">— change needs two snapshots in range</span>
+            {:else}
+              <span title="Snapshot delta from official Torn net worth: includes item/stock/property price moves, cash and asset movement. Not a profit figure.">
+                {snap.financial.netWorthMeasuredFrom !== null ? td.displayDate(snap.financial.netWorthMeasuredFrom) : "—"} → {snap.financial.netWorthMeasuredTo !== null ? td.displayDate(snap.financial.netWorthMeasuredTo) : "now"}{snap.networthCoverage === "partial" ? " · partial coverage" : ""}
+              </span>
+            {/if}
+            {#if snap.extendedWealth.value !== null}
+              <span class="block text-fg-faint" title="Official Torn net worth plus wealth Torn does not count in that figure.">
+                Extended <span class="tnum font-medium text-fg-muted">{formatMoneyCompact(snap.extendedWealth.value)}</span>
+              </span>
+            {/if}
+          {/snippet}
+          {#snippet footer()}
+            {#if sparkOption && !networthBlocked}
+              <Chart option={sparkOption} height={52} />
+            {/if}
+          {/snippet}
+        </KpiCard>
 
-      <!-- Open hairline strip. Financial hierarchy: WEALTH (hero above) →
-           training/liquidity or economic lenses. Red/green are reserved for
-           economic meaning; full wallet accounting lives in Economy. -->
-      <dl class="mt-5 grid grid-cols-2 gap-y-4 md:grid-cols-4 md:divide-x md:divide-border">
         {#if prefs.mode === "simple"}
-          <div class="md:pr-6">
-            <dt class="text-[11px] font-medium text-fg-faint" title="Battlestats gained today from hourly Torn snapshots — not a profit figure">Battlestats today</dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold {(todaySummary?.progression?.battlestatGain.value ?? 0) >= 0 ? 'text-positive' : 'text-negative'}">
-              {todaySummary?.progression?.battlestatGain.value != null ? formatSignedNumberCompact(todaySummary.progression.battlestatGain.value) : '—'}
-            </dd>
-          </div>
-          <div class="md:px-6" title="Inferred training sessions from bar history — Xanax uses are exact from your drug log">
-            <dt class="text-[11px] font-medium text-fg-faint">Training today</dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-fg">
-              {todaySummary?.progression ? `${todaySummary.progression.sessions} session${todaySummary.progression.sessions === 1 ? '' : 's'}` : '—'}
-            </dd>
-            <dd class="mt-0.5 text-[11px] text-fg-faint">
+          <KpiCard
+            label="Battlestats today"
+            value={todaySummary?.progression?.battlestatGain.value != null ? formatSignedNumberCompact(todaySummary.progression.battlestatGain.value) : "—"}
+            tone={(todaySummary?.progression?.battlestatGain.value ?? 0) >= 0 ? "positive" : "negative"}
+            title="Battlestats gained today from hourly Torn snapshots — not a profit figure"
+          />
+          <KpiCard
+            label="Training today"
+            value={todaySummary?.progression ? `${todaySummary.progression.sessions} session${todaySummary.progression.sessions === 1 ? "" : "s"}` : "—"}
+            title="Inferred training sessions from bar history — Xanax uses are exact from your drug log"
+          >
+            {#snippet sub()}
               {#if (todaySummary?.progression?.energyTrained.value ?? null) !== null}~{formatNumberCompact(todaySummary?.progression?.energyTrained.value)} E{/if}{#if (todaySummary?.drugs.xanax.consumed ?? 0) > 0} · {todaySummary?.drugs.xanax.consumed} Xanax{/if}
-            </dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="flex items-center gap-2 text-[11px] font-medium text-fg-faint">
-              Cash on hand <ConfidenceBadge meta={data.confidence?.networth} />
-            </dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{formatKpiValue(data.cash)}</dd>
-            <dd class="mt-0.5 text-[11px] text-fg-faint" title="Liquid cash. In Torn, holding little cash is intentional and healthy — wallet cash is exposed to mugging, so most wealth lives in banks, stocks and items.">liquidity — low cash is normal</dd>
-          </div>
+            {/snippet}
+          </KpiCard>
         {:else}
-          <div class="md:pr-6">
-            <dt class="text-[11px] font-medium text-fg-faint" title="Earned or received-for-good money — raises economic value directly. Asset sales are NOT income (they are conversion).">{period} true income</dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-positive">{formatMoneyCompact(data.financial.trueIncome)}</dd>
-            <dd class="mt-0.5"><DeltaChip comparison={data.compare?.money.trueIncome} format="money" baselineLabel={data.compare?.baselineWindow?.label} /></dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="text-[11px] font-medium text-fg-faint" title="Value consumed or lost for good. Asset purchases are NOT costs — the value is still owned in another form.">{period} true costs</dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-negative">{formatMoneyCompact(data.financial.trueExpense)}</dd>
-            <dd class="mt-0.5"><DeltaChip comparison={data.compare?.money.trueExpense} format="money" baselineLabel={data.compare?.baselineWindow?.label} /></dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="text-[11px] font-medium text-fg-faint" title="Cash spent acquiring assets you still own, and cash received selling them — a change of form in both directions; neutral, not P&amp;L.">{period} asset movement</dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-fg">
-              {formatMoneyCompact(data.financial.assetPurchases)} in · {formatMoneyCompact(data.financial.assetSales)} back
-            </dd>
-          </div>
-          <div class="md:pl-6">
-            <dt class="flex items-center gap-2 text-[11px] font-medium text-fg-faint">
-              Cash on hand <ConfidenceBadge meta={data.confidence?.networth} />
-            </dt>
-            <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{formatKpiValue(data.cash)}</dd>
-            <dd class="mt-0.5 text-[11px] text-fg-faint" title="Liquid cash. In Torn, holding little cash is intentional and healthy — wallet cash is exposed to mugging, so most wealth lives in banks, stocks and items.">liquidity — low cash is normal</dd>
-          </div>
+          <KpiCard
+            label={`${period} true income`}
+            value={formatMoneyCompact(snap.financial.trueIncome)}
+            tone="positive"
+            title="Earned or received-for-good money — raises economic value directly. Asset sales are NOT income (they are conversion)."
+          >
+            {#snippet delta()}
+              <DeltaChip comparison={snap.compare?.money.trueIncome} format="money" baselineLabel={snap.compare?.baselineWindow?.label} />
+            {/snippet}
+          </KpiCard>
+          <KpiCard
+            label={`${period} true costs`}
+            value={formatMoneyCompact(snap.financial.trueExpense)}
+            tone="negative"
+            title="Value consumed or lost for good. Asset purchases are NOT costs — the value is still owned in another form."
+          >
+            {#snippet delta()}
+              <DeltaChip comparison={snap.compare?.money.trueExpense} format="money" baselineLabel={snap.compare?.baselineWindow?.label} />
+            {/snippet}
+          </KpiCard>
+          <KpiCard
+            label={`${period} asset movement`}
+            valueSize="md"
+            value={`${formatMoneyCompact(snap.financial.assetPurchases)} in · ${formatMoneyCompact(snap.financial.assetSales)} back`}
+            title="Cash spent acquiring assets you still own, and cash received selling them — a change of form in both directions; neutral, not P&amp;L."
+          />
         {/if}
-      </dl>
+
+        <KpiCard
+          label="Cash on hand"
+          value={formatKpiValue(snap.cash)}
+          confidence={snap.confidence?.networth}
+          title="Liquid cash. In Torn, holding little cash is intentional and healthy — wallet cash is exposed to mugging, so most wealth lives in banks, stocks and items."
+        >
+          {#snippet sub()}liquidity — low cash is normal{/snippet}
+        </KpiCard>
+      </StatStrip>
     </section>
 
     <!-- ══ ZONE C · ANALYTICS — trends and history, below the cockpit ══ -->
     <div class="flex flex-col gap-8">
     <!-- ── Net-worth trend: the chart + the hedged narrative ── -->
     <section class="section-rule" aria-label="Net worth trend" style="order: {order.networth};">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <h2 class="section-label">Net worth trend</h2>
-        <a href="/money" class="text-link shrink-0 text-xs font-medium">Full economy →</a>
-      </div>
+      <SectionHeader title="Net worth trend" href="/money" linkLabel="Full economy →" />
 
-      <div class="mt-3">
+      <Panel flush class="mt-3">
         {#if networthBlocked}
           <StateMessage state="permission" compact title={networthBlocked.title} hint={networthBlocked.hint} />
         {:else if !networthOption}
@@ -549,9 +578,9 @@
             Snapshots appear as the worker runs — no net-worth history in this range yet.
           </div>
         {:else}
-          <Chart option={networthOption} height={260} />
+          <Chart option={networthOption} height={280} />
         {/if}
-      </div>
+      </Panel>
 
       {#if wealthStory?.headline}
         <p class="mt-3 text-[13px] leading-relaxed text-fg-muted" title="Derived from classified money events (earned vs asset conversion) — hedged on purpose; the exact split lives in the Economy reconciliation.">
@@ -567,16 +596,12 @@
 
     <!-- ── Today story: the day as a signed ledger ── -->
     <section class="section-rule" aria-label="Today's story" style="order: {order.today};">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 class="section-label">Today — {todayHeading}</h2>
-          {#if todaySummary?.ongoingDay}<span class="chip chip-warning !py-0 !text-[9px]">day in progress</span>{/if}
-          {#if todaySummary}
-            <ConfidenceBadge meta={todaySummary.overallConfidence} tooltip={confidenceTitle(todaySummary.overallConfidence)} />
-          {/if}
-        </div>
-        <a href="/today" class="text-link shrink-0 text-xs font-medium">The full day →</a>
-      </div>
+      <SectionHeader title={`Today — ${todayHeading}`} href="/today" linkLabel="The full day →">
+        {#if todaySummary?.ongoingDay}<span class="chip chip-warning chip-xs">day in progress</span>{/if}
+        {#if todaySummary}
+          <ConfidenceBadge meta={todaySummary.overallConfidence} tooltip={confidenceTitle(todaySummary.overallConfidence)} />
+        {/if}
+      </SectionHeader>
 
       {#if !todaySummary}
         <p class="mt-4 text-[13px] text-fg-faint">The day's recap appears after the first sync — see <a href="/sync" class="text-link">Sync status</a>.</p>
@@ -677,10 +702,7 @@
     {#if decisionsData && decisionsData.signals.length > 0 && decisionsData.prefs.enabled}
       <!-- ── Decision strip: what deserves attention? (max N per prefs) ── -->
       <section class="section-rule" aria-label="Decision signals" style="order: {order.activity + 0.5};">
-        <div class="flex items-baseline justify-between gap-3">
-          <h2 class="section-label">What deserves attention</h2>
-          <a href="/insights" class="text-link shrink-0 text-xs font-medium">All signals →</a>
-        </div>
+        <SectionHeader title="What deserves attention" href="/insights" linkLabel="All signals →" />
         <div class="mt-3 grid gap-3 lg:grid-cols-3">
           {#each decisionsData.signals.filter((sg) => decisionsData!.overviewSignals.includes(sg.id)) as signal (signal.id)}
             <SignalCard signal={signal} isNew={signal.isNew} compact />
@@ -690,10 +712,7 @@
     {/if}
 
     <section class="section-rule" aria-label="Recent activity" style="order: {order.activity};">
-      <div class="flex items-baseline justify-between gap-3">
-        <h2 class="section-label">Recent activity</h2>
-        <a href="/timeline" class="text-link shrink-0 text-xs font-medium">The ledger →</a>
-      </div>
+      <SectionHeader title="Recent activity" href="/timeline" linkLabel="The ledger →" />
       {#if logsBlocked}
         <p class="mt-4 text-[13px] text-warning">{logsBlocked.title} — {logsBlocked.hint}</p>
       {:else if data.recentTimeline.length === 0}
@@ -721,7 +740,7 @@
 
     <!-- ── Beyond money: quiet linked rows ── -->
     <section class="section-rule" aria-label="Beyond money" style="order: {order.beyond};">
-      <h2 class="section-label">Beyond the wallet</h2>
+      <SectionHeader title="Beyond the wallet" />
       <div class="mt-3 grid grid-cols-1 gap-x-12 md:grid-cols-2">
         <!-- Crimes -->
         <a href="/crimes" class="group flex items-baseline justify-between gap-4 border-b border-border/60 py-3 transition-colors hover:bg-surface/40">

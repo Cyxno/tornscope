@@ -52,8 +52,10 @@ describe("economy simple view", () => {
   });
 
   it("demotes wallet turnover to a cash-details disclosure with the Torn explanation", () => {
-    expect(simple).toContain('data-testid="cash-details"');
-    expect(simple).toContain("Cash details — wallet turnover &amp; reconciliation");
+    // 2.12 P1: the disclosure is the shared Disclosure component; the
+    // testid passes through its testId prop (rendered as data-testid).
+    expect(simple).toContain('testId="cash-details"');
+    expect(simple).toContain("Cash details — wallet turnover & reconciliation");
     // The Torn-specific wallet explanation must be present.
     expect(simple).toContain("players store money in banks, stocks and items");
   });
@@ -73,7 +75,10 @@ describe("economy advanced view", () => {
   });
 
   it("carries the Simple/Advanced toggle and renders the simple component in simple mode", () => {
-    expect(money).toContain("aria-label=\"Presentation mode\"");
+    // 2.12 P1: the mode pill is the shared SegmentedControl (ariaLabel prop
+    // renders aria-label="Presentation mode" on the group).
+    expect(money).toContain('ariaLabel="Presentation mode"');
+    expect(money).toContain("<SegmentedControl");
     expect(money).toContain("EconomySimple");
     expect(money).toContain('prefs.mode === "simple"');
   });
@@ -83,29 +88,34 @@ describe("overview hierarchy", () => {
   it("Simple strip is a dashboard: training outcome + liquidity, no accounting heroes", () => {
     // V1.0 hierarchy pass: accounting perspectives live in Economy; the
     // financial-semantics pass demoted cash-on-hand to liquidity context.
-    const stripStart = overview.indexOf('<dl class="mt-5 grid');
-    const stripEnd = overview.indexOf("</dl>", stripStart);
+    // 2.12: the strip is a KpiCard row (StatStrip), not a <dl> — same
+    // hierarchy contract, new container. Cash on hand is now a shared card
+    // after the mode branch, so its assertions scope to the whole strip.
+    const stripStart = overview.indexOf("<StatStrip");
+    const stripEnd = overview.indexOf("</StatStrip>", stripStart);
     const strip = overview.slice(stripStart, stripEnd);
-    const simpleSlice = strip.slice(strip.indexOf('prefs.mode === "simple"'), strip.indexOf('{:else}'));
+    const modeIdx = strip.indexOf('{#if prefs.mode === "simple"}');
+    const simpleSlice = strip.slice(modeIdx, strip.indexOf('{:else}', modeIdx));
     expect(simpleSlice).toContain("Battlestats today");
     expect(simpleSlice).toContain("Training today");
-    expect(simpleSlice).toContain("Cash on hand");
-    expect(simpleSlice).toContain("liquidity"); // low cash framed as normal
+    expect(strip).toContain("Cash on hand");
+    expect(strip).toContain("liquidity"); // low cash framed as normal
     expect(simpleSlice).not.toContain("economic effect");
     expect(simpleSlice).not.toContain("true income");
     expect(simpleSlice).not.toContain("wallet inflow");
   });
 
   it("Advanced strip is wealth-first: economic result colored, conversion neutral, wallet demoted", () => {
-    const stripStart = overview.indexOf('<dl class="mt-5 grid');
-    const stripEnd = overview.indexOf("</dl>", stripStart);
+    const stripStart = overview.indexOf("<StatStrip");
+    const stripEnd = overview.indexOf("</StatStrip>", stripStart);
     const strip = overview.slice(stripStart, stripEnd);
-    const advancedSlice = strip.slice(strip.indexOf("{:else}"), stripEnd);
-    // ECONOMIC: true income/costs keep red/green.
+    const modeIdx = strip.indexOf('{#if prefs.mode === "simple"}');
+    const advancedSlice = strip.slice(strip.indexOf("{:else}", modeIdx), stripEnd);
+    // ECONOMIC: true income/costs keep red/green (KpiCard tone, was text-* classes).
     expect(advancedSlice).toContain("true income");
-    expect(advancedSlice).toContain("text-positive");
+    expect(advancedSlice).toContain('tone="positive"');
     expect(advancedSlice).toContain("true costs");
-    expect(advancedSlice).toContain("text-negative");
+    expect(advancedSlice).toContain('tone="negative"');
     // CONVERSION: asset movement is one neutral cell.
     expect(advancedSlice).toContain("asset movement");
     expect(advancedSlice).toContain("neutral, not P&amp;L"); // kept in the dt title

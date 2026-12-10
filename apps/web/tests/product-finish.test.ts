@@ -167,8 +167,9 @@ describe("PF-010: Economy range/lens state lives in the URL", () => {
 
 describe("PF-017: stale routes redirect instead of rendering ComingSoon", () => {
   it.each([
-    ["routes/faction/ranked-wars/+page.ts", "/faction"],
-    ["routes/faction/organized-crimes/+page.ts", "/faction"],
+    // 2.12 P2: redirects land on the faction tab deep link (?tab= sync).
+    ["routes/faction/ranked-wars/+page.ts", "/faction?tab=wars"],
+    ["routes/faction/organized-crimes/+page.ts", "/faction?tab=oc"],
   ])("%s forwards to %s", (file, target) => {
     const src = read(file);
     expect(src).toContain("redirect(308");

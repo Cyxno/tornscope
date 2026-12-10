@@ -13,6 +13,8 @@
   import WalletEquation from "./WalletEquation.svelte";
   import DeltaChip from "./DeltaChip.svelte";
   import StateMessage from "./StateMessage.svelte";
+  import KpiCard from "./KpiCard.svelte";
+  import Panel from "./Panel.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -63,7 +65,7 @@
       <h2 class="section-label !text-[15px]">{summary.label}</h2>
       <span class="flex items-center gap-2">
         {#if summary.ongoingWeek}
-          <span class="chip chip-warning !py-0 !text-[9px]">week in progress</span>
+          <span class="chip chip-warning chip-xs">week in progress</span>
         {/if}
         <ConfidenceBadge meta={summary.overallConfidence} tooltip={confidenceTitle(summary.overallConfidence)} />
       </span>
@@ -71,7 +73,7 @@
 
     <!-- Net worth: official snapshot delta, never labeled profit. -->
     <div class="rounded-card border border-border bg-surface px-5 py-4 shadow-panel">
-      <p class="text-[11px] font-medium uppercase tracking-[0.12em] text-fg-faint">Net worth change</p>
+      <p class="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-faint">Net worth change</p>
       <p class="tnum mt-1 text-[26px] font-semibold leading-tight {summary.netWorth.delta === null ? 'text-fg' : summary.netWorth.delta >= 0 ? 'text-positive' : 'text-negative'}">
         {summary.netWorth.coverage === "none" || summary.netWorth.delta === null ? "Insufficient history" : formatSignedMoneyCompact(summary.netWorth.delta)}
       </p>
@@ -88,38 +90,26 @@
     </div>
 
     <!-- Lenses + activity rows (same fields as the Daily Summary). -->
-    <div class="grid gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-      <div class="bg-surface p-4">
-        <p class="text-[11px] font-medium text-fg-faint">True income</p>
-        <p class="tnum mt-1 text-lg font-semibold text-positive">{formatKpiValue(summary.economicEffect.trueIncome, formatMoneyCompact)}</p>
-        <DeltaChip comparison={summary.compare?.money.trueIncome} format="money" {baselineLabel} />
-      </div>
-      <div class="bg-surface p-4">
-        <p class="text-[11px] font-medium text-fg-faint">True expenses</p>
-        <p class="tnum mt-1 text-lg font-semibold text-negative">{formatKpiValue(summary.economicEffect.trueExpense, formatMoneyCompact)}</p>
-        <DeltaChip comparison={summary.compare?.money.trueExpense} format="money" {baselineLabel} />
-      </div>
-      <div class="bg-surface p-4">
-        <p class="text-[11px] font-medium text-fg-faint">Travel (estimated)</p>
-        <p class="tnum mt-1 text-lg font-semibold text-fg">{formatKpiValue(summary.travel.estimatedProfit, formatSignedMoneyCompact)}</p>
-        <p class="mt-0.5 text-[11px] text-fg-faint">{summary.travel.trips} trip{summary.travel.trips === 1 ? "" : "s"}</p>
-      </div>
-      <div class="bg-surface p-4">
-        <p class="text-[11px] font-medium text-fg-faint">Battlestat gain</p>
-        <p class="tnum mt-1 text-lg font-semibold text-fg">
-          {summary.progression?.battlestatGain.value !== null ? formatSignedNumberCompact(summary.progression?.battlestatGain.value) : "—"}
-        </p>
-        <p class="mt-0.5 text-[11px] text-fg-faint">
-          {summary.progression?.sessions ?? 0} training session{(summary.progression?.sessions ?? 0) === 1 ? "" : "s"}
-          {#if summary.progression?.gymGain?.value !== null} · gym {formatSignedNumberCompact(summary.progression?.gymGain?.value)}{/if}
-        </p>
-      </div>
+    <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-4">
+      <KpiCard flat label="True income" valueSize="md" tone="positive" value={formatKpiValue(summary.economicEffect.trueIncome, formatMoneyCompact)}>
+        {#snippet delta()}<DeltaChip comparison={summary?.compare?.money.trueIncome} format="money" {baselineLabel} />{/snippet}
+      </KpiCard>
+      <KpiCard flat label="True expenses" valueSize="md" tone="negative" value={formatKpiValue(summary.economicEffect.trueExpense, formatMoneyCompact)}>
+        {#snippet delta()}<DeltaChip comparison={summary?.compare?.money.trueExpense} format="money" {baselineLabel} />{/snippet}
+      </KpiCard>
+      <KpiCard flat label="Travel (estimated)" valueSize="md" value={formatKpiValue(summary.travel.estimatedProfit, formatSignedMoneyCompact)} sub={`${summary.travel.trips} trip${summary.travel.trips === 1 ? "" : "s"}`} />
+      <KpiCard
+        flat
+        label="Battlestat gain"
+        valueSize="md"
+        value={summary.progression?.battlestatGain.value !== null ? formatSignedNumberCompact(summary.progression?.battlestatGain.value) : "—"}
+        sub={`${summary.progression?.sessions ?? 0} training session${(summary.progression?.sessions ?? 0) === 1 ? "" : "s"}${summary.progression?.gymGain?.value !== null ? ` · gym ${formatSignedNumberCompact(summary.progression?.gymGain?.value)}` : ""}`}
+      />
     </div>
 
     <div class="grid gap-5 md:grid-cols-2">
-      <div class="rounded-tile border border-border bg-surface px-4 py-3 shadow-panel">
-        <h3 class="section-label">Highlights</h3>
-        <ul class="mt-2 space-y-1.5 text-[13px]">
+      <Panel title="Highlights">
+        <ul class="space-y-1.5 text-[13px]">
           {#each summary.highlights as h (h.kind + h.label + (h.occurredAt ?? ""))}
             <li class="flex items-baseline justify-between gap-3">
               <span class="text-fg">{h.label}</span>
@@ -129,10 +119,9 @@
             </li>
           {/each}
         </ul>
-      </div>
-      <div class="rounded-tile border border-border bg-surface px-4 py-3 shadow-panel">
-        <h3 class="section-label">Activity</h3>
-        <dl class="mt-2 space-y-1.5 text-[13px]">
+      </Panel>
+      <Panel title="Activity">
+        <dl class="space-y-1.5 text-[13px]">
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-fg-muted">Drug uses</dt>
             <dd class="tnum text-fg">{summary.drugs.uses} <span class="text-fg-faint">· {summary.drugs.xanax.consumed} Xanax{#if summary.drugs.xanax.estimatedValue !== null} · {formatNumberCompact(summary.drugs.xanax.estimatedValue)} est.{/if}</span></dd>
@@ -149,7 +138,7 @@
         <p class="mt-3 text-[11px] text-fg-faint">
           Generated {td.displayDateTime(summary.generatedAt)} · Torn-UTC week · estimates use current catalog prices where Torn records no value.
         </p>
-      </div>
+      </Panel>
     </div>
   </section>
 {/if}

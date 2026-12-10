@@ -5,6 +5,9 @@
   import { activities as activitiesApi, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -61,50 +64,22 @@
   {:else if error}
     <StateMessage state="error" title="Could not load hunting analytics" hint={error} action={{ label: "Retry", run: () => (reloadToken += 1) }} />
   {:else if data}
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-5 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Sessions</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.hunts}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Cash earned</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.cashEarned !== null ? formatMoneyCompact(data.cashEarned) : "—"}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Bait spent</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.cashSpent !== null ? formatMoneyCompact(data.cashSpent) : "—"}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Net cash</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.netCash.value === null ? 'text-fg-faint' : data.netCash.value >= 0 ? 'text-positive' : 'text-negative'}">{data.netCash.value !== null ? formatSignedMoneyCompact(data.netCash.value) : "—"}</dd>
-        <dd class="mt-0.5"><span class="text-[11px] text-fg-faint">exact</span></dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Net per session</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.valuePerHunt !== null ? formatSignedMoneyCompact(data.valuePerHunt) : "—"}</dd>
-      </div>
-    </dl>
+    <StatStrip cols={5}>
+      <KpiCard label="Sessions" value={String(data.hunts)} />
+      <KpiCard label="Cash earned" value={data.cashEarned !== null ? formatMoneyCompact(data.cashEarned) : "—"} />
+      <KpiCard label="Bait spent" value={data.cashSpent !== null ? formatMoneyCompact(data.cashSpent) : "—"} />
+      <KpiCard label="Net cash" tone={data.netCash.value === null ? "neutral" : data.netCash.value >= 0 ? "positive" : "negative"} value={data.netCash.value !== null ? formatSignedMoneyCompact(data.netCash.value) : "—"} sub="exact" />
+      <KpiCard label="Net per session" value={data.valuePerHunt !== null ? formatSignedMoneyCompact(data.valuePerHunt) : "—"} />
+    </StatStrip>
 
     <section class="section-rule" aria-label="Hunting skill">
-      <h2 class="section-label">Hunting skill</h2>
-      <div class="mt-3 flex flex-wrap gap-x-10 gap-y-4">
-        <div>
-          <p class="text-[11px] font-medium text-fg-faint">Latest recorded skill</p>
-          <p class="tnum mt-1 text-[18px] font-semibold text-fg">{data.skill.current !== null ? data.skill.current.toFixed(4) : "—"}</p>
-        </div>
-        <div>
-          <p class="text-[11px] font-medium text-fg-faint">Gain since first session</p>
-          <p class="tnum mt-1 text-[18px] font-semibold text-fg">{#if data.skill.firstSeen !== null && data.skill.current !== null}{(data.skill.current - data.skill.firstSeen).toFixed(4)}{:else}—{/if}</p>
-        </div>
-        <div>
-          <p class="text-[11px] font-medium text-fg-faint">Sum of logged gains</p>
-          <p class="tnum mt-1 text-[18px] font-semibold text-fg">{data.skill.totalGain !== null ? `+${data.skill.totalGain.toFixed(4)}` : "—"}</p>
-        </div>
-        <div>
-          <p class="text-[11px] font-medium text-fg-faint">Skill level-ups</p>
-          <p class="tnum mt-1 text-[18px] font-semibold text-fg">{data.skill.levelUps}</p>
-        </div>
-      </div>
+      <SectionHeader title="Hunting skill" />
+      <StatStrip class="mt-3">
+        <KpiCard flat label="Latest recorded skill" valueSize="md" value={data.skill.current !== null ? data.skill.current.toFixed(4) : "—"} />
+        <KpiCard flat label="Gain since first session" valueSize="md" value={data.skill.firstSeen !== null && data.skill.current !== null ? (data.skill.current - data.skill.firstSeen).toFixed(4) : "—"} />
+        <KpiCard flat label="Sum of logged gains" valueSize="md" value={data.skill.totalGain !== null ? `+${data.skill.totalGain.toFixed(4)}` : "—"} />
+        <KpiCard flat label="Skill level-ups" valueSize="md" value={String(data.skill.levelUps)} />
+      </StatStrip>
       <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
         Skill values are exact strings from Torn's hunting logs. Hunting cash is semantic-only: Torn emits no money logs for prey sales, so these amounts appear here and nowhere else in TornScope — never double counted.
       </p>
@@ -118,7 +93,7 @@
       />
     {:else}
       <section class="section-rule" aria-label="Session types">
-        <h2 class="section-label">By session type</h2>
+        <SectionHeader title="By session type" />
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -152,15 +127,15 @@
 
       {#if data.recent.length > 0}
         <section class="section-rule" aria-label="Recent sessions">
-          <h2 class="section-label">Recent sessions</h2>
+          <SectionHeader title="Recent sessions" />
           <div class="mt-3 overflow-x-auto">
             <table class="tsv-table">
               <thead>
                 <tr>
                   <th>When</th>
-                  <th class="hidden md:table-cell">Type</th>
+                  <th class="">Type</th>
                   <th class="text-right">Earned</th>
-                  <th class="hidden md:table-cell text-right">Skill</th>
+                  <th class="text-right">Skill</th>
                   <th class="text-right">Net</th>
                 </tr>
               </thead>
@@ -168,9 +143,9 @@
                 {#each data.recent as r (r.occurredAt)}
                   <tr>
                     <td class="tnum text-fg-muted">{td.displayDate(r.occurredAt)}</td>
-                    <td class="hidden md:table-cell text-fg-muted">{r.subtype ? sessionLabel(r.subtype) : "—"}</td>
+                    <td class=" text-fg-muted">{r.subtype ? sessionLabel(r.subtype) : "—"}</td>
                     <td class="tnum text-right text-fg-muted">{r.cashEarned !== null ? formatMoneyCompact(r.cashEarned) : "—"}</td>
-                    <td class="hidden md:table-cell tnum text-right text-fg-faint">
+                    <td class="tnum text-right text-fg-faint">
                       {#if r.skillLevel !== null}{r.skillLevel.toFixed(3)}{#if r.skillGain !== null}<span class="text-positive"> +{r.skillGain.toFixed(4)}</span>{/if}{:else}—{/if}
                     </td>
                     <td class="tnum text-right font-semibold {r.net === null ? 'text-fg-faint' : r.net >= 0 ? 'text-positive' : 'text-negative'}">{r.net !== null ? formatSignedMoneyCompact(r.net) : "—"}</td>

@@ -5,6 +5,9 @@
   import { activities as activitiesApi, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -57,39 +60,23 @@
   {:else if error}
     <StateMessage state="error" title="Could not load rewards analytics" hint={error} action={{ label: "Retry", run: () => (reloadToken += 1) }} />
   {:else if data}
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-3 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Openings</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.openings}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Container types</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.containerTypes}</dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Exact cash rewards from openings whose payloads carry money">Cash received</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.cashReceived !== null ? formatMoneyCompact(data.cashReceived) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">exact</dd>
-      </div>
-    </dl>
+    <StatStrip cols={3}>
+      <KpiCard label="Openings" value={String(data.openings)} />
+      <KpiCard label="Container types" value={String(data.containerTypes)} />
+      <KpiCard label="Cash received" title="Exact cash rewards from openings whose payloads carry money" value={data.cashReceived !== null ? formatMoneyCompact(data.cashReceived) : "—"} sub="exact" />
+    </StatStrip>
 
-    <dl class="grid grid-cols-1 gap-y-5 md:grid-cols-3 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Opened items valued at current catalog market prices — not the historical price">Input value (est.)</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.inputValueEstimate.value !== null ? formatMoneyCompact(data.inputValueEstimate.value) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">estimated — current market prices</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Reward items valued at current catalog market prices — not the historical price">Item rewards (est.)</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.itemValueEstimate.value !== null ? formatMoneyCompact(data.itemValueEstimate.value) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">estimated — current market prices</dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Exact cash plus estimated item rewards minus estimated input value">Estimated net</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.estimatedNet.value === null ? 'text-fg-faint' : data.estimatedNet.value >= 0 ? 'text-positive' : 'text-negative'}">{data.estimatedNet.value !== null ? formatSignedMoneyCompact(data.estimatedNet.value) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">{data.estimatedNet.provenance === 'partial-estimate' ? 'partial estimate — unpriced rewards excluded' : data.valuationCoverage === 'unpriced' ? 'unpriced' : 'mixed: exact cash, estimated items'}</dd>
-      </div>
-    </dl>
+    <StatStrip cols={3}>
+      <KpiCard label="Input value (est.)" title="Opened items valued at current catalog market prices — not the historical price" value={data.inputValueEstimate.value !== null ? formatMoneyCompact(data.inputValueEstimate.value) : "—"} sub="estimated — current market prices" />
+      <KpiCard label="Item rewards (est.)" title="Reward items valued at current catalog market prices — not the historical price" value={data.itemValueEstimate.value !== null ? formatMoneyCompact(data.itemValueEstimate.value) : "—"} sub="estimated — current market prices" />
+      <KpiCard
+        label="Estimated net"
+        title="Exact cash plus estimated item rewards minus estimated input value"
+        tone={data.estimatedNet.value === null ? "neutral" : data.estimatedNet.value >= 0 ? "positive" : "negative"}
+        value={data.estimatedNet.value !== null ? formatSignedMoneyCompact(data.estimatedNet.value) : "—"}
+        sub={data.estimatedNet.provenance === 'partial-estimate' ? 'partial estimate — unpriced rewards excluded' : data.valuationCoverage === 'unpriced' ? 'unpriced' : 'mixed: exact cash, estimated items'}
+      />
+    </StatStrip>
 
       {#if data.openings === 0 && data.otherRewards.components.length === 0}
       <StateMessage
@@ -100,7 +87,7 @@
     {:else}
       {#if data.otherRewards.components.length > 0}
         <section class="section-rule" aria-label="Other rewards">
-          <h2 class="section-label">Other rewards — casino wheels &amp; specials</h2>
+          <SectionHeader title="Other rewards — casino wheels & specials" />
           <p class="mt-1 text-[12px] leading-relaxed text-fg-muted">
             Non-cash reward components from played activities outside the openings above — wheel prizes, job/company perks, stock benefits, subscription rewards. Quantities are exact; value only where the catalog prices the item.
           </p>
@@ -142,14 +129,14 @@
       {/if}
       {#if data.topItemRewards.length > 0}
         <section class="section-rule" aria-label="Reward distribution">
-          <h2 class="section-label">Reward distribution — top items</h2>
+          <SectionHeader title="Reward distribution — top items" />
           <div class="mt-3 overflow-x-auto">
             <table class="tsv-table">
               <thead>
                 <tr>
                   <th>Item</th>
                   <th class="text-right">Quantity</th>
-                  <th class="hidden md:table-cell text-right">Unit price (est.)</th>
+                  <th class="text-right">Unit price (est.)</th>
                   <th class="text-right">Value (est.)</th>
                 </tr>
               </thead>
@@ -158,7 +145,7 @@
                   <tr>
                     <td class="font-medium text-fg">{item.label ?? `Item #${item.itemId}`}</td>
                     <td class="tnum text-right text-fg-muted">{item.qty}</td>
-                    <td class="hidden md:table-cell tnum text-right text-fg-muted">{item.unitPriceEstimate !== null ? formatMoneyCompact(item.unitPriceEstimate) : "—"}</td>
+                    <td class="tnum text-right text-fg-muted">{item.unitPriceEstimate !== null ? formatMoneyCompact(item.unitPriceEstimate) : "—"}</td>
                     <td class="tnum text-right font-semibold text-fg">{item.valueEstimate !== null ? formatMoneyCompact(item.valueEstimate) : "—"}</td>
                   </tr>
                 {/each}
@@ -173,7 +160,7 @@
         </section>
       {/if}
       <section class="section-rule" aria-label="Openable types">
-        <h2 class="section-label">By container type</h2>
+        <SectionHeader title="By container type" />
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -181,7 +168,7 @@
                 <th>Container</th>
                 <th class="text-right">Opened</th>
                 <th class="text-right">Cash received</th>
-                <th class="hidden md:table-cell text-right">Last opened</th>
+                <th class="text-right">Last opened</th>
               </tr>
             </thead>
             <tbody>
@@ -190,7 +177,7 @@
                   <td class="font-medium text-fg">{t.label}</td>
                   <td class="tnum text-right text-fg-muted">{t.openings}</td>
                   <td class="tnum text-right text-fg-muted">{t.cashReward !== null ? formatMoneyCompact(t.cashReward) : "—"}</td>
-                  <td class="hidden md:table-cell tnum text-right text-fg-faint">{t.lastOpenedAt !== null ? td.displayDate(t.lastOpenedAt) : "—"}</td>
+                  <td class="tnum text-right text-fg-faint">{t.lastOpenedAt !== null ? td.displayDate(t.lastOpenedAt) : "—"}</td>
                 </tr>
               {/each}
             </tbody>

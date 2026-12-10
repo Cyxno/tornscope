@@ -10,7 +10,8 @@
    * - unavailable: muted chip — pairs with "—" value rendering, never $0
    *
    * Deliberately tiny: it sits next to KPI labels without overwhelming the
-   * analytics pages, wraps safely on mobile and is reachable via focus.
+   * analytics pages and wraps safely on mobile. The visible label text is
+   * the accessible content; the title tooltip is supplemental only.
    */
   let {
     meta,
@@ -36,7 +37,7 @@
   <!-- The visible label ("Partial"/"Stale"/…) is the accessible text; the
        title tooltip is supplemental, matching ProvenanceBadge's convention. -->
   <span
-    class="chip {meta.confidence === 'unavailable' ? 'border-border bg-transparent !text-fg-faint' : styles[meta.confidence]} !px-1.5 !text-[9px] !font-semibold !uppercase !tracking-wide"
+    class="chip chip-xs font-semibold {meta.confidence === 'unavailable' ? 'border-border bg-transparent text-fg-faint' : styles[meta.confidence]}"
     title={tooltip ?? confidenceTitle(meta)}
   >
     {#if meta.confidence === "unavailable"}<span aria-hidden="true">—</span>{/if}

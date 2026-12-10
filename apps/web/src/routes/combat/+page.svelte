@@ -7,6 +7,10 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import CoverageBanner from "$lib/components/CoverageBanner.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
@@ -120,11 +124,9 @@
       />
     {:else}
     {#if summary.coverage.trackingSince !== null}
-      <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs text-fg-muted">
-        <span class="font-medium text-fg">Tracking since {td.displayDate(summary.coverage.trackingSince)}</span>
-        — combat events come from your Torn attacks record (kept permanently once stored). Mug cash is tracked in the Economy ledger
-        under the mugging category, never duplicated here.
-      </p>
+      <CoverageBanner since={summary.coverage.trackingSince}>
+        combat events come from your Torn attacks record (kept permanently once stored). Mug cash is tracked in the Economy ledger under the mugging category, never duplicated here.
+      </CoverageBanner>
     {/if}
 
     <!-- Outgoing vs incoming: two open directional columns, never merged -->
@@ -132,22 +134,22 @@
       <div class="grid grid-cols-1 gap-x-10 gap-y-7 lg:grid-cols-2 lg:divide-x lg:divide-border">
         <div class="min-w-0 lg:pr-10">
           <p class="section-label">Outgoing — attacks I initiated</p>
-          <dl class="mt-3 grid grid-cols-4 gap-x-2 gap-y-4">
+          <dl class="mt-3 grid grid-cols-2 gap-x-2 gap-y-4 min-[420px]:grid-cols-4">
             <div>
-              <dt class="order-2 text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">attacks</dt>
+              <dt class="order-2 text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">attacks</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-fg">{summary.attacksMade}</dd>
             </div>
             <div>
-              <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">wins</dt>
+              <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">wins</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-positive">{summary.outgoingWins}</dd>
             </div>
             <div>
-              <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">losses</dt>
+              <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">losses</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-negative">{summary.outgoingLosses}</dd>
             </div>
             {#if summary.mugsMade > 0}
               <div>
-                <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">mugs</dt>
+                <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">mugs</dt>
                 <dd class="tnum text-[26px] font-semibold leading-none text-fg">{summary.mugsMade}</dd>
               </div>
             {/if}
@@ -155,22 +157,22 @@
         </div>
         <div class="min-w-0 lg:pl-10">
           <p class="section-label">Incoming — attacks against me</p>
-          <dl class="mt-3 grid grid-cols-4 gap-x-2 gap-y-4">
+          <dl class="mt-3 grid grid-cols-2 gap-x-2 gap-y-4 min-[420px]:grid-cols-4">
             <div>
-              <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">attacks</dt>
+              <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">attacks</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-fg">{summary.attacksReceived}</dd>
             </div>
             <div>
-              <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">defended</dt>
+              <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">defended</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-positive">{summary.incomingDefended}</dd>
             </div>
             <div>
-              <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">lost</dt>
+              <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">lost</dt>
               <dd class="tnum text-[26px] font-semibold leading-none text-negative">{summary.incomingLost}</dd>
             </div>
             {#if summary.mugsReceived > 0}
               <div>
-                <dt class="text-[10.5px] font-medium uppercase tracking-[0.13em] text-fg-faint">mugged</dt>
+                <dt class="text-[10.5px] font-medium uppercase tracking-[0.14em] text-fg-faint">mugged</dt>
                 <dd class="tnum text-[26px] font-semibold leading-none text-fg">{summary.mugsReceived}</dd>
               </div>
             {/if}
@@ -178,28 +180,12 @@
         </div>
       </div>
 
-      <dl class="mt-8 grid grid-cols-2 gap-y-5 border-t border-border pt-5 md:grid-cols-4 md:divide-x md:divide-border">
-        <div class="md:pr-5">
-          <dt class="text-[11px] font-medium text-fg-faint">{period} attacks made</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-accent">{summary.attacksMade}</dd>
-          <dd class="text-[11px] text-fg-faint">{summary.attacksReceived} received</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint">{period} wins (both directions)</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-positive">{summary.wins}</dd>
-          <dd class="text-[11px] text-fg-faint">{summary.winRate !== null ? `${Math.round(summary.winRate * 100)}% of decided` : ""}</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint">{period} hospitalizations</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{summary.hospitalizationsCaused}</dd>
-          <dd class="text-[11px] text-fg-faint">{summary.hospitalizationsReceived} received</dd>
-        </div>
-        <div class="md:pl-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Money mugged</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{formatKpiValue(summary.moneyMugged)}</dd>
-          <dd class="text-[11px] text-fg-faint">{summary.moneyLostToMugs.value !== null ? `${formatMoneyCompact(summary.moneyLostToMugs.value)} lost to mugs` : ""}</dd>
-        </div>
-      </dl>
+      <StatStrip class="mt-8 border-t border-border pt-5">
+        <KpiCard label={`${period} attacks made`} tone="accent" value={String(summary.attacksMade)} sub={`${summary.attacksReceived} received`} />
+        <KpiCard label={`${period} wins (both directions)`} tone="positive" value={String(summary.wins)} sub={summary.winRate !== null ? `${Math.round(summary.winRate * 100)}% of decided` : null} />
+        <KpiCard label={`${period} hospitalizations`} value={String(summary.hospitalizationsCaused)} sub={`${summary.hospitalizationsReceived} received`} />
+        <KpiCard label="Money mugged" value={formatKpiValue(summary.moneyMugged)} sub={summary.moneyLostToMugs.value !== null ? `${formatMoneyCompact(summary.moneyLostToMugs.value)} lost to mugs` : null} />
+      </StatStrip>
     </section>
 
     <section class="grid gap-6 lg:grid-cols-2">
@@ -220,10 +206,9 @@
     </section>
 
     {#if summary.respectGained !== null || summary.respectLost !== null}
-      <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs text-fg-muted">
-        <span class="font-medium text-fg">Respect ({period}):</span>
-        {summary.respectGained !== null ? `+${respect(summary.respectGained)} gained` : "gained —"} · {summary.respectLost !== null ? `${respect(summary.respectLost)} lost` : "lost —"} — exact, from Torn's attack records.
-      </p>
+      <Notice tone="info">
+        <span><span class="font-medium text-fg">Respect ({period}):</span> {summary.respectGained !== null ? `+${respect(summary.respectGained)} gained` : "gained —"} · {summary.respectLost !== null ? `${respect(summary.respectLost)} lost` : "lost —"} — exact, from Torn's attack records.</span>
+      </Notice>
     {/if}
 
     <Panel title="Opponents" caption="Most-encountered first — unknown attackers shown honestly" flush>
@@ -234,12 +219,12 @@
           <table class="tsv-table">
             <thead>
               <tr>
-                <th class="font-medium">Opponent</th>
-                <th class="text-right font-medium">Attacks</th>
-                <th class="text-right font-medium">Wins</th>
-                <th class="text-right font-medium">Losses</th>
-                <th class="text-right font-medium">Win rate</th>
-                <th class="text-right font-medium">Last encounter</th>
+                <th>Opponent</th>
+                <th class="text-right">Attacks</th>
+                <th class="text-right">Wins</th>
+                <th class="text-right">Losses</th>
+                <th class="text-right">Win rate</th>
+                <th class="text-right">Last encounter</th>
               </tr>
             </thead>
             <tbody>
@@ -267,11 +252,11 @@
           <table class="tsv-table">
             <thead>
               <tr>
-                <th class="font-medium">When</th>
-                <th class="font-medium">Event</th>
-                <th class="font-medium">Verb</th>
-                <th class="font-medium">Result</th>
-                <th class="text-right font-medium">Respect</th>
+                <th>When</th>
+                <th>Event</th>
+                <th>Verb</th>
+                <th>Result</th>
+                <th class="text-right">Respect</th>
               </tr>
             </thead>
             <tbody>

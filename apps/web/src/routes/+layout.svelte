@@ -14,6 +14,7 @@
   import { endpoints } from "$lib/api";
   import { env as publicEnv } from "$env/dynamic/public";
   import InstallHint from "$lib/components/InstallHint.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import { registerServiceWorker } from "$lib/pwa";
 
   initAppearance();
@@ -48,16 +49,20 @@
     }
   });
 
+  let demoError = $state<string | null>(null);
+
   async function exitDemo() {
     try {
+      demoError = null;
       await endpoints.setDemoView(false);
       await refreshMe();
       await goto("/");
     } catch (err) {
       // Leaving demo must not die silently (an unhandled rejection would keep
-      // the banner up with no feedback); surface why it failed.
+      // the banner up with no feedback); surface why it failed inline —
+      // the app's one native alert() is retired in 2.12.
       console.error("exitDemo failed", err);
-      alert(err instanceof Error ? err.message : "Could not leave demo view — try again.");
+      demoError = err instanceof Error ? err.message : "Could not leave demo view — try again.";
     }
   }
 </script>
@@ -72,22 +77,29 @@
 
     {#if me.data?.isDemo}
       <div class="border-b border-border bg-bg-raise">
-        <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2 text-xs sm:px-6">
-          <p class="flex min-w-0 items-center gap-2 text-fg-muted">
-            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"></span>
-            <span class="truncate">Demo mode — synthetic seed data, kept separate from any real player account.</span>
-          </p>
-          <button class="btn btn-sm shrink-0" onclick={() => void exitDemo()}>Exit demo</button>
+        <div class="mx-auto max-w-7xl px-4 py-2 sm:px-6">
+          <Notice tone="warning">
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
+            <span>Demo mode — synthetic seed data, kept separate from any real player account.</span>
+            {#snippet action()}
+              <button class="btn btn-sm shrink-0" onclick={() => void exitDemo()}>Exit demo</button>
+            {/snippet}
+          </Notice>
+          {#if demoError}
+            <Notice tone="error" class="mt-2" onDismiss={() => (demoError = null)}>{demoError}</Notice>
+          {/if}
         </div>
       </div>
     {/if}
 
     <main class="page-shell w-full flex-1">
       {#if me.loaded && me.error}
-        <div class="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-tile border border-negative/25 bg-negative/5 px-5 py-3">
-          <p class="text-[13px] text-negative">Could not reach the TornScope API: {me.error}</p>
-          <button class="btn btn-sm" onclick={() => void refreshMe()}>Retry</button>
-        </div>
+        <Notice tone="error" class="mb-8">
+          <span>Could not reach the TornScope API: {me.error}</span>
+          {#snippet action()}
+            <button class="btn btn-sm" onclick={() => void refreshMe()}>Retry</button>
+          {/snippet}
+        </Notice>
       {/if}
       {@render children()}
     </main>

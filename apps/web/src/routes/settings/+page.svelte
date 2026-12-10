@@ -10,6 +10,9 @@
   import Panel from "$lib/components/Panel.svelte";
 import NotificationsSettings from "$lib/components/NotificationsSettings.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import LensSwitcher from "$lib/components/LensSwitcher.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import AppearanceTab from "$lib/components/settings/AppearanceTab.svelte";
   import { prefs, setDashboardMode, DASHBOARD_MODES, setFocusArea, FOCUS_AREAS } from "$lib/state.svelte";
   import { timeDisplay, setTimeDisplay, currentZoneLabel } from "$lib/time-display.svelte.js";
@@ -316,24 +319,13 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
 
   <!-- Tab rail: horizontally scrollable on phones, segmented on wider screens -->
   <nav aria-label="Settings sections" class="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0">
-    <div class="flex gap-1 rounded-full border border-border bg-surface p-1 md:w-fit" role="tablist">
-      {#each TABS as t (t.id)}
-        <button
-          role="tab"
-          aria-selected={activeTab === t.id}
-          class="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all {activeTab === t.id ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-          onclick={() => switchTab(t.id)}
-        >
-          {t.label}
-        </button>
-      {/each}
-    </div>
+    <LensSwitcher tabs={TABS} active={activeTab} onselect={(id) => switchTab(id as TabId)} label="Settings sections" idPrefix="settings" controls={false} />
   </nav>
 
   {#if message}
-    <div class="rounded-tile border px-4 py-2.5 text-[13px] {message.tone === 'ok' ? 'border-positive/25 bg-positive/5 text-positive' : message.tone === 'warn' ? 'border-warning/25 bg-warning/5 text-warning' : 'border-negative/25 bg-negative/5 text-negative'}">
-      {message.text}
-    </div>
+    <Notice tone={message.tone === "ok" ? "success" : message.tone === "warn" ? "warning" : "error"}>
+      <span>{message.text}</span>
+    </Notice>
   {/if}
 
   {#if activeTab === "general"}
@@ -358,37 +350,26 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
       </dl>
     </Panel>
     <Panel title="Default date range" caption="The range analytics pages open with">
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Default date range">
-        {#each DEFAULT_RANGES as r (r.value)}
-          <button
-            class="chip cursor-pointer {defaultRange === r.value ? 'chip-accent font-semibold' : 'chip-quiet'}"
-            aria-pressed={defaultRange === r.value}
-            onclick={() => setDefaultRange(r.value)}
-          >
-            {r.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={DEFAULT_RANGES.map((r) => ({ value: r.value, label: r.label }))}
+        value={defaultRange}
+        onchange={(v) => setDefaultRange(v as DefaultRange)}
+        ariaLabel="Default date range"
+        class="flex-wrap"
+      />
       <p class="mt-3 text-[11px] text-fg-faint">Stored in this browser. Pages remember their own range changes as you use them.</p>
     </Panel>
 
     <Panel title="Time display" caption="Which timezone event times show in">
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Time display">
-        <button
-          class="chip cursor-pointer {timeDisplay.mode === 'local' ? 'chip-accent font-semibold' : 'chip-quiet'}"
-          aria-pressed={timeDisplay.mode === "local"}
-          onclick={() => setTimeDisplay("local")}
-        >
-          Local time
-        </button>
-        <button
-          class="chip cursor-pointer {timeDisplay.mode === 'torn' ? 'chip-accent font-semibold' : 'chip-quiet'}"
-          aria-pressed={timeDisplay.mode === "torn"}
-          onclick={() => setTimeDisplay("torn")}
-        >
-          Torn time (UTC)
-        </button>
-      </div>
+      <SegmentedControl
+        options={[
+          { value: "local", label: "Local time" },
+          { value: "torn", label: "Torn time (UTC)" },
+        ]}
+        value={timeDisplay.mode}
+        onchange={(v) => setTimeDisplay(v as "local" | "torn")}
+        ariaLabel="Time display"
+      />
       <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
         Currently showing {currentZoneLabel()}. Local follows this device's timezone and handles daylight-saving changes per
         event. Display only — it never changes how analytics are grouped: the Today page follows your profile timezone, while
@@ -397,17 +378,12 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     </Panel>
 
     <Panel title="Presentation" caption="How much detail analytics pages lead with">
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Presentation mode">
-        {#each DASHBOARD_MODES as m (m.value)}
-          <button
-            class="chip cursor-pointer {prefs.mode === m.value ? 'chip-accent font-semibold' : 'chip-quiet'}"
-            aria-pressed={prefs.mode === m.value}
-            onclick={() => setDashboardMode(m.value)}
-          >
-            {m.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={DASHBOARD_MODES.map((m) => ({ value: m.value, label: m.label }))}
+        value={prefs.mode}
+        onchange={(v) => setDashboardMode(v as (typeof DASHBOARD_MODES)[number]["value"])}
+        ariaLabel="Presentation mode"
+      />
       <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
         <span class="font-medium text-fg-muted">Simple</span> answers "what happened?" first — wealth result, biggest shifts, real
         gains and costs. <span class="font-medium text-fg-muted">Advanced</span> keeps the full analytics surface with every table,
@@ -416,18 +392,13 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     </Panel>
 
     <Panel title="Focus" caption="What you mainly use TornScope for — reorders Overview prominence">
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Focus area">
-        {#each FOCUS_AREAS as f (f.value)}
-          <button
-            class="chip cursor-pointer {prefs.focus === f.value ? 'chip-accent font-semibold' : 'chip-quiet'}"
-            aria-pressed={prefs.focus === f.value}
-            title={f.hint}
-            onclick={() => setFocusArea(f.value)}
-          >
-            {f.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={FOCUS_AREAS.map((f) => ({ value: f.value, label: f.label, title: f.hint }))}
+        value={prefs.focus}
+        onchange={(v) => setFocusArea(v as (typeof FOCUS_AREAS)[number]["value"])}
+        ariaLabel="Focus area"
+        class="flex-wrap"
+      />
       <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
         Personalization, not permissions: every page and section stays available, this only changes what Overview shows first.
         Stored in this browser; "Everything" is the default.
@@ -590,7 +561,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
             bind:value={newKey}
             placeholder="Paste your Torn API key"
             autocomplete="off"
-            class="input min-w-0 flex-1 font-mono !h-10 placeholder:font-sans"
+            class="input min-w-0 flex-1 font-mono placeholder:font-sans"
           />
           <button class="btn btn-primary" disabled={validatingReplace || saving || newKey.trim().length < 10} onclick={() => void previewSave()}>
             {validatingReplace ? "Validating…" : "Validate"}
@@ -605,7 +576,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
               The two histories are never merged.
             </p>
             <div class="mt-3 flex flex-wrap gap-2.5">
-              <button class="btn btn-sm !border-warning/40 text-warning hover:bg-warning/10 hover:text-warning" onclick={() => void confirmSave(true)}>
+              <button class="btn btn-sm btn-warning" onclick={() => void confirmSave(true)}>
                 Start new profile/data context
               </button>
               <button class="btn btn-sm" onclick={() => (identityConflict = null)}>
@@ -715,9 +686,10 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   </Panel>
 
   <!-- ── Danger zone: destructive account actions, clearly separated ── -->
-  <section aria-labelledby="danger-zone" class="rounded-card border border-negative/30 bg-negative/5 p-5">
-    <h2 id="danger-zone" class="section-label !text-negative">Danger zone</h2>
-      <Panel title="Delete this TornScope profile" caption="Destructive and irreversible — different from disconnecting">
+  <section aria-labelledby="danger-zone" class="rounded-card border border-negative/30 bg-negative/5 p-5 sm:p-6">
+    <h2 id="danger-zone" class="section-label text-negative">Danger zone</h2>
+    <h3 class="mt-4 text-[13px] font-semibold tracking-tight text-fg">Delete this TornScope profile</h3>
+    <p class="mt-0.5 max-w-2xl text-xs leading-relaxed text-fg-muted">Destructive and irreversible — different from disconnecting</p>
     <p class="max-w-2xl text-[13px] leading-relaxed text-fg-muted">
       Removes the TornScope profile linked to this browser: the encrypted API key, sync state, settings and all personal
       analytics collected for it. Other profiles are never affected. Other browsers linked to the same profile must
@@ -725,7 +697,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     </p>
     <div class="mt-4 flex items-center gap-3">
       <button
-        class="btn btn-sm {deletingProfile ? '!border-negative bg-negative font-semibold text-bg' : 'btn-danger'}"
+        class="btn btn-sm {deletingProfile ? 'border-negative bg-negative font-semibold text-bg' : 'btn-danger'}"
         onclick={() => void deleteProfile()}
       >
         {deletingProfile ? "Click again to permanently delete" : "Delete this TornScope profile"}
@@ -734,8 +706,6 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
         <button class="text-xs text-fg-faint hover:text-fg" onclick={() => (deletingProfile = false)}>cancel</button>
       {/if}
     </div>
-  </Panel>
-
   </section>
 
   {/if}
@@ -766,10 +736,10 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
         <table class="tsv-table">
           <thead>
             <tr>
-              <th class="font-medium">Feature</th>
-              <th class="font-medium">Requires</th>
-              <th class="py-2 font-medium">Status</th>
-              <th class="font-medium">Why</th>
+              <th>Feature</th>
+              <th>Requires</th>
+              <th>Status</th>
+              <th>Why</th>
             </tr>
           </thead>
           <tbody>
@@ -828,7 +798,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
         <dd class="mt-1">
           <span class="inline-flex items-center gap-2 text-fg">
             Stable
-            <span class="chip chip-accent !text-[9px] font-semibold uppercase tracking-[0.14em]">v2.2.0</span>
+            <span class="chip chip-accent chip-xs font-semibold">v2.2.0</span>
           </span>
         </dd>
       </div>

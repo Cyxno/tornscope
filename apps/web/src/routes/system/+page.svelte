@@ -75,7 +75,7 @@
       <p class="section-label">Services</p>
       <ul class="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
         {#each services as row (row.key)}
-          <li class="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-surface px-3 py-2.5">
+          <li class="flex min-w-0 items-start gap-3 rounded-tile border border-border bg-surface px-3 py-2.5">
             <span class="min-w-0 flex-1">
               <span class="flex items-center justify-between gap-2">
                 <span class="text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">{row.name}</span>
@@ -94,7 +94,7 @@
     <section class="section-rule" aria-label="Sync">
       <p class="section-label">Sync</p>
       {#if sync}
-        <div class="mt-2.5 space-y-3 rounded-xl border border-border bg-surface px-4 py-3">
+        <div class="mt-2.5 space-y-3 rounded-tile border border-border bg-surface px-4 py-3">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="flex items-center gap-2">
               <span class="h-2 w-2 rounded-full {sync.running ? 'bg-accent live-dot' : 'bg-fg-faint'}" aria-hidden="true"></span>
@@ -137,7 +137,7 @@
     <!-- ── Data freshness: every domain, worst first ── -->
     <section class="section-rule" aria-label="Data freshness">
       <p class="section-label">Data freshness</p>
-      <div class="mt-2.5 rounded-xl border border-border bg-surface px-4 py-2 sm:px-5">
+      <div class="mt-2.5 rounded-tile border border-border bg-surface px-4 py-2 sm:px-5">
         <table class="tsv-table">
           <caption class="sr-only">How current each data domain is, worst first</caption>
           <thead>

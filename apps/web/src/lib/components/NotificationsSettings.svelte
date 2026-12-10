@@ -9,6 +9,7 @@
   import { formatRelative } from "$lib/reltime";
   import * as td from "$lib/time-display.svelte.js";
   import StateMessage from "./StateMessage.svelte";
+  import Notice from "./Notice.svelte";
   import { detectPushCapability, type PushCapability } from "$lib/pwa";
   import { browserPush, enablePush, enablePushFailureText } from "$lib/push";
 
@@ -346,9 +347,7 @@
   </div>
 
   {#if notice}
-    <div class="rounded-xl border px-4 py-2.5 text-[13px] {notice.tone === 'ok' ? 'border-positive/25 bg-positive/5 text-positive' : 'border-negative/25 bg-negative/5 text-negative'}">
-      {notice.text}
-    </div>
+    <Notice tone={notice.tone === "ok" ? "success" : "error"} onDismiss={() => (notice = null)}>{notice.text}</Notice>
   {/if}
 
   <div class="flex flex-wrap items-center gap-3">
@@ -356,7 +355,7 @@
       <!-- supported + not enabled / enabled are handled inside -->
       {#if status.devices.some((d) => d.current)}
         <button
-          class="rounded-full border border-negative/30 px-4 py-1.5 text-xs font-medium text-negative transition-colors hover:bg-negative/10 disabled:opacity-40"
+          class="btn btn-danger btn-sm rounded-full"
           disabled={busy}
           onclick={() => void disableThisDevice()}
         >
@@ -371,7 +370,7 @@
         </button>
       {:else}
         <button
-          class="rounded-full bg-accent-strong px-4 py-1.5 text-xs font-semibold text-bg transition-colors hover:bg-accent disabled:opacity-40"
+          class="btn btn-primary btn-sm rounded-full"
           disabled={busy || canToggle === false}
           onclick={() => void enable()}
         >
@@ -424,7 +423,7 @@
           <input
             type="time"
             aria-label="Quiet hours start"
-            class="rounded-lg border border-border bg-bg-raise px-2 py-1 text-xs text-fg"
+            class="input"
             value={status.preferences.quietStartMin !== null ? minutesToTime(status.preferences.quietStartMin) : ""}
             onchange={(e) => {
               const v = (e.currentTarget as HTMLInputElement).value;
@@ -441,7 +440,7 @@
           <input
             type="time"
             aria-label="Quiet hours end"
-            class="rounded-lg border border-border bg-bg-raise px-2 py-1 text-xs text-fg"
+            class="input"
             value={status.preferences.quietEndMin !== null ? minutesToTime(status.preferences.quietEndMin) : ""}
             onchange={(e) => {
               const v = (e.currentTarget as HTMLInputElement).value;
@@ -469,7 +468,7 @@
             type="checkbox"
             checked={status.preferences.bypassCritical}
             onchange={(e) => void setBypassCritical((e.currentTarget as HTMLInputElement).checked)}
-            class="h-4 w-4 accent-teal-400"
+            class="h-4 w-4 accent-accent"
           />
         </label>
       </div>
@@ -488,7 +487,7 @@
               <label class="flex items-center gap-1 text-xs text-fg-faint">
                 Warn
                 <select
-                  class="rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                  class="input"
                   aria-label="{row.label} heads-up threshold"
                   value={status.preferences.typeConfig[row.key] ?? row.default}
                   onchange={(e) => void setConfig(row.key, Number((e.currentTarget as HTMLSelectElement).value))}
@@ -514,11 +513,11 @@
         <div class="mt-2 space-y-1.5 text-[13px]">
           <label class="flex items-center justify-between gap-3">
             <span class="text-fg-muted">Heads-up banners on Overview</span>
-            <input type="checkbox" checked={headsupCue} onchange={(e) => setHeadsupCue((e.currentTarget as HTMLInputElement).checked)} class="h-4 w-4 accent-teal-400" />
+            <input type="checkbox" checked={headsupCue} onchange={(e) => setHeadsupCue((e.currentTarget as HTMLInputElement).checked)} class="h-4 w-4 accent-accent" />
           </label>
           <label class="flex items-center justify-between gap-3">
             <span class="text-fg-muted">Heads-up sound <span class="text-[10px] uppercase text-fg-faint">opt-in · one short ping</span></span>
-            <input type="checkbox" checked={headsupSound} onchange={(e) => setHeadsupSound((e.currentTarget as HTMLInputElement).checked)} class="h-4 w-4 accent-teal-400" />
+            <input type="checkbox" checked={headsupSound} onchange={(e) => setHeadsupSound((e.currentTarget as HTMLInputElement).checked)} class="h-4 w-4 accent-accent" />
           </label>
         </div>
       </div>
@@ -556,7 +555,7 @@
                           Threshold
                           <input
                             type="number" min="1" max="1000"
-                            class="w-20 rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                            class="input w-20"
                             value={status.preferences.typeConfig.nearFullThreshold}
                             onchange={(e) => void setConfig("nearFullThreshold", Number((e.currentTarget as HTMLInputElement).value) || 135)}
                           />
@@ -567,7 +566,7 @@
                           Min $
                           <input
                             type="number" min="0" step="1_000_000"
-                            class="w-28 rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                            class="input w-28"
                             value={status.preferences.typeConfig.cashThreshold}
                             onchange={(e) => void setConfig("cashThreshold", Number((e.currentTarget as HTMLInputElement).value) || 50000000)}
                           />
@@ -578,7 +577,7 @@
                           Min Δ $
                           <input
                             type="number" min="0" step="1_000_000"
-                            class="w-28 rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                            class="input w-28"
                             value={status.preferences.typeConfig.networthThreshold}
                             onchange={(e) => void setConfig("networthThreshold", Number((e.currentTarget as HTMLInputElement).value) || 100000000)}
                           />
@@ -589,7 +588,7 @@
                           At
                           <input
                             type="time"
-                            class="rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                            class="input"
                             title={`Profile timezone (${timezone})`}
                             value={minutesToTime(status.preferences.typeConfig.summaryTimeMin)}
                             onchange={(e) => {
@@ -605,7 +604,7 @@
                         <label class="flex items-center gap-1 text-xs text-fg-faint">
                           Within
                           <select
-                            class="rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                            class="input"
                             value={status.preferences.typeConfig.ocSoonMinutes}
                             onchange={(e) => void setConfig("ocSoonMinutes", Number((e.currentTarget as HTMLSelectElement).value) || 720)}
                           >
@@ -631,7 +630,7 @@
                               {key.replace(/_/g, " ")}
                               <input
                                 type="number" min="0"
-                                class="w-20 rounded-lg border border-border bg-bg-raise px-2 py-0.5 text-xs text-fg"
+                                class="input w-20"
                                 value={thresholdValue(trigger.id, key, fallback)}
                                 onchange={(e) => void setAlertThreshold(trigger.id, key, Number((e.currentTarget as HTMLInputElement).value), fallback)}
                               />
@@ -648,7 +647,7 @@
                   checked={status.preferences.categories[t.id] ?? t.defaultEnabled}
                   disabled={blocked}
                   onchange={(e) => void toggleType(t.id, (e.currentTarget as HTMLInputElement).checked)}
-                  class="mt-1 h-4 w-4 shrink-0 accent-teal-400"
+                  class="mt-1 h-4 w-4 shrink-0 accent-accent"
                 />
               </div>
             {/each}
@@ -665,7 +664,7 @@
             type="checkbox"
             checked={status.preferences.sensitiveDetails}
             onchange={(e) => void toggleSensitive((e.currentTarget as HTMLInputElement).checked)}
-            class="h-4 w-4 accent-teal-400"
+            class="h-4 w-4 accent-accent"
           />
         </label>
         <p class="text-xs text-fg-faint">Default off — notifications stay generic on lock screens.</p>

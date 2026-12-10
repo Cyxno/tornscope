@@ -9,6 +9,9 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
+  import Icon from "$lib/components/Icon.svelte";
   import ConfidenceBadge from "$lib/components/ConfidenceBadge.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
@@ -215,8 +218,14 @@
     }
   }
 
-  async function restartBackfill() {
-    if (!confirm("Re-fetch the full history window? Existing records are kept and deduplicated.")) return;
+  // Backfill restart goes through the shared ConfirmDialog (2.12 P2).
+  let backfillOpen = $state(false);
+
+  function restartBackfill() {
+    backfillOpen = true;
+  }
+
+  async function confirmRestartBackfill() {
     restarting = true;
     notice = null;
     try {
@@ -369,8 +378,17 @@
   />
 
   {#if notice}
-    <div class="rounded-tile border border-accent/25 bg-accent/5 px-4 py-2.5 text-[13px] text-accent">{notice}</div>
+    <Notice tone="info" onDismiss={() => (notice = null)}>{notice}</Notice>
   {/if}
+
+  <ConfirmDialog
+    bind:open={backfillOpen}
+    title="Re-fetch the full history window?"
+    body="Existing records are kept and deduplicated."
+    confirmLabel="Restart backfill"
+    danger={false}
+    onconfirm={() => void confirmRestartBackfill()}
+  />
 
   {#if loading && !health}
     <StateMessage state="loading" />
@@ -592,7 +610,7 @@
               </div>
               {#if expandedIssues.has(row.resource) && row.recentIncidents.length > 0}
                 <div class="w-full rounded-tile border border-warning/25 bg-warning/5 px-4 py-3 lg:col-span-6">
-                  <p class="mb-2 text-[11px] font-medium uppercase tracking-[0.12em] text-warning">Recent issues</p>
+                  <p class="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-warning">Recent issues</p>
                   <ul class="space-y-1.5">
                     {#each row.recentIncidents as incident (incident.startedAt)}
                       <li class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
@@ -601,7 +619,7 @@
                         <span class="text-fg-faint">{formatRelative(incident.startedAt)}</span>
                         {#if incident.failureCount > 1}<span class="text-fg-faint">×{incident.failureCount}</span>{/if}
                         {#if incident.autoRecovered}
-                          <span class="chip chip-positive !text-[10px]">auto-recovered</span>
+                          <span class="chip chip-positive chip-xs">auto-recovered</span>
                         {/if}
                       </li>
                     {/each}
@@ -616,18 +634,18 @@
               <li class="border-b border-border/50 bg-bg-raise/40 px-4 py-3 lg:col-span-6">
                 <p class="mb-2 text-[11px] text-fg-muted">{scheduleSummaryText(row.scheduleSummary)}</p>
                 <div class="overflow-x-auto">
-                  <table class="tsv-table !text-xs">
+                  <table class="tsv-table">
                     <thead>
-                      <tr class="text-[10px] uppercase tracking-[0.12em] text-fg-faint">
-                        <th class="font-medium">Category</th>
-                        <th class="font-medium">Last success</th>
-                        <th class="font-medium">Cursor</th>
-                        <th class="text-right font-medium">Pages</th>
-                        <th class="text-right font-medium">Inserted</th>
-                        <th class="font-medium">Interval</th>
-                        <th class="font-medium">Next run</th>
-                        <th class="font-medium">Status</th>
-                        <th class="font-medium">Error</th>
+                      <tr>
+                        <th>Category</th>
+                        <th>Last success</th>
+                        <th>Cursor</th>
+                        <th class="text-right">Pages</th>
+                        <th class="text-right">Inserted</th>
+                        <th>Interval</th>
+                        <th>Next run</th>
+                        <th>Status</th>
+                        <th>Error</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -672,12 +690,12 @@
         <table class="tsv-table">
           <thead>
             <tr>
-              <th class="font-medium">Resource</th>
-              <th class="font-medium">Requested start</th>
-              <th class="font-medium">Available from Torn</th>
-              <th class="font-medium">Stored since</th>
-              <th class="font-medium">Stored until</th>
-              <th class="font-medium">Confidence</th>
+              <th>Resource</th>
+              <th>Requested start</th>
+              <th>Available from Torn</th>
+              <th>Stored since</th>
+              <th>Stored until</th>
+              <th>Confidence</th>
               <th>Stop reason</th>
             </tr>
           </thead>
@@ -715,7 +733,7 @@
          way for everyone else -->
     <details class="group max-w-2xl">
       <summary class="cursor-pointer list-none text-xs font-medium text-fg-faint transition-colors hover:text-fg-muted">
-        <span class="mr-1.5 inline-block transition-transform group-open:rotate-90" aria-hidden="true">▸</span>
+        <Icon name="chevron-right" size={12} class="mr-1.5 inline transition-transform group-open:rotate-90" />
         How syncing works — queues, rate limits &amp; recovery
       </summary>
       <p class="mt-2 text-xs leading-relaxed text-fg-faint">

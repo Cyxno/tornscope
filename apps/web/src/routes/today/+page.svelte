@@ -19,6 +19,8 @@
   import Icon from "$lib/components/Icon.svelte";
   import DailySummary from "$lib/components/DailySummary.svelte";
   import WeeklySummary from "$lib/components/WeeklySummary.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import ProgressBar from "$lib/components/ProgressBar.svelte";
 
   /**
    * Today — live account status.
@@ -243,7 +245,7 @@
         <span class="hidden text-xs text-fg-faint sm:inline">Updated {updatedAgo}</span>
       {/if}
       {#if data?.stale}
-        <span class="chip chip-warning !py-0 !text-[9px]" title="Showing your last known live status while a fresh Torn refresh runs in the background.">stale — refreshing</span>
+        <span class="chip chip-warning chip-xs" title="Showing your last known live status while a fresh Torn refresh runs in the background.">stale — refreshing</span>
       {/if}
       <button class="btn btn-sm" onclick={() => void load()} disabled={refreshing}>
         {refreshing ? "Refreshing…" : "Refresh"}
@@ -266,25 +268,27 @@
       <div class="space-y-3">
         {#each [data.hospital, data.jail] as notice, i (i)}
           {#if notice}
-            <div class="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-tile border px-5 py-4 {notice.kind === 'hospital' ? 'border-negative/30 bg-negative/5' : 'border-warning/30 bg-warning/5'}">
-              <span class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] {notice.kind === 'hospital' ? 'text-negative' : 'text-warning'}">
-                <span class="h-1.5 w-1.5 rounded-full {notice.kind === 'hospital' ? 'bg-negative' : 'bg-warning'} live-dot"></span>
-                {notice.kind}
-              </span>
-              <span class="tnum text-sm font-semibold text-fg">
+            <Notice tone={notice.kind === "hospital" ? "error" : "warning"}>
+              <span class="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <span class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] {notice.kind === 'hospital' ? 'text-negative' : 'text-warning'}">
+                  <span class="h-1.5 w-1.5 rounded-full {notice.kind === 'hospital' ? 'bg-negative' : 'bg-warning'} live-dot"></span>
+                  {notice.kind}
+                </span>
+                <span class="tnum text-sm font-semibold text-fg">
+                  {#if notice.releasedAt !== null}
+                    Released in <Countdown seconds={remainingSeconds(serverNowMs, notice.releasedAt)} style="compact" />
+                  {:else}
+                    Held indefinitely
+                  {/if}
+                </span>
+                {#if notice.reason}
+                  <span class="text-xs text-fg-muted">{notice.reason}</span>
+                {/if}
                 {#if notice.releasedAt !== null}
-                  Released in <Countdown seconds={remainingSeconds(serverNowMs, notice.releasedAt)} style="compact" />
-                {:else}
-                  Held indefinitely
+                  <span class="tnum text-xs text-fg-faint" title={td.alternateTimeTooltip(notice.releasedAt)}>at {td.displayDateTime(notice.releasedAt)}</span>
                 {/if}
               </span>
-              {#if notice.reason}
-                <span class="text-xs text-fg-muted">{notice.reason}</span>
-              {/if}
-              {#if notice.releasedAt !== null}
-                <span class="tnum text-xs text-fg-faint" title={td.alternateTimeTooltip(notice.releasedAt)}>at {td.displayDateTime(notice.releasedAt)}</span>
-              {/if}
-            </div>
+            </Notice>
           {/if}
         {/each}
       </div>
@@ -357,9 +361,7 @@
                 {/if}
               </div>
               {#if flightProgress !== null}
-                <div class="mt-2 h-1 overflow-hidden rounded-full bg-surface-2">
-                  <div class="h-full rounded-full bg-accent/70" style={`width:${flightProgress}%`}></div>
-                </div>
+                <ProgressBar class="mt-2" height="h-1" fillClass="bg-accent/70" value={flightProgress} />
                 <div class="mt-1 flex justify-between text-[11px] text-fg-faint">
                   <span title={td.alternateTimeTooltip(travel.departedAt ?? undefined)}>{travel.departedAt !== null ? td.displayDateTime(travel.departedAt) : ""}</span>
                   {#if travel.durationSeconds}
@@ -473,7 +475,7 @@
           <div class="space-y-2">
             <p class="font-display text-2xl font-medium text-fg">{education.courseName ?? "Course in progress"}</p>
             {#if education.categoryName}
-              <p class="section-label !tracking-[0.12em]">{education.categoryName}</p>
+              <p class="section-label">{education.categoryName}</p>
             {/if}
             {#if education.state === "complete"}
               <p class="text-sm font-semibold text-positive">Course complete</p>

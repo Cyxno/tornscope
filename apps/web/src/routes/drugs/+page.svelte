@@ -8,6 +8,9 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
@@ -116,12 +119,15 @@
   const provenanceSegments = $derived.by(() => {
     if (!data || data.xanaxFunding.used === 0) return [];
     const f = data.xanaxFunding;
+    // Theme tokens (2.12 P1): the segment hues were hardcoded dark-theme
+    // hexes; ct() carries the same hues per theme/palette/accent.
+    const theme = ct();
     const segs = [
-      { key: "faction", label: "Faction-sponsored", count: f.confirmedFaction, color: "#3fd68f" },
-      { key: "personal", label: "Confirmed personal", count: f.confirmedPersonal, color: "#2dd4bf" },
-      { key: "other", label: "External source", count: f.confirmedOther, color: "#8fd6c0" },
-      { key: "opening", label: "Opening inventory — origin unknown", count: f.openingInventoryUnknown, color: "#f0b24a" },
-      { key: "unknown", label: "Unknown source", count: f.unknown, color: "#6e6e78" },
+      { key: "faction", label: "Faction-sponsored", count: f.confirmedFaction, color: theme.positive },
+      { key: "personal", label: "Confirmed personal", count: f.confirmedPersonal, color: theme.accent },
+      { key: "other", label: "External source", count: f.confirmedOther, color: theme.inflowRamp[4] ?? theme.accent },
+      { key: "opening", label: "Opening inventory — origin unknown", count: f.openingInventoryUnknown, color: theme.warning },
+      { key: "unknown", label: "Unknown source", count: f.unknown, color: theme.palette[7] ?? theme.label },
     ].filter((s) => s.count > 0);
     const total = segs.reduce((s, x) => s + x.count, 0) || 1;
     return segs.map((s) => ({ ...s, share: (s.count / total) * 100 }));
@@ -145,7 +151,7 @@
   <div class="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
     <span class="section-label mr-1 hidden shrink-0 self-center sm:inline">Filter</span>
     <button
-      class="chip shrink-0 cursor-pointer !py-1.5 text-xs {selectAll
+      class="chip shrink-0 cursor-pointer {selectAll
         ? 'chip-accent'
         : 'hover:border-border-strong hover:text-fg'}"
       onclick={toggleAll}
@@ -154,7 +160,7 @@
     </button>
     {#each TORN_DRUG_NAMES as name (name)}
       <button
-        class="chip shrink-0 cursor-pointer !py-1.5 text-xs {(selectAll || selected.includes(name))
+        class="chip shrink-0 cursor-pointer {(selectAll || selected.includes(name))
           ? 'chip-accent'
           : 'hover:border-border-strong hover:text-fg'}"
         onclick={() => toggleDrug(name)}
@@ -174,42 +180,40 @@
     {@const histBlocked = histAv !== undefined && !availabilityHasData(histAv)}
     {@const staleMsg = histAv && histAv.state === "stale_permission" ? availabilityMessage(histAv) : null}
     {#if staleMsg}
-      <p class="rounded-tile border border-warning/30 bg-warning/5 px-5 py-3 text-xs leading-relaxed text-warning">
-        <span class="font-medium">{staleMsg.title}.</span>
-        {staleMsg.hint}
-      </p>
+      <Notice tone="warning">
+        <span><span class="font-medium">{staleMsg.title}.</span> {staleMsg.hint}</span>
+      </Notice>
     {/if}
-    <!-- Quiet stat strip: open hairline columns, no box -->
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-6 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Total uses</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-accent">{histBlocked ? "—" : data.overall.totalUses}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Xanax / day</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{histBlocked ? "—" : data.overall.xanaxPerDay !== null ? data.overall.xanaxPerDay : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">{data.overall.coveredDays !== null ? `${data.xanaxFunding.used} used (${data.xanaxFunding.used - data.xanaxFunding.overdoses} good) · ${data.overall.coveredDays} covered day${data.overall.coveredDays === 1 ? "" : "s"}` : ""}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Overdoses</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.overall.overdoses > 0 ? 'text-negative' : 'text-fg'}">{histBlocked ? "—" : data.overall.overdoses}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">{histBlocked && data.overall.totalUses > 0 ? `${Math.round(data.overall.overdoseRate * 100)}% OD rate` : ""}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Consecutive successful uses of ANY drug since your last overdose (full recorded history up to the range end). Uses include only successful outcomes — an overdose resets the streak. Per-drug streaks: drill-down table below.">Good streak · all drugs</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-positive">{histBlocked ? "—" : data.overall.streaks ? data.overall.streaks.current : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">{data.overall.streaks && data.overall.streaks.lastOverdoseAt !== null ? `last OD ${formatRelative(data.overall.streaks.lastOverdoseAt)}` : data.overall.streaks?.lastUseAt !== null && data.overall.streaks ? "no overdose on record" : ""}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Longest streak</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{histBlocked ? "—" : data.overall.streaks ? data.overall.streaks.longest : "—"}</dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title={xanaxValueTooltip}>Est. Xanax consumption</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{histBlocked ? "—" : data.xanaxFunding.values.consumption !== null ? formatMoneyCompact(data.xanaxFunding.values.consumption) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-warning">estimated</dd>
-      </div>
-    </dl>
+    <!-- KPI strip -->
+    <StatStrip cols={6}>
+      <KpiCard label="Total uses" tone="accent" value={histBlocked ? "—" : String(data.overall.totalUses)} />
+      <KpiCard
+        label="Xanax / day"
+        value={histBlocked ? "—" : data.overall.xanaxPerDay !== null ? String(data.overall.xanaxPerDay) : "—"}
+        sub={data.overall.coveredDays !== null ? `${data.xanaxFunding.used} used (${data.xanaxFunding.used - data.xanaxFunding.overdoses} good) · ${data.overall.coveredDays} covered day${data.overall.coveredDays === 1 ? "" : "s"}` : null}
+      />
+      <KpiCard
+        label="Overdoses"
+        tone={data.overall.overdoses > 0 ? "negative" : "neutral"}
+        value={histBlocked ? "—" : String(data.overall.overdoses)}
+        sub={histBlocked && data.overall.totalUses > 0 ? `${Math.round(data.overall.overdoseRate * 100)}% OD rate` : null}
+      />
+      <KpiCard
+        label="Good streak · all drugs"
+        tone="positive"
+        title="Consecutive successful uses of ANY drug since your last overdose (full recorded history up to the range end). Uses include only successful outcomes — an overdose resets the streak. Per-drug streaks: drill-down table below."
+        value={histBlocked ? "—" : data.overall.streaks ? String(data.overall.streaks.current) : "—"}
+        sub={data.overall.streaks && data.overall.streaks.lastOverdoseAt !== null ? `last OD ${formatRelative(data.overall.streaks.lastOverdoseAt)}` : data.overall.streaks?.lastUseAt !== null && data.overall.streaks ? "no overdose on record" : null}
+      />
+      <KpiCard label="Longest streak" value={histBlocked ? "—" : data.overall.streaks ? String(data.overall.streaks.longest) : "—"} />
+      <KpiCard
+        label="Est. Xanax consumption"
+        title={xanaxValueTooltip}
+        value={histBlocked ? "—" : data.xanaxFunding.values.consumption !== null ? formatMoneyCompact(data.xanaxFunding.values.consumption) : "—"}
+      >
+        {#snippet sub()}<span class="text-warning">estimated</span>{/snippet}
+      </KpiCard>
+    </StatStrip>
 
     {#if histBlocked && histAv}
       <!-- Drug history needs User Logs: a permission state, never zeros -->
@@ -313,49 +317,68 @@
       </Panel>
 
       <Panel title="Rehab" caption="One Torn Rehab log = one visit; sessions come from Torn's explicit rehab-times count" class="h-full">
-        <div class="grid grid-cols-3 gap-4">
-          <div>
-            <p class="text-[11px] font-medium text-fg-faint" title="One Torn Rehab log row is one visit — Torn pre-groups each visit into a single log">Visits</p>
-            <p class="tnum mt-1 text-xl font-semibold text-fg">{data.rehab.visits}</p>
-            <p class="tnum text-[11px] text-fg-faint">
-              {#if data.rehab.sessions !== null}{data.rehab.sessions} session{data.rehab.sessions === 1 ? "" : "s"}{#if data.rehab.sessionsUnavailable > 0} · {data.rehab.sessionsUnavailable} unknown{/if}{:else}Sessions unavailable{/if}
-            </p>
-          </div>
-          <div>
-            <p class="text-[11px] font-medium text-fg-faint" title="Mean of Torn's explicit per-visit session counts (rehab_times)">Sessions / visit</p>
-            <p class="tnum mt-1 text-xl font-semibold text-fg">{data.rehab.averageSessionsPerVisit ?? "—"}</p>
-            <p class="tnum text-[11px] text-fg-faint">{data.rehab.averageCostPerSession.value !== null ? `${formatMoneyCompact(data.rehab.averageCostPerSession.value).replace("-", "")}/session` : "cost/session unavailable"}</p>
-          </div>
-          <div>
-            <p class="text-[11px] font-medium text-fg-faint">Total spend</p>
-            <p class="tnum mt-1 text-xl font-semibold text-negative">{data.rehab.totalSpend.value !== null ? `-${formatMoneyCompact(data.rehab.totalSpend.value).replace("-", "")}` : "—"}</p>
-            <p class="tnum text-[11px] text-fg-faint">{data.rehab.averageCostPerVisit.value !== null ? `${formatMoneyCompact(data.rehab.averageCostPerVisit.value).replace("-", "")}/visit` : ""}</p>
-          </div>
+        <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
+          <KpiCard
+            flat
+            label="Visits"
+            valueSize="md"
+            title="One Torn Rehab log row is one visit — Torn pre-groups each visit into a single log"
+            value={String(data.rehab.visits)}
+            sub={data.rehab.sessions !== null ? `${data.rehab.sessions} session${data.rehab.sessions === 1 ? "" : "s"}${data.rehab.sessionsUnavailable > 0 ? ` · ${data.rehab.sessionsUnavailable} unknown` : ""}` : "Sessions unavailable"}
+          />
+          <KpiCard
+            flat
+            label="Sessions / visit"
+            valueSize="md"
+            title="Mean of Torn's explicit per-visit session counts (rehab_times)"
+            value={data.rehab.averageSessionsPerVisit !== null && data.rehab.averageSessionsPerVisit !== undefined ? String(data.rehab.averageSessionsPerVisit) : "—"}
+            sub={data.rehab.averageCostPerSession.value !== null ? `${formatMoneyCompact(data.rehab.averageCostPerSession.value).replace("-", "")}/session` : "cost/session unavailable"}
+          />
+          <KpiCard
+            flat
+            label="Total spend"
+            valueSize="md"
+            tone="negative"
+            value={data.rehab.totalSpend.value !== null ? `-${formatMoneyCompact(data.rehab.totalSpend.value).replace("-", "")}` : "—"}
+            sub={data.rehab.averageCostPerVisit.value !== null ? `${formatMoneyCompact(data.rehab.averageCostPerVisit.value).replace("-", "")}/visit` : null}
+          />
         </div>
         {#if data.rehab.sessionsUnavailable > 0 && data.rehab.sessions === null}
-          <p class="mt-3 rounded-tile border border-warning/30 bg-warning/5 px-4 py-2 text-[11px] leading-relaxed text-warning">
-            Torn's logs for this range did not carry the per-visit session count, so sessions are shown as unavailable —
-            never inferred from log counts or money.
-          </p>
+          <Notice tone="warning" class="mt-3">
+            <span>Torn's logs for this range did not carry the per-visit session count, so sessions are shown as unavailable — never inferred from log counts or money.</span>
+          </Notice>
         {/if}
         {#if (data.rehab.addictionPointsRemoved ?? 0) > 0}
-          <dl class="mt-4 grid grid-cols-3 gap-4 border-t border-border pt-3">
-            <div>
-              <p class="text-[11px] font-medium text-fg-faint" title="Sum of the explicit addiction-points removals recorded in the rehab logs">AP removed</p>
-              <p class="tnum mt-1 text-lg font-semibold text-fg">{data.rehab.addictionPointsRemoved}</p>
-              <p class="text-[11px] text-fg-faint">{data.rehab.addictionPointsKnownVisits ?? 0} visit{(data.rehab.addictionPointsKnownVisits ?? 0) === 1 ? "" : "s"} with AP data</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium text-fg-faint" title="Total spend ÷ total removed AP — only shown when every costed visit carries an AP value">Cost / AP</p>
-              <p class="tnum mt-1 text-lg font-semibold text-fg">{data.rehab.costPerAddictionPoint?.value !== null && data.rehab.costPerAddictionPoint?.value !== undefined ? formatMoneyCompact(data.rehab.costPerAddictionPoint.value) : "—"}</p>
-              <p class="text-[11px] text-fg-faint">{data.rehab.costPerAddictionPoint?.value != null ? "derived" : "needs AP on all costed visits"}</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium text-fg-faint" title="Median cost of your most recent costed visits — rehab pricing scales with addiction level, so this is an estimate">Est. next visit</p>
-              <p class="tnum mt-1 text-lg font-semibold text-fg">{data.rehab.estimatedNextCost?.value !== null && data.rehab.estimatedNextCost?.value !== undefined ? formatMoneyCompact(data.rehab.estimatedNextCost.value) : "—"}</p>
-              <p class="text-[11px] text-warning">{data.rehab.estimatedNextCost?.value != null ? "estimated" : ""}</p>
-            </div>
-          </dl>
+          <div class="mt-4 grid grid-cols-1 gap-3 border-t border-border pt-3 min-[420px]:grid-cols-3">
+            <KpiCard
+              flat
+              label="AP removed"
+              valueSize="md"
+              title="Sum of the explicit addiction-points removals recorded in the rehab logs"
+              value={String(data.rehab.addictionPointsRemoved)}
+              sub={`${data.rehab.addictionPointsKnownVisits ?? 0} visit${(data.rehab.addictionPointsKnownVisits ?? 0) === 1 ? "" : "s"} with AP data`}
+            />
+            <KpiCard
+              flat
+              label="Cost / AP"
+              valueSize="md"
+              title="Total spend ÷ total removed AP — only shown when every costed visit carries an AP value"
+              value={data.rehab.costPerAddictionPoint?.value !== null && data.rehab.costPerAddictionPoint?.value !== undefined ? formatMoneyCompact(data.rehab.costPerAddictionPoint.value) : "—"}
+              sub={data.rehab.costPerAddictionPoint?.value != null ? "derived" : "needs AP on all costed visits"}
+            />
+            <KpiCard
+              flat
+              label="Est. next visit"
+              valueSize="md"
+              title="Median cost of your most recent costed visits — rehab pricing scales with addiction level, so this is an estimate"
+              value={data.rehab.estimatedNextCost?.value !== null && data.rehab.estimatedNextCost?.value !== undefined ? formatMoneyCompact(data.rehab.estimatedNextCost.value) : "—"}
+            >
+              {#snippet sub()}
+                {@const nextCost = data?.rehab.estimatedNextCost?.value ?? null}
+                {#if nextCost !== null}<span class="text-warning">estimated</span>{/if}
+              {/snippet}
+            </KpiCard>
+          </div>
         {/if}
         {#if data.rehab.visitTrend.length >= 2}
           <div class="mt-4">

@@ -7,6 +7,8 @@
   import { dateRange, me } from "$lib/state.svelte";
   import { clientPermissionMessage } from "$lib/capabilities";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -124,16 +126,13 @@
     description="A running journal of your player — logs and events woven into one chronological feed."
   >
     {#snippet actions()}
-      <div class="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface p-1">
-        {#each typeFilters as f (f.value)}
-          <button
-            class="rounded-full px-3 py-1 text-xs font-medium transition-all {typeFilter === f.value ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-            onclick={() => (typeFilter = f.value)}
-          >
-            {f.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedDateRange />
+      <SegmentedControl
+        options={typeFilters.map((f) => ({ value: f.value, label: f.label }))}
+        value={typeFilter}
+        onchange={(v) => (typeFilter = v)}
+        ariaLabel="Timeline type filter"
+      />
     {/snippet}
   </PageHeader>
 
@@ -160,22 +159,24 @@
             {#each group.list as event (event.id)}
               <li class="grid grid-cols-[44px_minmax(0,1fr)_auto] items-baseline gap-3 border-b border-border/40 px-2 py-2 transition-colors last:border-0 hover:bg-surface/60">
                 <span class="tnum text-right text-[11px] text-fg-faint">{td.displayTime(event.occurredAt)}</span>
-                <span class="min-w-0 truncate text-[13px] text-fg" title={event.title}>
-                  <Icon
-                    name={eventIcon(event)}
-                    size={11}
-                    class="mr-1.5 inline {event.type === 'torn_event'
-                      ? 'text-warning'
-                      : event.category?.toLowerCase().includes('overdos')
-                        ? 'text-negative'
-                        : 'text-fg-faint'}"
-                  />
-                  {event.title}
-                  {#if event.category}
-                    <span class="ml-2 text-[10px] font-medium uppercase tracking-[0.1em] text-fg-faint">{categoryLabel(event.category)}</span>
-                  {/if}
+                <span class="min-w-0 text-[13px] text-fg">
+                  <span class="block truncate" title={event.title}>
+                    <Icon
+                      name={eventIcon(event)}
+                      size={11}
+                      class="mr-1.5 inline {event.type === 'torn_event'
+                        ? 'text-warning'
+                        : event.category?.toLowerCase().includes('overdos')
+                          ? 'text-negative'
+                          : 'text-fg-faint'}"
+                    />
+                    {event.title}
+                    {#if event.category}
+                      <span class="ml-2 text-[10px] font-medium uppercase tracking-[0.14em] text-fg-faint">{categoryLabel(event.category)}</span>
+                    {/if}
+                  </span>
                   {#if event.description && event.description !== event.title}
-                    <span class="hidden text-xs text-fg-faint lg:inline"> — {event.description}</span>
+                    <span class="block text-xs text-fg-faint">{event.description}</span>
                   {/if}
                 </span>
                 {#if event.amount !== null && event.amount !== undefined}

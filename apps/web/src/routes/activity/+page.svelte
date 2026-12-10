@@ -5,6 +5,9 @@
   import { activities as activitiesApi, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -62,27 +65,12 @@
   {:else if error}
     <StateMessage state="error" title="Could not load activity analytics" hint={error} action={{ label: "Retry", run: () => (reloadToken += 1) }} />
   {:else if data}
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-4 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="ActivityEvent rows — multi-event plays (placement + settlement) have one row per event">Activity events</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.activities}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Exact cash net</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.exactNetCash === null ? 'text-fg-faint' : data.exactNetCash >= 0 ? 'text-positive' : 'text-negative'}">{data.exactNetCash !== null ? formatSignedMoneyCompact(data.exactNetCash) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">exact — from Torn's own logs</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Item rewards (est.)</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.estimatedItemValue.value !== null ? formatMoneyCompact(data.estimatedItemValue.value) : "—"}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">estimated — current market prices</dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Unpriced activities</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.unpricedActivities}</dd>
-        <dd class="mt-0.5 text-[11px] text-fg-faint">kept visible — never counted as zero</dd>
-      </div>
-    </dl>
+    <StatStrip>
+      <KpiCard label="Activity events" value={String(data.activities)} title="ActivityEvent rows — multi-event plays (placement + settlement) have one row per event" />
+      <KpiCard label="Exact cash net" tone={data.exactNetCash === null ? "neutral" : data.exactNetCash >= 0 ? "positive" : "negative"} value={data.exactNetCash !== null ? formatSignedMoneyCompact(data.exactNetCash) : "—"} sub="exact — from Torn's own logs" />
+      <KpiCard label="Item rewards (est.)" value={data.estimatedItemValue.value !== null ? formatMoneyCompact(data.estimatedItemValue.value) : "—"} sub="estimated — current market prices" />
+      <KpiCard label="Unpriced activities" value={String(data.unpricedActivities)} sub="kept visible — never counted as zero" />
+    </StatStrip>
 
     {#if data.activities === 0}
       <StateMessage
@@ -92,7 +80,7 @@
       />
     {:else}
       <section class="section-rule" aria-label="Value by activity">
-        <h2 class="section-label">Value by activity</h2>
+        <SectionHeader title="Value by activity" />
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -102,9 +90,9 @@
                 <th class="text-right">Cash in</th>
                 <th class="text-right">Cash out</th>
                 <th class="text-right">Exact net</th>
-                <th class="hidden md:table-cell text-right">Items (est.)</th>
-                <th class="hidden md:table-cell text-right">Progression</th>
-                <th class="hidden lg:table-cell text-right">Ledger</th>
+                <th class="text-right">Items (est.)</th>
+                <th class="text-right">Progression</th>
+                <th class="text-right">Ledger</th>
               </tr>
             </thead>
             <tbody>
@@ -115,11 +103,11 @@
                   <td class="tnum text-right text-fg-muted">{d.cashReceived !== null ? formatMoneyCompact(d.cashReceived) : "—"}</td>
                   <td class="tnum text-right text-fg-muted">{d.cashSpent !== null ? formatMoneyCompact(d.cashSpent) : "—"}</td>
                   <td class="tnum text-right font-semibold {d.exactNetCash === null ? 'text-fg-faint' : d.exactNetCash >= 0 ? 'text-positive' : 'text-negative'}">{d.exactNetCash !== null ? formatSignedMoneyCompact(d.exactNetCash) : "—"}</td>
-                  <td class="hidden md:table-cell tnum text-right text-fg-muted">{d.estimatedItemValue !== null ? formatMoneyCompact(d.estimatedItemValue) : "—"}</td>
-                  <td class="hidden md:table-cell tnum text-right text-fg-muted">
+                  <td class="tnum text-right text-fg-muted">{d.estimatedItemValue !== null ? formatMoneyCompact(d.estimatedItemValue) : "—"}</td>
+                  <td class="tnum text-right text-fg-muted">
                     {#if d.progressionTokens !== null}{d.progressionTokens.toLocaleString()} credits{:else if d.progressionPoints !== null}{d.progressionPoints.toLocaleString()} points{:else}—{/if}
                   </td>
-                  <td class="hidden lg:table-cell text-right text-[11px] {d.ledgerLinked ? 'text-fg-muted' : 'text-fg-faint'}">{d.ledgerLinked ? "ledger + semantic" : "semantic-only"}</td>
+                  <td class="text-right text-[11px] {d.ledgerLinked ? 'text-fg-muted' : 'text-fg-faint'}">{d.ledgerLinked ? "ledger + semantic" : "semantic-only"}</td>
                 </tr>
               {/each}
             </tbody>
@@ -133,7 +121,7 @@
       {#each data.domains as d (d.domain)}
         {#if d.breakdown.length > 1 || (d.breakdown.length === 1 && d.breakdown[0] && (d.breakdown[0].subtype !== null || d.breakdown[0].cashSpent !== null))}
           <section class="section-rule" aria-label={d.label}>
-            <h2 class="section-label">{d.label}</h2>
+            <SectionHeader title={d.label} />
             <div class="mt-3 overflow-x-auto">
               <table class="tsv-table">
                 <thead>
@@ -143,7 +131,7 @@
                     <th class="text-right">Cash in</th>
                     <th class="text-right">Cash out</th>
                     <th class="text-right">Net</th>
-                    <th class="hidden md:table-cell text-right">Last activity</th>
+                    <th class="text-right">Last activity</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -154,7 +142,7 @@
                       <td class="tnum text-right text-fg-muted">{b.cashReceived !== null ? formatMoneyCompact(b.cashReceived) : "—"}</td>
                       <td class="tnum text-right text-fg-muted">{b.cashSpent !== null ? formatMoneyCompact(b.cashSpent) : "—"}</td>
                       <td class="tnum text-right font-semibold {b.net === null ? 'text-fg-faint' : b.net >= 0 ? 'text-positive' : 'text-negative'}">{b.net !== null ? formatSignedMoneyCompact(b.net) : "—"}</td>
-                      <td class="hidden md:table-cell tnum text-right text-fg-faint">{d.lastActivityAt !== null ? td.displayDate(d.lastActivityAt) : "—"}</td>
+                      <td class="tnum text-right text-fg-faint">{d.lastActivityAt !== null ? td.displayDate(d.lastActivityAt) : "—"}</td>
                     </tr>
                   {/each}
                 </tbody>
@@ -166,7 +154,7 @@
 
       {#if data.reconciliation.length > 0}
         <section class="section-rule" aria-label="Ledger reconciliation">
-          <h2 class="section-label">Ledger reconciliation</h2>
+          <SectionHeader title="Ledger reconciliation" />
           <div class="mt-3 overflow-x-auto">
             <table class="tsv-table">
               <thead>
