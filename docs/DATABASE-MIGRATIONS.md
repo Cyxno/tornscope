@@ -8,6 +8,17 @@ single rule:
 > A production upgrade must always be reproducible by running
 > `prisma migrate deploy` against a copy of the real production schema.
 
+**Current production baseline (verified read-only against production,
+2026-12-10):** latest applied
+`20261207120000_notification_event_lifecycle` (34 migrations, TornScope
+2.10.3). The 2.11.0 delta — `20261210090000_p0_money_education_snapshots`
+and `20261210120000_p0_walk_resume_columns` — is inventoried below and
+pending deployment; after a successful 2.11.0 deploy the baseline advances
+to `20261210120000_p0_walk_resume_columns` (36 migrations). Rehearsal
+against a genuine production copy (2026-12-10): both migrations applied
+cleanly, every pre-existing row count identical, new tables empty, walk
+columns NULL, second `migrate deploy` a no-op.
+
 ## The rules
 
 - Never manually change the production schema. No hand-run `ALTER TABLE`, no
@@ -224,12 +235,31 @@ diagnostics only — no schema change.
 |---|---|---|
 | `20261207120000_notification_event_lifecycle` | SAFE EXPAND (nullable add + index) | Notification reliability & observability (2.10.2). Adds nullable lifecycle timestamps to `NotificationEvent` (`detectedAt`, `scheduledAt`, `evaluatedAt`, `dispatchedAt`, `providerAcceptedAt`), a machine-readable `expiresAtReason` / `eventSource`, and a nullable `NotificationDelivery.providerAcceptedAt`. Adds a non-unique `(userId, status, detectedAt)` index for the diagnostics aggregate. **Additive only**: no existing column, row, default or constraint is touched; all pre-2.10.2 rows read NULL. Deadline schedules, stable timer occurrence ids and diagnostics counters live in the EXISTING `NotificationState.systemState` JSON — no further schema change. |
 
-## Post-2.10.2 migration delta (Phase 0 historical collection, unreleased)
+## 2.11.0 migration delta (2.10.3 → 2.11.0; Phase 0 historical collection closure + walk-resume)
 
 | Migration | Classification | Notes |
 |---|---|---|
 | `20261210090000_p0_money_education_snapshots` | SAFE EXPAND (new tables only) | Historical Progression Phase 0 (P0-01/P0-02). Adds `MoneySnapshot` (hourly `/user/money` positions, poll-time `capturedAt`, nullable city-bank/faction columns mirroring the endpoint) and `EducationSnapshot` (change-gated `/user/education` state; `complete` JSON + current course). **Additive only**: no existing table, column or row is touched; both tables start empty (snapshot history is from deploy — never fabricated retroactively). SQL verified statement-set identical to `prisma migrate diff` output against the 2.10.2 schema. |
 | `20261210120000_p0_walk_resume_columns` | SAFE EXPAND (nullable adds) | Review correction C2/P0-07: adds nullable `walkBoundary`/`walkResumeBefore`/`walkInitial`/`walkNewestSeen` to `SyncState` and `SyncCategoryState` so page-capped backward walks resume segment-by-segment instead of restarting at the newest page (chain-global newest drives the completion cursor). Existing rows read NULL (= no walk in flight); no data touched. |
+
+**2.11.0 deployment contract (migrate-first).** Both migrations are
+EXPAND-only, so the previous 2.10.3 application code tolerates the expanded
+schema (it ignores the new tables and columns), while 2.11.0 code requires
+them (snapshot writers and walk-resume state). The one-shot `migrate`
+service (`prisma migrate deploy`) therefore still runs before api/worker
+start in every Compose variant; never start 2.11.0 api/worker against an
+un-migrated database, and never hand-edit `_prisma_migrations`.
+
+**2.11.0 rollback.** Preferred rollback is application-only: restore the
+previous image references (`.env` backup) and leave the expanded schema in
+place — the extra tables remain empty/unused and the nullable walk columns
+remain NULL for rows written by the older worker. Snapshot rows collected
+after the upgrade are preserved (they are simply no longer read). Restoring
+the pre-upgrade database dump is a last resort (e.g. migration corruption):
+it also reverts `_prisma_migrations` consistently, but discards every row
+written after the backup — including post-upgrade snapshots and sync
+history. No rollback SQL is shipped; removing the added tables/columns
+would require a separate, explicitly reviewed destructive migration.
 
 **Deployment contract (migrate-first, enforced at startup).** Old (2.10.1)
 app code CAN run against the expanded schema, but NEW (2.10.2) app code

@@ -58,10 +58,10 @@ proves the tree is internally coherent whatever it is).
 - [ ] Version bumped in root + all workspace `package.json` files (one
       value, enforced by `scripts/version-check.mjs`).
 - [ ] Upgrade/upgrade-checklist docs for operators updated when behavior,
-      env vars or migrations changed. **2.10.3:** the complete operator
-      upgrade / backup / verification / rollback / partial-deployment-recovery
-      runbook is §10 of
-      [RELEASE-NOTES-2.10.3.md](RELEASE-NOTES-2.10.3.md). It extends the
+      env vars or migrations changed. **2.11.0:** the complete operator
+      upgrade / backup / verification / rollback runbook is §10 of
+      [RELEASE-NOTES-2.11.0.md](RELEASE-NOTES-2.11.0.md) (extending the
+      2.10.3 runbook). It extends the
       corrected GHCR prebuilt-image topology (`TORNSCOPE_VERSION`, one-shot
       `migrate` service, OCI revision / `x-tornscope-build` identity) first
       documented in §10 of [RELEASE-NOTES-2.10.2.md](RELEASE-NOTES-2.10.2.md).

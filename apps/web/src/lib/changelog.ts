@@ -30,8 +30,25 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.10.3",
+    version: "2.11.0",
     current: true,
+    summary:
+      "Historical analytics expansion: TornScope now closes the Phase 0 collection gaps and lets you measure change over time. Money and education positions are snapshotted hourly, seven more money-log categories are collected, and long histories resume cleanly instead of restarting at the page cap. On top of that history sit Period-over-Period compare blocks on Overview, Economy and Progression, Personal Records, a unified Progression Timeline and a Weekly Summary. Two EXPAND-ONLY migrations add the new snapshot tables and nullable walk-resume columns; no existing history is touched, rewritten or fabricated.",
+    changes: [
+      { kind: "Added", text: "Period-over-Period compare: Overview, Economy and Progression can show the previous equivalent period next to the current one (?compare=prev), with honest coverage labels — windows that cannot be proven from collected history report coverage instead of zeros." },
+      { kind: "Added", text: "Personal Records and the Progression Timeline: all-time records are gathered over the full collected history (not a mislabelled recent window), and Progression gains a unified timeline section combining the existing evidence families." },
+      { kind: "Added", text: "Weekly Summary on Today, backed by a weekly_summary_ready notification produced on the Monday-local gate with content-week deduplication, so a week is summarised once — never replayed." },
+      { kind: "Added", text: "Hourly MoneySnapshot and change-gated EducationSnapshot collection from the live-only /user/money and /user/education endpoints. History starts at deploy: snapshot series are never backfilled or fabricated retroactively, and education completions are dated by observation window only." },
+      { kind: "Added", text: "Seven more money-log categories are now collected (vault, hunting, missions, racing, bounties, education, ammo), widening money-history coverage for existing profiles from their initial-window start." },
+      { kind: "Improved", text: "Resumable backward walks: when a paginated history walk reaches the page cap before its boundary, the next run resumes below the last seen position segment-by-segment instead of restarting at the newest page forever (new nullable walkBoundary / walkResumeBefore / walkInitial / walkNewestSeen state on SyncState and SyncCategoryState; existing rows read NULL = no walk in flight)." },
+      { kind: "Improved", text: "SyncRun retention: sync-run metadata is pruned to 90 days in daily maintenance (per profile, batched, count-logged), keeping the operational history bounded without touching user history." },
+      { kind: "Fixed", text: "Cursor-gap closure: incomplete walks (max_pages, cursor_stalled, callback_stop) no longer advance any cursor — category, resource watermark, attacks or events. Affected categories stay due and drain on later runs instead of silently skipping a segment of history. Already-gapped categories still need the documented one-time restart-backfill; this release prevents new gaps." },
+      { kind: "Technical", text: "EXPAND-ONLY migrations: 20261210090000_p0_money_education_snapshots creates the two snapshot tables (empty at deploy) and 20261210120000_p0_walk_resume_columns adds nullable walk-resume columns. No existing table, column or row is altered or dropped. Apply migrations before the 2.11.0 app starts (the Compose migrate service enforces the order); the previous 2.10.3 application tolerates the expanded schema, so an application rollback does not require a schema downgrade. No new environment variables; API additions are backward-compatible." },
+    ],
+  },
+  {
+    version: "2.10.3",
+    current: false,
     summary:
       "Patch release: travel pre-landing warnings work again with the Torn API v2 live /user payload. The live timer reader now recognises an in-flight selection from time_left > 0 and uses arrival_at as the stable landing instant, with a now + time_left fallback and unchanged legacy v1 compatibility. No schema migration and no new environment variables.",
     changes: [
