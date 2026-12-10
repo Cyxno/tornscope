@@ -159,7 +159,9 @@ describe("profile/browser wording", () => {
 });
 
 describe("environment presentation", () => {
-  const header = read("../../web/src/lib/components/Header.svelte");
+  // 2.13 editorial: the environment chip lives on the Masthead now (the
+  // retired Header component carried it before).
+  const header = read("../../web/src/lib/components/editorial/Masthead.svelte");
   const layout = read("../../web/src/routes/+layout.svelte");
 
   it("header shows the environment label beside the wordmark (production default)", () => {
