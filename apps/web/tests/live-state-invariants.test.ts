@@ -95,7 +95,11 @@ describe("invariant: Overview == Today for the same payload", () => {
     // (deriveLiveBoard → barFullDisplay/barFillPct inside $lib/live-now) —
     // a stronger form of the same delegation this pin originally enforced
     // against the page-local barFullDisplay call.
-    expect(today).toContain("deriveLiveBoard(data, null, serverNowMs, td.displayTime)");
+    // Live/Today redesign: the second argument is now the page's
+    // best-effort OC fetch (`ocs`, same endpoint + adaptation as the
+    // Overview cockpit) instead of a constant null — the derivation and
+    // its invariants are unchanged; the row is simply no longer starved.
+    expect(today).toContain("deriveLiveBoard(data, ocs, serverNowMs, td.displayTime)");
     // No parallel full-decision logic may remain: Today must not decide
     // Full from regenState or an elapsed fullAt by itself.
     expect(today).not.toMatch(/regenState\s*===\s*"full"/);
