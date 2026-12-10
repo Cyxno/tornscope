@@ -7,6 +7,12 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import Disclosure from "$lib/components/Disclosure.svelte";
+  import ProgressBar from "$lib/components/ProgressBar.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
@@ -175,76 +181,72 @@
       />
     {:else}
       {#if staleMsg}
-        <p class="rounded-tile border border-warning/30 bg-warning/5 px-5 py-3 text-xs leading-relaxed text-warning">
-          <span class="font-medium">{staleMsg.title}.</span>
-          {staleMsg.hint}
-        </p>
+        <Notice tone="warning">
+          <span><span class="font-medium">{staleMsg.title}.</span> {staleMsg.hint}</span>
+        </Notice>
       {/if}
       {#if summary.coverage.trackingSince !== null}
-        <details class="group rounded-tile border border-border bg-surface px-5 py-3 text-xs leading-relaxed text-fg-muted">
-          <summary class="flex cursor-pointer items-center justify-between gap-3 font-medium text-fg transition-colors hover:text-accent [&::-webkit-details-marker]:hidden">
-            Trip data coverage
-            <span class="transition-transform group-open:rotate-180">▾</span>
-          </summary>
-          <p class="mt-2.5 border-t border-border pt-2.5">
-            Full trip data available from Torn: {summary.coverage.completeTripsFrom !== null ? td.displayDate(summary.coverage.completeTripsFrom) : "—"}
-            <span class="mx-2 text-border-strong">·</span>
-            TornScope tracking since: {td.displayDate(summary.coverage.trackingSince)}
-            — trips are stored permanently from that point and do not disappear when Torn prunes its logs.
-            {#if dateRange.from !== undefined && dateRange.from < summary.coverage.trackingSince}
-              <span class="font-medium text-warning"> The selected range predates complete trip coverage, so it shows partial history — no zeros are invented.</span>
-            {/if}
-          </p>
-        </details>
+        <Disclosure title="Trip data coverage">
+          Full trip data available from Torn: {summary.coverage.completeTripsFrom !== null ? td.displayDate(summary.coverage.completeTripsFrom) : "—"}
+          <span class="mx-2 text-border-strong">·</span>
+          TornScope tracking since: {td.displayDate(summary.coverage.trackingSince)}
+          — trips are stored permanently from that point and do not disappear when Torn prunes its logs.
+          {#if dateRange.from !== undefined && dateRange.from < summary.coverage.trackingSince}
+            <span class="font-medium text-warning"> The selected range predates complete trip coverage, so it shows partial history — no zeros are invented.</span>
+          {/if}
+        </Disclosure>
       {/if}
 
       <!-- Estimate block: the page's hero figure, on open canvas -->
       <section class="section-rule" aria-label="Estimated profit">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p class="section-label">Tracked trip profit</p>
-          <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-warning">estimated</span>
+          <span class="text-[10px] font-medium uppercase tracking-[0.14em] text-warning">estimated</span>
         </div>
         <p class="hero-num tnum mt-3 {summary.estimatedProfit.value === null ? 'text-fg-faint' : summary.estimatedProfit.value >= 0 ? 'text-positive' : 'text-negative'}">
           {formatKpiValue(summary.estimatedProfit, formatSignedMoneyCompact)}
         </p>
-        <dl class="mt-6 grid grid-cols-2 gap-y-5 md:grid-cols-5 md:divide-x md:divide-border">
-          <div class="md:pr-6">
-            <dt class="text-[11px] font-medium text-fg-faint">Trips</dt>
-            <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{summary.trips}</dd>
-            <dd class="tnum text-[11px] text-fg-faint">{summary.overview?.tripsPerDay != null ? `${summary.overview.tripsPerDay.toFixed(1)}/day` : ""}{summary.overview?.destinationsVisited ? ` · ${summary.overview.destinationsVisited} destinations` : ""}</dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="text-[11px] font-medium text-fg-faint" title="Sum of recorded flight durations of completed trips — exact own-history data">Flight time</dt>
-            <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{summary.overview ? formatDuration(summary.overview.flightTimeSeconds) : "—"}</dd>
-            <dd class="tnum text-[11px] text-fg-faint">{summary.overview?.averageFlightSeconds != null ? `avg ${formatDuration(summary.overview.averageFlightSeconds)}` : ""}</dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="text-[11px] font-medium text-fg-faint">Profit / hour <span class="text-warning">est.</span></dt>
-            <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{formatKpiValue(summary.profitPerHour, formatSignedMoneyCompact)}</dd>
-          </div>
-          <div class="md:px-6">
-            <dt class="text-[11px] font-medium text-fg-faint">Profit / trip <span class="text-warning">est.</span></dt>
-            <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{formatKpiValue(summary.averageTripProfit, formatSignedMoneyCompact)}</dd>
-          </div>
-          <div class="md:pl-6">
-            <dt class="text-[11px] font-medium text-fg-faint">Top item <span class="text-warning">est.</span></dt>
-            <dd class="mt-1 truncate text-[22px] font-semibold text-fg" title={summary.topItem.item ?? ""}>{summary.topItem.item ?? "—"}</dd>
-            {#if summary.topItem.profit !== null}
-              <dd class="tnum text-[11px] {summary.topItem.profit >= 0 ? 'text-positive' : 'text-negative'}">{formatSignedMoneyCompact(summary.topItem.profit)}</dd>
-            {/if}
-          </div>
-        </dl>
+        <StatStrip cols={5} class="mt-6">
+          <KpiCard
+            label="Trips"
+            value={String(summary.trips)}
+            sub={summary.overview?.tripsPerDay != null || summary.overview?.destinationsVisited ? `${summary.overview?.tripsPerDay != null ? `${summary.overview.tripsPerDay.toFixed(1)}/day` : ""}${summary.overview?.destinationsVisited ? ` · ${summary.overview.destinationsVisited} destinations` : ""}` : null}
+          />
+          <KpiCard
+            label="Flight time"
+            value={summary.overview ? formatDuration(summary.overview.flightTimeSeconds) : "—"}
+            title="Sum of recorded flight durations of completed trips — exact own-history data"
+            sub={summary.overview?.averageFlightSeconds != null ? `avg ${formatDuration(summary.overview.averageFlightSeconds)}` : null}
+          />
+          <KpiCard label="Profit / hour est." value={formatKpiValue(summary.profitPerHour, formatSignedMoneyCompact)} />
+          <KpiCard label="Profit / trip est." value={formatKpiValue(summary.averageTripProfit, formatSignedMoneyCompact)} />
+          <KpiCard
+            label="Top item est."
+            value={summary.topItem.item ?? "—"}
+            title={summary.topItem.item ?? ""}
+          >
+            {#snippet sub()}
+              {@const topProfit = summary?.topItem.profit ?? null}
+              {#if topProfit !== null}
+                <span class={topProfit >= 0 ? "text-positive" : "text-negative"}>{formatSignedMoneyCompact(topProfit)}</span>
+              {/if}
+            {/snippet}
+          </KpiCard>
+        </StatStrip>
         {#if summary.estimatedProfit.availability === "incomplete"}
-          <p class="mt-3 text-[11px] text-warning">Some purchases exist without an attachable trip — they are excluded from tracked profit, never mixed in.</p>
+          <Notice tone="warning" class="mt-4">
+            <span>Some purchases exist without an attachable trip — they are excluded from tracked profit, never mixed in.</span>
+          </Notice>
         {/if}
       </section>
 
       <!-- Destination ranking: the primary visual, on open canvas -->
       <section class="section-rule" aria-label="Destinations">
-        <div class="flex items-baseline justify-between gap-3">
-          <h2 class="section-label">Destinations — ranked by estimated profit</h2>
-          <span class="hidden text-[11px] text-fg-faint sm:inline">bar length = |profit|</span>
-        </div>
+        <SectionHeader title="Destinations — ranked by estimated profit">
+          {#snippet actions()}
+            <span class="hidden text-[11px] text-fg-faint sm:inline">bar length = |profit|</span>
+          {/snippet}
+        </SectionHeader>
         {#if destRows.length === 0}
           <p class="mt-4 text-[13px] text-fg-faint">No destinations in this range yet.</p>
         {:else}
@@ -279,18 +281,18 @@
       </section>
 
       {#if summary.unattachedPurchases.count > 0}
-        <details class="group rounded-tile border border-border bg-surface px-5 py-3 text-xs leading-relaxed text-fg-muted">
-          <summary class="flex cursor-pointer items-center justify-between gap-3 text-fg transition-colors hover:text-accent [&::-webkit-details-marker]:hidden">
-            {summary.unattachedPurchases.count} unmatched abroad purchase{summary.unattachedPurchases.count === 1 ? "" : "s"}
-            <span class="tnum font-normal text-fg-muted">{formatMoneyCompact(summary.unattachedPurchases.spend)}</span>
-          </summary>
-          <p class="mt-2.5 border-t border-border pt-2.5">
-            ({formatMoneyCompact(summary.unattachedPurchases.spend)} across {summary.unattachedPurchases.itemsBought} items) whose
-            trip cannot be attached confidently — the departure/arrival logs Torn exposes no longer cover them. The purchases and
-            their destinations are kept permanently; they are shown separately and never mixed into Tracked trip profit or
-            profit/hour, since their trip duration is unknown.
-          </p>
-        </details>
+        <Disclosure title={`${summary.unattachedPurchases.count} unmatched abroad purchase${summary.unattachedPurchases.count === 1 ? "" : "s"}`}>
+          {#snippet summaryRight()}
+            {@const unattachedSpend = summary?.unattachedPurchases.spend}
+            {#if unattachedSpend !== undefined}
+              <span class="tnum font-normal text-fg-muted">{formatMoneyCompact(unattachedSpend)}</span>
+            {/if}
+          {/snippet}
+          ({formatMoneyCompact(summary.unattachedPurchases.spend)} across {summary.unattachedPurchases.itemsBought} items) whose
+          trip cannot be attached confidently — the departure/arrival logs Torn exposes no longer cover them. The purchases and
+          their destinations are kept permanently; they are shown separately and never mixed into Tracked trip profit or
+          profit/hour, since their trip duration is unknown.
+        </Disclosure>
       {/if}
 
       <section class="grid grid-cols-1 gap-6 lg:grid-cols-5">
@@ -313,9 +315,7 @@
                         {/if}
                       </span>
                     </div>
-                    <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
-                      <div class="h-full rounded-full" style="width: {row.width}%; background: {row.color}"></div>
-                    </div>
+                    <ProgressBar class="mt-1.5" value={row.width} fillStyle="background: {row.color}" />
                   </li>
                 {/each}
               </ul>
@@ -353,7 +353,7 @@
                     type="button"
                     role="tab"
                     aria-selected={chartMetric === key}
-                    class="chip cursor-pointer !py-1 text-xs {chartMetric === key ? 'chip-accent' : 'text-fg-muted hover:text-fg'}"
+                    class="chip cursor-pointer {chartMetric === key ? 'chip-accent' : 'text-fg-muted hover:text-fg'}"
                     onclick={() => (chartMetric = key as typeof chartMetric)}
                   >
                     {label}
@@ -459,7 +459,7 @@
                     <td>
                       <span class="font-medium text-fg">{trip.destination}</span>
                       {#if trip.returnedAt === null}
-                        <span class="chip chip-accent ml-2 !px-1.5 !text-[10px]">
+                        <span class="chip chip-accent chip-xs ml-2">
                           <span class="live-dot h-1 w-1 rounded-full bg-accent"></span>
                           in flight
                         </span>
@@ -528,7 +528,7 @@
                     <span>{trip.itemsBought} items</span>
                     <span class="tnum">{formatMoneyCompact(-trip.spend)}</span>
                     {#if trip.returnedAt === null}
-                      <span class="chip chip-accent !px-1.5 !text-[10px]"><span class="live-dot h-1 w-1 rounded-full bg-accent"></span> in flight</span>
+                      <span class="chip chip-accent chip-xs"><span class="live-dot h-1 w-1 rounded-full bg-accent"></span> in flight</span>
                     {/if}
                   </div>
                 </button>

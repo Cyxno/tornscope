@@ -6,6 +6,7 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -16,6 +17,9 @@
   let loading = $state(true);
   let loadingMore = $state(false);
   let error = $state<string | null>(null);
+  // Load-more failures stay local to the table footer — the loaded rows
+  // must survive a pagination hiccup (2.12 P2).
+  let loadMoreError = $state<string | null>(null);
   let reloadToken = $state(0);
 
   const LIMIT = 50;
@@ -64,11 +68,12 @@
   async function loadMore() {
     if (!data?.nextCursor || loadingMore) return;
     loadingMore = true;
+    loadMoreError = null;
     try {
       const res = await deepAnalytics.logs({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, activeFilters, LIMIT, data.nextCursor);
       data = { ...res, items: [...data.items, ...res.items] };
     } catch (err) {
-      error = err instanceof ApiClientError ? err.message : (err as Error).message;
+      loadMoreError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
       loadingMore = false;
     }
@@ -202,7 +207,7 @@
                 <th>When</th>
                 <th>Category</th>
                 <th>Type</th>
-                <th class="hidden md:table-cell">Summary</th>
+                <th>Summary</th>
                 <th class="text-right">Money</th>
                 <th class="text-right">Energy</th>
                 <th class="w-8"></th>
@@ -215,7 +220,7 @@
                   <td class="tnum whitespace-nowrap text-fg-muted" title={td.displayDateTime(log.occurredAt)}>{td.displayDate(log.occurredAt)}</td>
                   <td class="whitespace-nowrap text-fg-muted">{log.category ?? "—"}</td>
                   <td class="max-w-[220px] truncate font-medium text-fg" title={log.title}>{log.title}</td>
-                  <td class="hidden max-w-[280px] truncate text-fg-muted md:table-cell">{log.summary ?? ""}</td>
+                  <td class="max-w-[280px] truncate text-fg-muted">{log.summary ?? ""}</td>
                   <td class="tnum whitespace-nowrap text-right font-medium {log.money === null ? 'text-fg-faint' : log.money < 0 ? 'text-negative' : 'text-positive'}">
                     {log.money !== null ? moneyCell(log.money) : "—"}
                   </td>
@@ -230,7 +235,7 @@
                   <tr class="bg-surface-2/40">
                     <td colspan="7">
                       <div class="px-2 py-3">
-                        <p class="text-[11px] font-medium uppercase tracking-[0.12em] text-fg-faint">Payload digest</p>
+                        <p class="section-label">Payload digest</p>
                         <dl class="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3">
                           {#each log.details as d (d.key)}
                             <div class="flex min-w-0 items-baseline justify-between gap-3">
@@ -253,6 +258,16 @@
             </tbody>
           </table>
         </div>
+        {#if loadMoreError}
+          <div class="border-t border-border px-4 pt-4">
+            <Notice tone="error">
+              <span>Could not load more logs: {loadMoreError}</span>
+              {#snippet action()}
+                <button class="btn btn-sm" onclick={() => void loadMore()}>Retry</button>
+              {/snippet}
+            </Notice>
+          </div>
+        {/if}
         {#if data.nextCursor}
           <div class="border-t border-border p-4 text-center">
             <button class="btn btn-sm cursor-pointer" onclick={loadMore} disabled={loadingMore}>

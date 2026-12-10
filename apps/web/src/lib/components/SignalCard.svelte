@@ -28,10 +28,10 @@
   <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
     <span class="text-[10px] font-semibold uppercase tracking-[0.14em] {categoryStyle[signal.category] ?? 'text-fg-faint'}">{signal.category}</span>
     {#if isNew}
-      <span class="chip chip-accent !px-1.5 !py-0 !text-[9px] uppercase">new</span>
+      <span class="chip chip-accent chip-xs">new</span>
     {/if}
     <span class="ml-auto flex items-center gap-2">
-      <span class="text-[10px] uppercase tracking-[0.12em] text-fg-faint" title="Decision confidence — how much the evidence supports this comparison">{confidenceLabel[signal.confidence]}</span>
+      <span class="text-[10px] uppercase tracking-[0.14em] text-fg-faint" title="Decision confidence — how much the evidence supports this comparison">{confidenceLabel[signal.confidence]}</span>
       <ProvenanceBadge level={signal.provenance} />
     </span>
   </div>

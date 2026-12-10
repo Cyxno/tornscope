@@ -6,10 +6,13 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import BreakdownList from "$lib/components/BreakdownList.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
-  import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
   import { availabilityHasData } from "$lib/capabilities";
   import { C, LEGEND, GRID, timeAxis, countAxis, dayLabel, axisTimeTooltip, MOTION, accentRgba } from "$lib/charts";
   import * as td from "$lib/time-display.svelte.js";
@@ -108,44 +111,23 @@
     {@const logsAv = data.availability?.logs}
     {@const logsBlocked = logsAv !== undefined && !availabilityHasData(logsAv)}
 
-    <!-- Energy balance: the page's summary — five open columns, no box -->
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-5 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title={provenanceNote[data.balance.generated.provenance]}>Natural regen</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{energy(data.balance.generated.value)}</dd>
-        <dd class="mt-0.5"><ProvenanceBadge level={data.balance.generated.provenance} /></dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Refills + Xanax + energy drinks delivered inside the range">Gained externally</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-positive">{energy(data.balance.gainedExternally.value)}</dd>
-        <dd class="mt-0.5"><ProvenanceBadge level={data.balance.gainedExternally.provenance} /></dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Gym is exact from logs; the rest is bounded bar-decline inference — withheld when there is no bar coverage">Energy spent</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{energy(data.balance.spent.value)}</dd>
-        <dd class="mt-0.5"><ProvenanceBadge level={data.balance.spent.provenance} /></dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Overdose energy losses, exact from the logs' own energy_decreased values">Energy lost</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.balance.lost.value > 0 ? 'text-negative' : 'text-fg'}">{energy(data.balance.lost.value)}</dd>
-        <dd class="mt-0.5"><ProvenanceBadge level={data.balance.lost.provenance} /></dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint" title="Generated + gained − spent − lost. Only shown when bar history covers the range — never a partial guess">Net energy</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{energy(data.balance.net.value)}</dd>
-        <dd class="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-fg-faint">{data.balance.net.value === null ? "uncovered" : "net of all four"}</dd>
-      </div>
-    </dl>
+    <!-- Energy balance: the page's summary KPI row -->
+    <StatStrip cols={5}>
+      <KpiCard label="Natural regen" value={energy(data.balance.generated.value)} provenance={data.balance.generated.provenance} title={provenanceNote[data.balance.generated.provenance]} />
+      <KpiCard label="Gained externally" value={energy(data.balance.gainedExternally.value)} provenance={data.balance.gainedExternally.provenance} tone="positive" title="Refills + Xanax + energy drinks delivered inside the range" />
+      <KpiCard label="Energy spent" value={energy(data.balance.spent.value)} provenance={data.balance.spent.provenance} title="Gym is exact from logs; the rest is bounded bar-decline inference — withheld when there is no bar coverage" />
+      <KpiCard label="Energy lost" value={energy(data.balance.lost.value)} provenance={data.balance.lost.provenance} tone={data.balance.lost.value > 0 ? "negative" : "neutral"} title="Overdose energy losses, exact from the logs' own energy_decreased values" />
+      <KpiCard label="Net energy" value={energy(data.balance.net.value)} title="Generated + gained − spent − lost. Only shown when bar history covers the range — never a partial guess" sub={data.balance.net.value === null ? "uncovered" : "net of all four"} />
+    </StatStrip>
 
     {#if logsBlocked && logsAv}
       <StateMessage state="permission" title="Full energy history needs the User Logs permission" hint="Energy sources and losses are read from your own stored Torn logs. Grant the log selection in Settings to deepen this page." />
     {/if}
 
     {#if coverageCopy}
-      <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs leading-relaxed text-fg-muted">
-        <span class="font-medium text-fg">Coverage:</span>
-        {coverageCopy}
-      </p>
+      <Notice tone="info">
+        <span><span class="font-medium text-fg">Coverage:</span> {coverageCopy}</span>
+      </Notice>
     {/if}
 
     <!-- Hero chart: daily/weekly/monthly gained vs spent vs lost -->
@@ -163,23 +145,15 @@
         {#if data.sources.length === 0}
           <StateMessage state="empty" compact title="No energy gains in this range" />
         {:else}
-          <ul class="divide-y divide-border">
-            {#each data.sources as row (row.category)}
-              <li class="flex items-baseline justify-between gap-3 py-2.5">
-                <div>
-                  <p class="text-[13.5px] font-medium text-fg">{row.label}</p>
-                  <p class="text-[11px] text-fg-faint">
-                    {row.events > 0 ? `${row.events} event${row.events === 1 ? "" : "s"}` : "derived from bar observations"}
-                    {#if row.pointsUsed}{` · ${formatNumberCompact(row.pointsUsed)} points`}{/if}
-                  </p>
-                </div>
-                <div class="text-right">
-                  <p class="tnum text-[15px] font-semibold text-fg">{energy(row.amount)} E</p>
-                  <p class="text-[11px] text-fg-faint">{row.share !== null ? `${Math.round(row.share * 100)}% of total` : ""}</p>
-                </div>
-              </li>
-            {/each}
-          </ul>
+          <BreakdownList
+            rows={data.sources.map((row) => ({
+              key: row.category,
+              label: row.label,
+              meta: `${row.events > 0 ? `${row.events} event${row.events === 1 ? "" : "s"}` : "derived from bar observations"}${row.pointsUsed ? ` · ${formatNumberCompact(row.pointsUsed)} points` : ""}`,
+              value: `${energy(row.amount)} E`,
+              share: row.share !== null ? `${Math.round(row.share * 100)}% of total` : null,
+            }))}
+          />
           <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
             Xanax energy applies the documented +250 per use — normal-use logs carry no energy field. Points spent on refills are exact from the log.
           </p>
@@ -190,20 +164,15 @@
         {#if data.uses.length === 0}
           <StateMessage state="empty" compact title="No energy use observed in this range" />
         {:else}
-          <ul class="divide-y divide-border">
-            {#each data.uses as row (row.category)}
-              <li class="flex items-baseline justify-between gap-3 py-2.5">
-                <div>
-                  <p class="text-[13.5px] font-medium text-fg">{row.label}</p>
-                  <p class="text-[11px] text-fg-faint">{row.events > 0 ? `${row.events} recorded event${row.events === 1 ? "" : "s"}` : "bounded inference"}</p>
-                </div>
-                <div class="text-right">
-                  <p class="tnum text-[15px] font-semibold text-fg">{row.provenance === "inferred" ? "~" : ""}{energy(row.amount)} E</p>
-                  <p class="text-[11px] text-fg-faint">{row.share !== null ? `${Math.round(row.share * 100)}% of outflow` : ""}</p>
-                </div>
-              </li>
-            {/each}
-          </ul>
+          <BreakdownList
+            rows={data.uses.map((row) => ({
+              key: row.category,
+              label: row.label,
+              meta: row.events > 0 ? `${row.events} recorded event${row.events === 1 ? "" : "s"}` : "bounded inference",
+              value: `${row.provenance === "inferred" ? "~" : ""}${energy(row.amount)} E`,
+              share: row.share !== null ? `${Math.round(row.share * 100)}% of outflow` : null,
+            }))}
+          />
           <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
             Gym energy is exact from Torn's gym-train logs. Attack/revive use cannot be read from logs — it appears only as a bounded share of observed bar declines.
           </p>
@@ -214,45 +183,29 @@
         {#if data.losses.length === 0}
           <StateMessage state="empty" compact title="No overdose energy losses in this range" hint="Only overdoses whose payload records an energy drain count — never an invented loss." />
         {:else}
-          <ul class="divide-y divide-border">
-            {#each data.losses as row (row.category)}
-              <li class="flex items-baseline justify-between gap-3 py-2.5">
-                <div>
-                  <p class="text-[13.5px] font-medium text-fg">{row.label} overdose</p>
-                  <p class="text-[11px] text-fg-faint">{row.events} event{row.events === 1 ? "" : "s"}</p>
-                </div>
-                <p class="tnum text-[15px] font-semibold text-negative">-{energy(row.amount)} E</p>
-              </li>
-            {/each}
-          </ul>
+          <BreakdownList
+            rows={data.losses.map((row) => ({
+              key: row.category,
+              label: `${row.label} overdose`,
+              meta: `${row.events} event${row.events === 1 ? "" : "s"}`,
+              value: `-${energy(row.amount)} E`,
+              valueClass: "text-negative",
+            }))}
+          />
         {/if}
       </Panel>
     </section>
 
     <!-- Intelligence strip -->
     <Panel title="Energy intelligence" caption="Derived habits over this range — labelled estimates stay estimates">
-      <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-4 md:divide-x md:divide-border">
-        <div class="md:pr-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Average energy / day</dt>
-          <dd class="tnum mt-1 text-lg font-semibold text-fg">{data.intelligence.averageEnergyPerDay.value !== null ? formatNumberCompact(Math.round(data.intelligence.averageEnergyPerDay.value)) + " E" : "—"}</dd>
-          <dd class="text-[11px] text-fg-faint">derived — regen + gains over covered days</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint" title="Xanax uses per calendar day in the range">Xanax / day</dt>
-          <dd class="tnum mt-1 text-lg font-semibold text-fg">{data.intelligence.xanaxPerDay.value !== null ? formatDecimal(data.intelligence.xanaxPerDay.value, 1) : "—"}</dd>
-          <dd class="text-[11px] text-warning">estimated</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint" title="Exact from each refill log's own payload">Refills used</dt>
-          <dd class="tnum mt-1 text-lg font-semibold text-fg">{data.intelligence.refillCount}</dd>
-          <dd class="text-[11px] text-fg-faint">{formatNumberCompact(data.intelligence.refillEnergy)} E{data.intelligence.refillPointsSpent !== null ? ` · ${formatNumberCompact(data.intelligence.refillPointsSpent)} points` : ""}</dd>
-        </div>
-        <div class="md:pl-5">
-          <dt class="text-[11px] font-medium text-fg-faint" title="Lower bound of natural energy generated while your bar sat pinned at maximum — estimated from your observed regen rate">Regen lost at cap</dt>
-          <dd class="tnum mt-1 text-lg font-semibold text-fg">{data.intelligence.potentialRegenWhileCapped.value !== null ? `~${formatNumberCompact(Math.round(data.intelligence.potentialRegenWhileCapped.value))} E` : "—"}</dd>
-          <dd class="text-[11px] text-fg-faint">{data.intelligence.cappedHoursObserved > 0 ? `${formatDecimal(data.intelligence.cappedHoursObserved, 1)}h observed at cap` : "never capped"}</dd>
-        </div>
-      </dl>
+      <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 xl:grid-cols-4">
+        <KpiCard flat label="Average energy / day" valueSize="md" value={data.intelligence.averageEnergyPerDay.value !== null ? formatNumberCompact(Math.round(data.intelligence.averageEnergyPerDay.value)) + " E" : "—"} sub="derived — regen + gains over covered days" />
+        <KpiCard flat label="Xanax / day" valueSize="md" title="Xanax uses per calendar day in the range" value={data.intelligence.xanaxPerDay.value !== null ? formatDecimal(data.intelligence.xanaxPerDay.value, 1) : "—"}>
+          {#snippet sub()}<span class="text-warning">estimated</span>{/snippet}
+        </KpiCard>
+        <KpiCard flat label="Refills used" valueSize="md" title="Exact from each refill log's own payload" value={String(data.intelligence.refillCount)} sub={`${formatNumberCompact(data.intelligence.refillEnergy)} E${data.intelligence.refillPointsSpent !== null ? ` · ${formatNumberCompact(data.intelligence.refillPointsSpent)} points` : ""}`} />
+        <KpiCard flat label="Regen lost at cap" valueSize="md" title="Lower bound of natural energy generated while your bar sat pinned at maximum — estimated from your observed regen rate" value={data.intelligence.potentialRegenWhileCapped.value !== null ? `~${formatNumberCompact(Math.round(data.intelligence.potentialRegenWhileCapped.value))} E` : "—"} sub={data.intelligence.cappedHoursObserved > 0 ? `${formatDecimal(data.intelligence.cappedHoursObserved, 1)}h observed at cap` : "never capped"} />
+      </div>
     </Panel>
 
     <p class="text-[11px] leading-relaxed text-fg-faint">

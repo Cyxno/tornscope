@@ -41,15 +41,15 @@
     {#each destinations as d (d.href)}
       <a
         href={d.href}
-        class="group flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-4 transition-colors hover:border-accent/40"
+        class="group flex flex-col gap-2.5 rounded-card border border-border bg-surface p-4 shadow-panel transition-colors hover:border-accent/40 hover:bg-surface-2"
       >
         <span class="flex items-center gap-2.5">
           <Icon name={d.icon} size={18} class="text-accent" />
           <span class="text-[14px] font-semibold text-fg">{d.title}</span>
           <Icon
-            name="chevron-down"
+            name="arrow-up-right"
             size={14}
-            class="ml-auto -rotate-90 text-fg-faint transition-transform duration-150 group-hover:translate-x-0.5"
+            class="ml-auto text-fg-faint transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
           />
         </span>
         <span class="text-[12.5px] leading-relaxed text-fg-muted">{d.description}</span>

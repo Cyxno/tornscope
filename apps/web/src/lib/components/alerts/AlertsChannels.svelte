@@ -4,6 +4,8 @@
   import Panel from "$lib/components/Panel.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import type { AlertChannelDto } from "@tornscope/shared";
 
   /**
@@ -80,8 +82,19 @@
     }
   }
 
-  async function removeChannel(channel: AlertChannelDto): Promise<void> {
-    if (!window.confirm("Remove this Discord channel? Pending deliveries for it stop retrying.")) return;
+  // Removal goes through the shared ConfirmDialog (2.12 P2).
+  let pendingChannel = $state<AlertChannelDto | null>(null);
+  let removeOpen = $state(false);
+
+  function removeChannel(channel: AlertChannelDto): void {
+    pendingChannel = channel;
+    removeOpen = true;
+  }
+
+  async function confirmRemoveChannel(): Promise<void> {
+    const channel = pendingChannel;
+    pendingChannel = null;
+    if (!channel) return;
     busy = channel.id;
     try {
       await endpoints.alertsDeleteChannel(channel.id);
@@ -100,16 +113,16 @@
 </script>
 
 {#if notice}
-  <div
-    class="mb-4 rounded-tile border px-4 py-2.5 text-[13px] {notice.tone === 'ok'
-      ? 'border-positive/25 bg-positive/5 text-fg'
-      : 'border-negative/30 bg-negative/5 text-negative'}"
-    role="status"
-  >
-    {notice.text}
-    <button class="ml-2 underline decoration-border underline-offset-2 hover:text-fg-muted" onclick={() => (notice = null)}>Dismiss</button>
-  </div>
+  <Notice tone={notice.tone === "ok" ? "success" : "error"} class="mb-4" onDismiss={() => (notice = null)}>{notice.text}</Notice>
 {/if}
+
+<ConfirmDialog
+  bind:open={removeOpen}
+  title="Remove this Discord channel?"
+  body="Pending deliveries for it stop retrying."
+  confirmLabel="Remove channel"
+  onconfirm={() => void confirmRemoveChannel()}
+/>
 
 <Panel title="Add a Discord webhook" caption="Server settings → Integrations → Webhooks → New webhook. The URL is stored encrypted and never shown again.">
   <form
@@ -165,7 +178,7 @@
             <label class="flex items-center gap-2 text-[12px] text-fg-muted">
               <input
                 type="checkbox"
-                class="h-4 w-4 accent-teal-400"
+                class="h-4 w-4 accent-accent"
                 checked={channel.enabled}
                 disabled={busy === channel.id}
                 onchange={(e) => void toggleChannel(channel, (e.currentTarget as HTMLInputElement).checked)}

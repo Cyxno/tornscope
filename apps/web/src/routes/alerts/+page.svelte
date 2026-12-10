@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import LensSwitcher from "$lib/components/LensSwitcher.svelte";
   import AlertsInbox from "$lib/components/alerts/AlertsInbox.svelte";
   import AlertsRules from "$lib/components/alerts/AlertsRules.svelte";
   import AlertsChannels from "$lib/components/alerts/AlertsChannels.svelte";
@@ -58,21 +59,7 @@
   />
 
   <nav aria-label="Alerts sections" class="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:overflow-visible md:px-0">
-    <div class="flex gap-1 rounded-full border border-border bg-surface p-1 md:w-fit" role="tablist">
-      {#each TABS as t (t.id)}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === t.id}
-          class="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all {activeTab === t.id
-            ? 'bg-fg font-semibold text-bg'
-            : 'text-fg-muted hover:text-fg'}"
-          onclick={() => switchTab(t.id)}
-        >
-          {t.label}
-        </button>
-      {/each}
-    </div>
+    <LensSwitcher tabs={TABS} active={activeTab} onselect={(id) => switchTab(id as TabId)} label="Alerts sections" idPrefix="alerts" controls={false} />
   </nav>
 
   <div>

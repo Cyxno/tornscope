@@ -61,6 +61,33 @@
   function onKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") closeSheet();
   }
+
+  // 2.12 P2: while the sheet is open, lock body scroll and trap Tab inside
+  // the dialog (focus was moved in on open and returns to More on close).
+  $effect(() => {
+    if (!sheetOpen || typeof document === "undefined") return;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  });
+
+  function onSheetKeydown(e: KeyboardEvent) {
+    if (e.key !== "Tab" || !sheetEl) return;
+    const focusables = [...sheetEl.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')].filter(
+      (el) => el.offsetParent !== null || el === document.activeElement,
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -106,6 +133,7 @@
     aria-label="All sections"
     tabindex="-1"
     bind:this={sheetEl}
+    onkeydown={onSheetKeydown}
   >
     <button type="button" class="absolute inset-0 bg-black/60" aria-label="Close navigation" onclick={closeSheet}></button>
     <div class="absolute inset-x-0 bottom-0 rise-in rounded-t-2xl border-t border-border bg-bg-raise pb-[calc(env(safe-area-inset-bottom)+72px)] shadow-pop">

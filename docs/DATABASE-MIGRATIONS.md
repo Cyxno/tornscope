@@ -9,15 +9,15 @@ single rule:
 > `prisma migrate deploy` against a copy of the real production schema.
 
 **Current production baseline (verified read-only against production,
-2026-12-10):** latest applied
-`20261207120000_notification_event_lifecycle` (34 migrations, TornScope
-2.10.3). The 2.11.0 delta — `20261210090000_p0_money_education_snapshots`
-and `20261210120000_p0_walk_resume_columns` — is inventoried below and
-pending deployment; after a successful 2.11.0 deploy the baseline advances
-to `20261210120000_p0_walk_resume_columns` (36 migrations). Rehearsal
-against a genuine production copy (2026-12-10): both migrations applied
+2026-12-10):** latest applied `20261210120000_p0_walk_resume_columns`
+(36 migrations, TornScope 2.11.0 — deployed and verified 2026-12-10).
+The 2.11.0 delta — `20261210090000_p0_money_education_snapshots`
+and `20261210120000_p0_walk_resume_columns` — is inventoried below.
+Rehearsal against a genuine production copy (2026-12-10): both migrations applied
 cleanly, every pre-existing row count identical, new tables empty, walk
-columns NULL, second `migrate deploy` a no-op.
+columns NULL, second `migrate deploy` a no-op. **2.12.0 adds no migration**
+(UI-only release; see the 2.12.0 delta at the end of this document), so the
+production baseline stays at 36 migrations through 2.12.0.
 
 ## The rules
 
@@ -304,3 +304,16 @@ reuses the 2.10.2 schema unchanged. No migration directory is added and no
 data backfill is required. The one-shot `migrate` service still runs
 `prisma migrate deploy` before the app containers start: on an already-migrated
 2.10.2 database that is an idempotent no-op ("No pending migrations to apply").
+
+## 2.12.0 migration delta (2.11.0 → 2.12.0; UI Foundation)
+
+None. 2.12.0 is a presentation-only release: the diff touches only
+`apps/web` (routes, components, styles and web tests) plus documentation.
+No migration directory is added, `packages/database` is unchanged, and no
+data backfill is required. The production baseline therefore stays at
+`20261210120000_p0_walk_resume_columns` (36 migrations). Deployment does
+not run the `migrate` service: only the `web`, `api` and `worker` services
+are recreated (`docker compose up -d --no-deps web api worker`), leaving
+PostgreSQL and Redis untouched. Rollback is application-only (restore the
+previous version pin and web/worker digest pins); because the schema is
+unchanged, no database restore is ever needed for this release.

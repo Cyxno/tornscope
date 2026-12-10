@@ -56,7 +56,7 @@
         <div class="mt-4 grid gap-x-10 gap-y-4 md:grid-cols-2">
           {#each groups as group (group.kind)}
             <div class="min-w-0">
-              <p class="section-label text-[10.5px] {KIND_CLASS[group.kind]}">{KIND_LABELS[group.kind]}</p>
+              <p class="section-label {KIND_CLASS[group.kind]}">{KIND_LABELS[group.kind]}</p>
               <ul class="mt-1.5 space-y-1.5">
                 {#each group.entries as entry (entry)}
                   <li class="flex min-w-0 gap-2 text-[12.5px] leading-relaxed text-fg-muted">

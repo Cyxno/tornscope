@@ -39,6 +39,24 @@
   // collapsed family stays closed — but arriving at a child page always
   // re-expands its family (navigation IS the intent to be in that family),
   // so the current route is never hidden inside a collapsed group.
+  // Manual rail collapse (2.12/v0.3): the user can pin the rail to its
+  // 68px icon form at any width (or force it open at xl). Persisted
+  // browser-locally like family collapse; breakpoint defaults unchanged
+  // when the user never toggles (open ≥xl, icons lg–xl).
+  const RAIL_KEY = "tornscope:nav-rail-collapsed";
+  let railCollapsed = $state(browser ? localStorage.getItem(RAIL_KEY) === "1" : false);
+  /** Labels render only when expanded AND ≥xl (the pre-2.12 breakpoint rule). */
+  const labelCls = $derived(railCollapsed ? "hidden" : "hidden xl:block");
+
+  function toggleRail() {
+    railCollapsed = !railCollapsed;
+    try {
+      localStorage.setItem(RAIL_KEY, railCollapsed ? "1" : "0");
+    } catch {
+      // Storage unavailable — collapsing still works for this session.
+    }
+  }
+
   const COLLAPSE_KEY = "tornscope:nav-collapsed-families";
   interface CollapseState {
     collapsed: string[];
@@ -147,20 +165,34 @@
       <span class="absolute -left-3 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent xl:-left-3" aria-hidden="true"></span>
     {/if}
     <Icon name={item.icon} size={18} class="shrink-0 {active ? 'text-accent' : ''}" />
-    <span class="hidden truncate xl:block">{item.label}</span>
+    <span class="{labelCls} truncate">{item.label}</span>
+    {#if item.href === "/alerts" && alertUnread.count > 0}
+      <!-- Unread count on its own row (2.12): labelled mode gets a pill,
+           icon mode a corner dot. (The footer copy of this badge was dead
+           code — Alerts is not a system-section entry.) -->
+      <span
+        class="tnum ml-auto items-center justify-center rounded-full bg-accent px-1.5 text-[10px] font-semibold leading-[1.5] text-bg {railCollapsed
+          ? 'hidden'
+          : 'hidden xl:inline-flex'}"
+        aria-hidden="true">{alertUnread.count > 9 ? "9+" : alertUnread.count}</span
+      >
+      <span class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent {railCollapsed ? '' : 'xl:hidden'}" aria-hidden="true"></span>
+    {/if}
   </a>
 {/snippet}
 
 <!-- Safe-area top inset: in an installed standalone web app on notched
      devices the rail starts under the status bar; 0 in normal browsers. -->
 <aside
-  class="sticky top-0 z-40 hidden h-screen w-[68px] shrink-0 flex-col border-r border-border bg-bg-raise lg:flex xl:w-[228px]"
+  class="sticky top-0 z-40 hidden h-screen shrink-0 flex-col border-r border-border bg-bg-raise lg:flex {railCollapsed
+    ? 'w-sidebar-collapsed'
+    : 'w-[68px] xl:w-sidebar'}"
   style="padding-top: env(safe-area-inset-top);"
 >
   <!-- Brand -->
   <a href="/" class="flex h-16 shrink-0 items-center gap-2.5 border-b border-border px-4 xl:px-5" title="TornScope" aria-label="TornScope — Overview">
     <img src="/icons/tornscope-96.png" alt="" aria-hidden="true" class="h-7 w-7 rounded-lg" />
-    <span class="hidden min-w-0 xl:block">
+    <span class="{labelCls} min-w-0">
       <span class="block text-[14.5px] font-semibold leading-tight tracking-tight text-fg">TornScope</span>
       <span
         class="mt-0.5 inline-block rounded-full border border-accent/30 bg-accent/10 px-1.5 text-[8.5px] font-semibold uppercase leading-[1.4] tracking-[0.14em] text-accent"
@@ -180,7 +212,7 @@
       {#if section.id !== "system"}
         <!-- The Core rows speak for themselves; every other section keeps its label. -->
         {#if section.id !== "core"}
-          <p class="section-label mb-1 hidden px-5 xl:block">{section.label}</p>
+          <p class="section-label mb-1 px-5 {labelCls}">{section.label}</p>
         {/if}
         <div class="mb-2 space-y-0.5 px-2.5 xl:px-3">
           {#each section.entries as item (item.href)}
@@ -207,7 +239,7 @@
                   <span class="absolute -left-3 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent" aria-hidden="true"></span>
                 {/if}
                 <Icon name={family.parent.icon} size={18} class="shrink-0 {(parentActive || childActive) ? 'text-accent' : ''}" />
-                <span class="hidden truncate xl:block">{family.parent.label}</span>
+                <span class="{labelCls} truncate">{family.parent.label}</span>
               </a>
               <button
                 type="button"
@@ -241,6 +273,17 @@
 
   <!-- Bottom: sync health + identity (persistent affordances, not list rows) -->
   <div class="shrink-0 space-y-0.5 border-t border-border px-2.5 py-3 xl:px-3">
+    <button
+      type="button"
+      class="flex min-h-[40px] w-full items-center gap-3 rounded-[10px] px-3 text-[12.5px] font-medium transition-colors text-fg-muted hover:bg-surface hover:text-fg"
+      aria-expanded={!railCollapsed}
+      aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+      title={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+      onclick={toggleRail}
+    >
+      <Icon name="panel-left" size={18} class="shrink-0" />
+      <span class="{labelCls} truncate">{railCollapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
+    </button>
     <a
       href="/sync"
       title="Sync status — {syncLabel}"
@@ -249,7 +292,7 @@
       <span class="relative flex h-[18px] w-[18px] shrink-0 items-center justify-center">
         <span class="h-1.5 w-1.5 rounded-full {syncTone}"></span>
       </span>
-      <span class="hidden min-w-0 xl:block">
+      <span class="{labelCls} min-w-0">
         <span class="block leading-tight">{syncLabel}</span>
         <span class="block text-[10.5px] font-normal leading-tight text-fg-faint">Sync status</span>
       </span>
@@ -261,13 +304,13 @@
     >
       {#if me.data?.torn}
         <span class="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-[8px] font-semibold text-fg">{me.data.torn.name.slice(0, 2).toUpperCase()}</span>
-        <span class="hidden min-w-0 xl:block">
+        <span class="{labelCls} min-w-0">
           <span class="block truncate leading-tight text-fg">{me.data.torn.name}</span>
           <span class="block text-[10.5px] font-normal leading-tight text-fg-faint">Settings</span>
         </span>
       {:else}
         <span class="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-surface-2"><Icon name="settings" size={11} /></span>
-        <span class="hidden xl:block">Settings</span>
+        <span class="{labelCls}">Settings</span>
       {/if}
     </a>
 
@@ -285,7 +328,7 @@
           aria-label={item.href === "/alerts" && alertUnread.count > 0 ? `${item.label} (${alertUnread.count} unread)` : item.label}
         >
           <Icon name={item.icon} size={12} class="shrink-0" />
-          <span class="hidden truncate xl:block">{item.label}</span>
+          <span class="{labelCls} truncate">{item.label}</span>
           {#if item.href === "/alerts" && alertUnread.count > 0}
             <span
               class="tnum absolute -right-2 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[8.5px] font-semibold text-bg"
@@ -298,7 +341,7 @@
 
     <!-- Deployed build identity -->
     {#if build.text}
-      <p class="hidden px-3 pt-1.5 text-[9.5px] font-medium tracking-wide text-fg-faint xl:block" title="Deployed build">{build.text}</p>
+      <p class="px-3 pt-1.5 text-[9.5px] font-medium tracking-wide text-fg-faint {labelCls}" title="Deployed build">{build.text}</p>
     {/if}
   </div>
 </aside>

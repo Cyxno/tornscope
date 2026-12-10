@@ -1,7 +1,9 @@
 @import "tailwindcss";
 
 /*
- * TornScope design system — v0.2 "precision calm".
+ * TornScope design system — v0.2 "precision calm", v0.3 additions in 2.12
+ * (type tokens, chip-xs, sidebar widths, data-motion honor; see
+ * docs/ui-refresh-2.12/01-DESIGN-SYSTEM.md). Existing tokens unchanged.
  *
  * Identity (kept from v0.1, refined):
  * - warm graphite base, never navy/blue-on-blue
@@ -53,6 +55,22 @@
   --control-height: 34px;
   --shadow-panel: var(--ds-shadow-panel);
   --shadow-pop: var(--ds-shadow-pop);
+
+  /* v0.3 (2.12 UI refresh): type scale formalizing the sizes pages already
+     use, so migration replaces arbitrary text-[…] literals token by token.
+     New names only — nothing existing is reshaped. */
+  --text-kpi: 22px;
+  --text-kpi--line-height: 1.2;
+  --text-display: 32px;
+  --text-display--line-height: 1.1;
+
+  /* Shell widths (NavRail expanded / collapsed). */
+  --width-sidebar: 228px;
+  --width-sidebar-collapsed: 68px;
+
+  /* Alias so legacy `border-edge`/`bg-edge` utilities resolve (AlertsInbox
+     divider/read-dot) instead of generating nothing. */
+  --color-edge: var(--ds-border);
 }
 
 /* ═══════════════ Runtime theme variables ═══════════════
@@ -472,6 +490,15 @@ body {
     border-color: rgb(248 113 113 / 0.5);
     color: var(--color-negative);
   }
+  .btn-warning {
+    border-color: rgb(240 178 74 / 0.4);
+    color: var(--color-warning);
+  }
+  .btn-warning:hover {
+    background: rgb(240 178 74 / 0.1);
+    border-color: rgb(240 178 74 / 0.55);
+    color: var(--color-warning);
+  }
   .btn-sm {
     height: var(--control-height-sm);
     padding-inline: 0.7rem;
@@ -517,6 +544,14 @@ body {
     border-color: rgb(var(--ds-accent-rgb) / 0.3);
     background: rgb(var(--ds-accent-rgb) / 0.08);
     color: var(--color-accent);
+  }
+  /* Micro status chip (v0.3): the `!px-1.5 !text-[9px]` recipe pages hand-rolled. */
+  .chip-xs {
+    padding: 0 0.45rem;
+    font-size: 9px;
+    line-height: 1.5;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
   .chip-info {
     border-color: rgb(167 139 250 / 0.3);
@@ -689,4 +724,16 @@ body {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Motion preference (Settings → Appearance): CSS finally honors the stored
+   choice. "reduced" quiets decorative animation even without the OS media
+   flag; charts already handled their own motion in JS. */
+[data-motion="reduced"] .skeleton,
+[data-motion="reduced"] .live-dot,
+[data-motion="reduced"] .rise-in {
+  animation: none;
+}
+[data-motion="reduced"] * {
+  transition-duration: 0.01ms !important;
 }

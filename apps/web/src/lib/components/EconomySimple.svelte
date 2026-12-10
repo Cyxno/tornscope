@@ -3,6 +3,7 @@
   import { formatMoneyCompact, formatSignedMoneyCompact } from "@tornscope/shared";
   import { setDashboardMode } from "$lib/state.svelte";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
+  import Disclosure from "./Disclosure.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -43,7 +44,7 @@
   <div>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <p class="section-label">Net worth change</p>
-      <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint">exact · official Torn snapshots</span>
+      <span class="text-[10px] font-medium uppercase tracking-[0.14em] text-fg-faint">exact · official Torn snapshots</span>
       <ConfidenceBadge meta={economy.confidence.networth} />
     </div>
     <p class="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -134,18 +135,15 @@
         activity or price moves.
       </p>
       <p class="mt-1 text-[11px] text-fg-faint">
-        Shown, not forced into a category — the <button class="underline" onclick={() => setDashboardMode("advanced")}>reconciliation</button> (Advanced) and the
+        Shown, not forced into a category — the <button class="text-link underline decoration-border underline-offset-2" onclick={() => setDashboardMode("advanced")}>reconciliation</button> (Advanced) and the
         cash details below carry the full split.
       </p>
     </div>
   {/if}
 
   <!-- ── Cash details: wallet turnover demoted to a disclosure ── -->
-  <details class="rounded-tile border border-border/70 px-4 py-3" data-testid="cash-details">
-    <summary class="cursor-pointer select-none text-[12px] text-fg-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
-      Cash details — wallet turnover &amp; reconciliation
-    </summary>
-    <div class="mt-3 space-y-1 border-t border-border/60 pt-3 text-[13px]">
+  <Disclosure title="Cash details — wallet turnover & reconciliation" testId="cash-details">
+    <div class="space-y-1 text-[13px]">
       <p class="flex items-baseline justify-between gap-3" title="Cash that entered or left your wallet. In Torn this is often temporary — players store money in banks, stocks and items.">
         <span class="text-fg-muted">Wallet turnover ({period})</span>
         <span class="tnum text-fg-muted">+{formatMoneyCompact(economy.cashFlow.income.value)} / −{formatMoneyCompact(economy.cashFlow.expenses.value)}</span>
@@ -165,8 +163,8 @@
       {/if}
       <p class="pt-1.5 text-[11px] leading-relaxed text-fg-faint">
         Wallet turnover is normal Torn behavior — money quickly moves into banks, stocks and items.
-        Switch to <button class="underline" onclick={() => setDashboardMode("advanced")}>Advanced</button> (top of the page) for the full bridge and category detail.
+        Switch to <button class="text-link underline decoration-border underline-offset-2" onclick={() => setDashboardMode("advanced")}>Advanced</button> (top of the page) for the full bridge and category detail.
       </p>
     </div>
-  </details>
+  </Disclosure>
 </section>

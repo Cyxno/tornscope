@@ -1,8 +1,13 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import type { MeritsResponse, MeritRowDto, FeatureAvailability as FeatureAvailabilityDto, AccountEffect } from "@tornscope/shared";
+  import type { MeritsResponse, MeritRowDto, FeatureAvailability as FeatureAvailabilityDto } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import Panel from "$lib/components/Panel.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import AccountEffects from "$lib/components/AccountEffects.svelte";
+  import ExpandableRow from "$lib/components/ExpandableRow.svelte";
+  import ProgressBar from "$lib/components/ProgressBar.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Icon from "$lib/components/Icon.svelte";
 
@@ -123,25 +128,7 @@
   // Current effects (2.8.4): rendered from the combined account-effect rows so
   // merit and education contributions of the same family appear once, with
   // percent / flat / special kept visually apart within each group.
-  const UNIT_ORDER = { percent: 0, flat: 1, special: 2 } as const;
-  function rowUnit(effect: AccountEffect): "percent" | "flat" | "special" {
-    return effect.merit?.unit ?? effect.education?.unit ?? "special";
-  }
-  const effectGroups = $derived.by(() => {
-    const rows = data?.accountEffects ?? [];
-    const groups = new Map<string, AccountEffect[]>();
-    for (const row of rows) {
-      const list = groups.get(row.group) ?? [];
-      list.push(row);
-      groups.set(row.group, list);
-    }
-    return [...groups.entries()]
-      .map(([group, items]) => [
-        group,
-        items.sort((a, b) => UNIT_ORDER[rowUnit(a)] - UNIT_ORDER[rowUnit(b)] || a.label.localeCompare(b.label)),
-      ] as const)
-      .sort((a, b) => a[0].localeCompare(b[0]));
-  });
+  // Rendering lives in the shared AccountEffects component (2.12 P1).
   const unknownEducation = $derived(data?.unknownEducationEffects ?? []);
 </script>
 
@@ -160,7 +147,7 @@
           type="search"
           placeholder="Search merits"
           aria-label="Search merits"
-          class="input !h-9 w-44"
+          class="input w-44"
           value={query}
           oninput={(e) => onSearchInput((e.currentTarget as HTMLInputElement).value)}
         />
@@ -201,45 +188,7 @@
     {#if data.accountEffects.length > 0 || unknownEducation.length > 0}
       <section aria-label="Current effects" class="overflow-hidden rounded-card border border-accent/30 bg-accent/[0.04] p-5">
         <p class="section-label">Current effects — what your account bonuses do right now</p>
-        {#each effectGroups as [group, rows] (group)}
-          <div class="mt-3 first:mt-2">
-            <p class="text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint">{group}</p>
-            <ul class="mt-1.5 grid gap-x-8 gap-y-2 text-[13px] md:grid-cols-2">
-              {#each rows as effect (effect.key)}
-                <li class="flex items-baseline justify-between gap-3">
-                  <span class="min-w-0 truncate text-fg-muted">
-                    {effect.label}
-                    {#if effect.merit?.unit === "special"}<span class="text-fg-faint"> · {effect.merit.appliesTo}</span>{/if}
-                    {#if effect.merit}<span class="text-fg-faint"> · rank {effect.merit.level}</span>{/if}
-                    {#if effect.education}<span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Education</span>{/if}
-                  </span>
-                  <span class="tnum shrink-0 text-right">
-                    {#if effect.merit}
-                      <span class={`font-semibold ${effect.merit.direction === "increase" ? "text-positive" : "text-accent"}`}>
-                        {effect.merit.direction === "reduce" ? "−" : "+"}{effect.merit.total}{effect.merit.unit === "percent" ? "%" : ""}
-                      </span>
-                      {#if effect.merit.unit !== "percent"}<span class="text-[11px] font-normal text-fg-faint">{effect.merit.unit === "special" ? "per rank" : "flat"}</span>{/if}
-                    {/if}
-                    {#if effect.education}
-                      <span class="font-semibold text-positive">+{effect.education.total}{effect.education.unit === "percent" ? "%" : ""}</span>
-                      <span class="text-[11px] font-normal text-fg-faint">courses ({effect.education.courses})</span>
-                    {/if}
-                  </span>
-                </li>
-              {/each}
-            </ul>
-          </div>
-        {/each}
-        {#if unknownEducation.length > 0}
-          <ul class="mt-3 space-y-1 border-t border-border/60 pt-2.5 text-[12px] text-fg-muted">
-            {#each unknownEducation as text (text)}
-              <li class="flex items-baseline justify-between gap-3">
-                <span class="min-w-0">{text}</span>
-                <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Education · not quantified</span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
+        <AccountEffects effects={data.accountEffects} unknownEffects={unknownEducation} variant="grouped" />
         <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
           Merit figures are exact from your ranks and Torn's official descriptions (per-rank formulas, anchor-verified). Where a completed education course states the same family, it is listed on the same row from its own source — never summed together. Effects that cannot be stated reliably stay in the ledger below only.
         </p>
@@ -252,11 +201,9 @@
         {#each data.summary.byCategory as cat (cat.category)}
           {@const share = data.summary.used > 0 ? (cat.points / data.summary.used) * 100 : 0}
           <div class="flex items-center gap-3 text-[13px]">
-            <span class="w-36 shrink-0 truncate text-fg-muted">{cat.category}</span>
-            <div class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2">
-              <div class="h-full rounded-full bg-accent/70" style={`width:${share}%`}></div>
-            </div>
-            <span class="tnum w-16 text-right text-fg-faint">{cat.points} pts</span>
+            <span class="w-28 shrink-0 truncate text-fg-muted sm:w-36">{cat.category}</span>
+            <ProgressBar class="min-w-0 flex-1" value={share} fillClass="bg-accent/70" />
+            <span class="tnum w-16 shrink-0 text-right text-fg-faint">{cat.points} pts</span>
           </div>
         {/each}
       </div>
@@ -269,19 +216,22 @@
     </section>
 
     <!-- Filters: chips + category select, all reflected in the URL -->
-    <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter merits">
-      {#each [["all", "All"], ["owned", "Owned"], ["partial", "Partial"], ["maxed", "Maxed"], ["unowned", "Not owned"]] as [value, label] (value)}
-        <button
-          class="chip cursor-pointer {filter === value ? 'chip-accent font-semibold' : 'chip-quiet'}"
-          aria-pressed={filter === value}
-          onclick={() => setFilter(value as typeof filter)}
-        >
-          {label}
-        </button>
-      {/each}
+    <div class="flex flex-wrap items-center gap-2">
+      <SegmentedControl
+        options={[
+          { value: "all", label: "All" },
+          { value: "owned", label: "Owned" },
+          { value: "partial", label: "Partial" },
+          { value: "maxed", label: "Maxed" },
+          { value: "unowned", label: "Not owned" },
+        ]}
+        value={filter}
+        onchange={(v) => setFilter(v as typeof filter)}
+        ariaLabel="Filter merits"
+      />
       <label class="ml-auto flex items-center gap-1.5 text-xs text-fg-faint">
         <span class="sr-only">Filter by category</span>
-        <select class="input !h-8 !w-auto py-0 text-xs" value={category} onchange={(e) => setCategory((e.currentTarget as HTMLSelectElement).value)}>
+        <select class="input text-xs" value={category} onchange={(e) => setCategory((e.currentTarget as HTMLSelectElement).value)}>
           <option value="">All categories</option>
           {#each categories as cat (cat)}
             <option value={cat}>{cat}</option>
@@ -294,26 +244,21 @@
       {#if filtered.length === 0}
         <StateMessage state="empty" compact title="No merits match this filter" hint="Adjust the filter, category or search to see the rest of the ledger." />
       {:else}
-        <div class="overflow-hidden rounded-card border border-border bg-surface shadow-panel">
+        <Panel flush>
           <ul class="divide-y divide-border/60">
             {#each filtered as row (row.id)}
               <li>
-                <button
-                  type="button"
-                  class="group flex w-full flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-surface-2 sm:flex-row sm:items-center sm:gap-4 sm:px-5"
-                  aria-expanded={expandedId === row.id}
-                  onclick={() => (expandedId = expandedId === row.id ? null : row.id)}
-                >
+                <ExpandableRow expanded={expandedId === row.id} ontoggle={() => (expandedId = expandedId === row.id ? null : row.id)} detailClass="py-3">
                   <span class="min-w-0 flex-1">
                     <span class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                       <span class="text-[14px] font-medium text-fg">{row.name ?? `Merit #${row.id}`}</span>
                       <span class="text-[10px] uppercase tracking-wide {row.owned ? 'text-fg-faint' : 'text-fg-faint/70'}">{row.category ?? "Uncategorized"}</span>
                       {#if row.state === "maxed"}
-                        <span class="chip chip-positive !px-1.5 !text-[9px] !uppercase">Maxed</span>
+                        <span class="chip chip-positive chip-xs">Maxed</span>
                       {:else if row.state === "partial"}
-                        <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Partial</span>
+                        <span class="chip chip-quiet chip-xs">Partial</span>
                       {:else if row.catalogMismatch}
-                        <span class="chip chip-warning !px-1.5 !text-[9px] !uppercase">Catalog?</span>
+                        <span class="chip chip-warning chip-xs">Catalog?</span>
                       {/if}
                     </span>
                     {#if row.description}
@@ -340,9 +285,7 @@
                     {/if}
                     <Icon name={expandedId === row.id ? "chevron-down" : "chevron-right"} size={13} class="text-fg-faint" />
                   </span>
-                </button>
-                {#if expandedId === row.id}
-                  <div class="border-t border-border/40 bg-bg-raise/40 px-4 py-3 sm:px-5">
+                  {#snippet detail()}
                     {#if row.description}
                       <p class="max-w-2xl text-[13px] leading-relaxed text-fg-muted">{row.description}</p>
                     {/if}
@@ -354,12 +297,12 @@
                     <p class="mt-2.5 text-[11px] leading-relaxed text-fg-faint">
                       {stateLabel(row)} · {row.maxLevel !== null ? "cap from TornScope's maintained catalog" : "cap not maintained — Torn doesn't publish merit caps"}
                     </p>
-                  </div>
-                {/if}
+                  {/snippet}
+                </ExpandableRow>
               </li>
             {/each}
           </ul>
-        </div>
+        </Panel>
         <p class="mt-3 text-[11px] text-fg-faint">
           {filtered.length} of {data.merits.length} merits shown · ranks are exact from Torn; caps and categories are TornScope catalog metadata
         </p>

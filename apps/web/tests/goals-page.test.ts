@@ -112,10 +112,11 @@ describe("lookback selector is a segmented control", () => {
   });
 
   it("groups 7/30/90 behind an accessible group with pressed state", () => {
+    // 2.12 P2: the lookback pill is the shared SegmentedControl, which
+    // renders role="group" + aria-pressed segments from the ariaLabel prop.
     const src = page();
-    expect(src).toContain('role="group"');
-    expect(src).toContain('aria-label="Projection window"');
-    expect(src).toContain("aria-pressed");
+    expect(src).toContain("<SegmentedControl");
+    expect(src).toContain('ariaLabel="Projection window"');
     expect(src).toContain("[7, 30, 90]");
   });
 

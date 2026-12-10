@@ -381,7 +381,7 @@
           <p class="mt-2.5 text-sm text-negative" id="api-key-error" role="alert" aria-live="polite">{error}</p>
         {/if}
         <button
-          class="mt-5 w-full rounded-tile bg-accent-strong py-3 text-sm font-semibold text-bg transition-colors hover:bg-accent disabled:opacity-40"
+          class="btn btn-primary mt-5 h-11 w-full"
           disabled={validating}
           onclick={() => void validateKey()}
         >
@@ -645,7 +645,7 @@
           {/if}
 
           <button
-            class="w-full rounded-tile bg-accent-strong py-3 text-sm font-semibold text-bg transition-colors hover:bg-accent disabled:opacity-40"
+            class="btn btn-primary h-11 w-full"
             disabled={saving}
             onclick={() => void startTracking()}
           >
@@ -698,7 +698,7 @@
           </p>
 
           <button
-            class="w-full rounded-tile bg-accent-strong py-3 text-sm font-semibold text-bg transition-colors hover:bg-accent disabled:opacity-40"
+            class="btn btn-primary h-11 w-full"
             disabled={linking || replacing}
             onclick={() => void useExistingProfile()}
           >
@@ -810,7 +810,7 @@
             {/each}
           </div>
 
-          <button class="w-full rounded-tile bg-accent-strong py-3 text-sm font-semibold text-bg transition-colors hover:bg-accent" onclick={openApp}>
+          <button class="btn btn-primary h-11 w-full" onclick={openApp}>
             Open Today
           </button>
           <p class="text-center text-[11px] leading-relaxed text-fg-faint">

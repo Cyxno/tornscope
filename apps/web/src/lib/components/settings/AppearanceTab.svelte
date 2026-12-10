@@ -67,7 +67,7 @@
   const currentCanvas = () => resolveCanvas(resolvedTheme(), appearance.canvas);
 
   function resetAppearance(): void {
-    applyAppearance({ theme: "system", accent: "teal", palette: "default", density: "comfortable", motion: "system" });
+    applyAppearance({ theme: "system", accent: "teal", palette: "default", density: "comfortable", motion: "system", canvas: "graphite" });
   }
 </script>
 
@@ -87,7 +87,7 @@
           <span class="flex gap-1" aria-hidden="true">
             <span class="h-4 w-4 rounded-full border border-border" style={`background: ${t.value === "light" ? "#f4f3ee" : "#0a0a0c"}`}></span>
             <span class="h-4 w-4 rounded-full border border-border" style={`background: ${t.value === "light" ? "#fbfaf6" : "#141417"}`}></span>
-            <span class="h-4 w-4 rounded-full border border-border" style={`background: ${t.value === "light" ? "#0d9488" : "#2dd4bf"}`}></span>
+            <span class="h-4 w-4 rounded-full border border-border" style={`background: ${accentPreviewFor(appearance.accent, t.value === "light" ? "light" : t.value === "dark" ? "dark" : resolvedTheme())}`}></span>
           </span>
           <span class="text-[13px] font-medium text-fg">{t.label}</span>
           <span class="text-[11px] leading-snug text-fg-faint">{t.hint}</span>

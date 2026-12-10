@@ -9,14 +9,23 @@
     tabs,
     active,
     onselect,
+    label = "Economy lenses",
+    idPrefix = "lens",
+    controls = true,
   }: {
-    tabs: Array<{ id: string; label: string }>;
+    tabs: ReadonlyArray<{ id: string; label: string }>;
     active: string;
     onselect: (id: string) => void;
+    /** Tablist aria-label (2.12 P2: generalized beyond Economy). */
+    label?: string;
+    /** id prefix for tab elements (avoids collisions across switchers). */
+    idPrefix?: string;
+    /** Emit aria-controls → `${idPrefix}-panel-{id}` (panels must exist). */
+    controls?: boolean;
   } = $props();
 
   function focusTab(id: string) {
-    queueMicrotask(() => (document.getElementById(`lens-tab-${id}`) as HTMLElement | null)?.focus());
+    queueMicrotask(() => (document.getElementById(`${idPrefix}-tab-${id}`) as HTMLElement | null)?.focus());
   }
 
   function onKeydown(event: KeyboardEvent, current: string) {
@@ -34,13 +43,13 @@
   }
 </script>
 
-<div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border bg-surface p-1" role="tablist" aria-label="Economy lenses">
+<div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border bg-surface p-1" role="tablist" aria-label={label}>
   {#each tabs as tab (tab.id)}
     <button
       role="tab"
-      id="lens-tab-{tab.id}"
+      id="{idPrefix}-tab-{tab.id}"
       aria-selected={active === tab.id}
-      aria-controls="lens-panel-{tab.id}"
+      aria-controls={controls ? `${idPrefix}-panel-${tab.id}` : undefined}
       tabindex={active === tab.id ? 0 : -1}
       class="rounded-full px-3 py-1.5 text-xs font-medium transition-all {active === tab.id
         ? 'bg-fg font-semibold text-bg'

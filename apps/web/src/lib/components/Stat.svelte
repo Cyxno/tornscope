@@ -15,6 +15,7 @@
     delta,
     provenance,
     tone = "neutral",
+    valueSize = "kpi",
     sub,
     title,
     confidence,
@@ -27,8 +28,10 @@
     delta?: string | null;
     /** Optional rich delta rendering (B-03 DeltaChip); takes precedence over `delta`. */
     deltaChip?: Snippet;
-    provenance?: "exact" | "derived" | "estimated";
+    provenance?: "exact" | "derived" | "estimated" | "inferred";
     tone?: "neutral" | "positive" | "negative" | "accent";
+    /** "md" renders the compact 18px value used by dense tile rows (jump details). */
+    valueSize?: "kpi" | "md";
     sub?: string | null;
     /** Optional tooltip clarifying what the figure means. */
     title?: string | null;
@@ -44,6 +47,10 @@
     positive: "text-positive",
     negative: "text-negative",
     accent: "text-accent",
+  };
+  const sizeClass = {
+    kpi: "text-[22px]",
+    md: "text-lg",
   };
 </script>
 
@@ -61,7 +68,7 @@
     <div class="skeleton mt-2.5 h-7 w-24"></div>
   {:else}
     <div class="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-      <span class="tnum text-[22px] font-semibold leading-tight {toneClass[tone]}" title={title ?? undefined}>{value}</span>
+      <span class="tnum {sizeClass[valueSize]} font-semibold leading-tight {toneClass[tone]}" title={title ?? undefined}>{value}</span>
       {#if deltaChip}
         {@render deltaChip()}
       {:else if delta}

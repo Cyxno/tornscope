@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { level }: { level: "exact" | "derived" | "estimated" | "inferred" } = $props();
+  let { level, title }: { level: "exact" | "derived" | "estimated" | "inferred"; title?: string } = $props();
 
   const dot: Record<string, string> = {
     exact: "bg-fg-faint",
@@ -15,7 +15,7 @@
   };
 </script>
 
-<span class="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint" title={titles[level]}>
+<span class="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-fg-faint" title={title ?? titles[level]}>
   <span class="h-1.5 w-1.5 rounded-full {dot[level]}"></span>
   {level}
 </span>

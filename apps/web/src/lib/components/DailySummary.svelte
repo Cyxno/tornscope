@@ -7,6 +7,7 @@
   import { formatDateInZone, formatRelative } from "$lib/reltime";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
   import WalletEquation from "./WalletEquation.svelte";
+  import Notice from "./Notice.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -216,7 +217,7 @@
         <span class="tnum">{displayDate}</span>
         <span class="text-[11px] text-fg-faint" title="The Today page follows your profile timezone for its day boundary (Torn's server day is UTC). Timestamps elsewhere follow Settings → General → Time display.">· day boundary {timeZone}</span>
         {#if summary?.ongoingDay}
-          <span class="chip chip-warning !py-0 !text-[9px]">day in progress</span>
+          <span class="chip chip-warning chip-xs">day in progress</span>
         {/if}
         {#if summary}
           <ConfidenceBadge meta={summary.overallConfidence} tooltip={confidenceTitle(summary.overallConfidence, summary.overallConfidence.lastRefreshedAt ? `last refreshed ${formatRelative(summary.overallConfidence.lastRefreshedAt)}` : undefined)} />
@@ -246,10 +247,12 @@
   </div>
 
   {#if invalidParam}
-    <div class="mt-4 rounded-tile border border-warning/30 bg-warning/5 p-4 text-sm text-warning">
-      That date doesn't exist — please pick a day with the date picker above.
-      <button class="ml-3 underline" onclick={() => { invalidParam = false; setDay(""); }}>Back to today</button>
-    </div>
+    <Notice tone="warning" class="mt-4">
+      <span>That date doesn't exist — please pick a day with the date picker above.</span>
+      {#snippet action()}
+        <button class="btn btn-sm" onclick={() => { invalidParam = false; setDay(""); }}>Back to today</button>
+      {/snippet}
+    </Notice>
   {:else if me.data?.isDemo && summary?.ongoingDay && (summary?.cashFlow.received.value ?? 1) === 0 && (summary?.cashFlow.spent.value ?? 1) === 0}
     <div class="mt-4 rounded-tile border border-border bg-surface-2 p-4 text-sm text-fg-muted">
       The demo record covers recent history — today's demo day is still empty. Use ← to walk back through a
@@ -268,16 +271,18 @@
       </div>
     </div>
   {:else if error}
-    <div class="rounded-tile border border-negative/30 bg-negative/5 p-5 text-sm text-negative">
-      {error}
-      <button class="ml-3 underline" onclick={() => (reloadToken += 1)}>Retry</button>
-    </div>
+    <Notice tone="error">
+      <span>{error}</span>
+      {#snippet action()}
+        <button class="btn btn-sm" onclick={() => (reloadToken += 1)}>Retry</button>
+      {/snippet}
+    </Notice>
   {:else if summary}
     <!-- ── Hero: the official snapshot delta — a wealth movement, never profit ── -->
     <div class="section-rule">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p class="section-label">{netWorthWord(summary.netWorth.coverage)}</p>
-        <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint">exact · official Torn snapshots</span>
+        <span class="text-[10px] font-medium uppercase tracking-[0.14em] text-fg-faint">exact · official Torn snapshots</span>
         <ConfidenceBadge meta={summary.netWorth.confidence} tooltip={confidenceTitle(summary.netWorth.confidence)} />
       </div>
       <p class="hero-num tnum mt-3 {summary.netWorth.delta === null ? 'text-fg-faint' : summary.netWorth.delta >= 0 ? 'text-positive' : 'text-negative'}">
@@ -332,7 +337,7 @@
             {/each}
           </ul>
           {#if (summary.netWorth.activity ?? []).length > 0}
-            <p class="mt-4 text-[11px] uppercase tracking-[0.12em] text-fg-faint">Activity behind the moves</p>
+            <p class="mt-4 text-[11px] uppercase tracking-[0.14em] text-fg-faint">Activity behind the moves</p>
             <p class="mt-1.5 text-[12.5px] leading-relaxed text-fg-muted">
               {#each summary.netWorth.activity ?? [] as a, i (a.kind + a.label)}
                 <!-- Neutral: annotations mix economic and conversion kinds — the
@@ -406,7 +411,7 @@
           <p class="section-label">Travel</p>
           <div class="flex items-center gap-2">
             <ConfidenceBadge meta={summary.travel.confidence} tooltip={confidenceTitle(summary.travel.confidence)} />
-            <span class="text-[10px] font-medium uppercase tracking-[0.12em] text-warning" title="Estimated value — based on current item market prices, not historical values">estimated</span>
+            <span class="text-[10px] font-medium uppercase tracking-[0.14em] text-warning" title="Estimated value — based on current item market prices, not historical values">estimated</span>
           </div>
         </div>
         <p class="mt-3 flex flex-wrap items-baseline gap-x-3">

@@ -35,10 +35,11 @@ describe("insights page loads through the typed API client", () => {
 
 describe("category filter", () => {
   it("chips sit in an accessible group with an All reset and pressed state", () => {
+    // 2.12 P2: the category filter is the shared SegmentedControl, which
+    // renders role="group" + aria-pressed segments from the ariaLabel prop.
     const src = page();
-    expect(src).toContain('role="group"');
-    expect(src).toContain('aria-label="Filter insights by category"');
-    expect(src).toContain("aria-pressed");
+    expect(src).toContain("<SegmentedControl");
+    expect(src).toContain('ariaLabel="Filter insights by category"');
     expect(src).toContain('category === "all"');
     expect(src).toContain("categoryChips(");
     // The All chip itself is built by the pure helper.

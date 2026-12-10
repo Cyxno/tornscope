@@ -11,6 +11,9 @@
   import StateMessage from "$lib/components/StateMessage.svelte";
   import SignalCard from "$lib/components/SignalCard.svelte";
   import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Notice from "$lib/components/Notice.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   /**
@@ -158,23 +161,16 @@
 
     <!-- ── Decision signals (2.3.0): sections A–D via intent filter ── -->
     <section aria-label="Decision signals" class="space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="section-label">Decision signals</h2>
-        <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter signals by intent">
-          {#each SIGNAL_VIEWS as view (view.key)}
-            <button
-              class="chip cursor-pointer {signalView === view.key ? 'chip-accent font-semibold' : 'chip-quiet'}"
-              aria-pressed={signalView === view.key}
-              onclick={() => (signalView = view.key)}
-            >
-              {view.label}
-              {#if view.key !== "all"}
-                <span class="tnum text-fg-faint">{signalCounts[view.key] ?? 0}</span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </div>
+      <SectionHeader title="Decision signals">
+        {#snippet actions()}
+          <SegmentedControl
+            options={SIGNAL_VIEWS.map((v) => ({ value: v.key, label: v.label, count: v.key === "all" ? undefined : (signalCounts[v.key] ?? 0) }))}
+            value={signalView}
+            onchange={(val) => (signalView = val as typeof signalView)}
+            ariaLabel="Filter signals by intent"
+          />
+        {/snippet}
+      </SectionHeader>
 
       {#if decisionError}
         <StateMessage state="error" compact title="Decision signals unavailable" hint={decisionError} />
@@ -208,7 +204,7 @@
     <!-- ── Recently resolved signals ── -->
     {#if decisions && decisions.recentlyResolved.length > 0}
       <section aria-label="Recently resolved" class="space-y-2">
-        <h2 class="section-label">Recently resolved</h2>
+        <SectionHeader title="Recently resolved" />
         <div class="flex flex-wrap gap-2">
           {#each decisions.recentlyResolved as r (r.id + r.resolvedAt)}
             <span class="chip chip-quiet text-[11px]" title="Resolved {td.displayDateTime(r.resolvedAt)}">
@@ -221,12 +217,12 @@
 
     <!-- ── Personal records (C-02): consolidated all-time + period extremes ── -->
     <section aria-label="Personal records" class="space-y-3">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 class="section-label">Personal records</h2>
-        {#if records}
-          <ConfidenceBadge meta={records.confidence} />
-        {/if}
-      </div>
+      <SectionHeader title="Personal records">
+        {#snippet actions()}
+          {@const rec = records}
+          {#if rec}<ConfidenceBadge meta={rec.confidence} />{/if}
+        {/snippet}
+      </SectionHeader>
       <p class="text-[12px] leading-relaxed text-fg-faint">
         Verified extremes from your stored history — every record below is computed from the same snapshots and ledger
         behind the rest of this page, with its date and window shown. Records without enough history are omitted, never
@@ -284,31 +280,22 @@
       {/if}
     {:else}
       <!-- Category filter: chips from the kinds registry, grouped by category -->
-      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter insights by category">
-        {#each chips as chip (chip.category)}
-          <button
-            class="chip cursor-pointer {category === chip.category ? 'chip-accent font-semibold' : 'chip-quiet'}"
-            aria-pressed={category === chip.category}
-            onclick={() => (category = chip.category)}
-          >
-            {chip.label}
-            {#if chip.category !== "all"}
-              <span class="tnum text-fg-faint">{chip.count}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={chips.map((chip) => ({ value: chip.category, label: chip.label, count: chip.category === "all" ? undefined : chip.count }))}
+        value={category}
+        onchange={(v) => (category = v)}
+        ariaLabel="Filter insights by category"
+        class="flex-wrap"
+      />
 
       {#if data.insufficientHistory}
-        <div class="rounded-tile border border-warning/25 bg-warning/5 px-4 py-2.5 text-[13px] text-warning">
-          Your recorded history is still short — only the rules with enough measured data speak up. More insights appear as the history grows.
-        </div>
+        <Notice tone="warning">
+          <span>Your recorded history is still short — only the rules with enough measured data speak up. More insights appear as the history grows.</span>
+        </Notice>
       {/if}
 
       <section aria-label="Observed shifts" class="space-y-4">
-      <div class="flex items-baseline justify-between gap-3">
-        <h2 class="section-label">Observed shifts</h2>
-      </div>
+      <SectionHeader title="Observed shifts" />
         {#if filtered.length === 0}
           <StateMessage state="empty" compact title="No insights in this category" hint="Try All, or another category." />
         {:else}
@@ -320,8 +307,8 @@
             <article class="min-w-0 rounded-card border border-border bg-surface p-5 shadow-panel">
               <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span class="text-[10px] font-medium uppercase tracking-wide text-fg-faint">{kind}</span>
-                <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">{categoryLabel(insight.category)}</span>
-                <span class={`chip ${conf.class} !px-1.5 !text-[9px] !font-semibold !uppercase !tracking-wide`} title={conf.title}>{conf.label}</span>
+                <span class="chip chip-quiet chip-xs">{categoryLabel(insight.category)}</span>
+                <span class={`chip chip-xs font-semibold ${conf.class}`} title={conf.title}>{conf.label}</span>
                 <span class="ml-auto text-[11px] text-fg-faint">{td.displayDate(insight.occurredAt)}</span>
               </div>
               <h3 class="mt-2 text-[14px] font-semibold text-fg">{insight.title}</h3>
@@ -336,17 +323,7 @@
               </p>
               <p class="mt-1.5 text-[11px] text-fg-faint">{evidenceLine(insight.evidence, td.displayDate)}</p>
               <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                {#if insight.provenance === "inferred"}
-                  <span
-                    class="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-fg-faint"
-                    title="Concluded from evidence — sessions reconstructed from your logs"
-                  >
-                    <span class="h-1.5 w-1.5 rounded-full bg-info"></span>
-                    inferred
-                  </span>
-                {:else}
-                  <ProvenanceBadge level={insight.provenance} />
-                {/if}
+                <ProvenanceBadge level={insight.provenance} title={insight.provenance === "inferred" ? "Concluded from evidence — sessions reconstructed from your logs" : undefined} />
                 {#if link}
                   <button class="text-link cursor-pointer text-xs font-medium" onclick={() => void goto(insight.clickPath)}>{link} →</button>
                 {/if}

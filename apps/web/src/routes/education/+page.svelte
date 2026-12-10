@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createLoadGuard } from "$lib/loadGuard";
-  import type { ProgressionResponse, EducationCourseDto, AccountEffect } from "@tornscope/shared";
+  import type { ProgressionResponse, EducationCourseDto } from "@tornscope/shared";
   import Countdown from "$lib/components/Countdown.svelte";
   import { endpoints, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
@@ -8,6 +8,9 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import AccountEffects from "$lib/components/AccountEffects.svelte";
+  import ProgressBar from "$lib/components/ProgressBar.svelte";
 
   let progression = $state<ProgressionResponse | null>(null);
   let loading = $state(true);
@@ -40,18 +43,8 @@
   }
 
   // Account effects (2.8.4): combined active bonuses — merits + COMPLETED
-  // courses only (future course rewards are never active). Display grouping:
-  // percent rows first, then flat, then special.
-  const UNIT_ORDER = { percent: 0, flat: 1, special: 2 } as const;
-  function rowUnit(effect: AccountEffect): "percent" | "flat" | "special" {
-    return effect.merit?.unit ?? effect.education?.unit ?? "special";
-  }
-  const activeEffects = $derived.by(() => {
-    const rows = education?.accountEffects ?? [];
-    return [...rows].sort(
-      (a, b) => a.group.localeCompare(b.group) || UNIT_ORDER[rowUnit(a)] - UNIT_ORDER[rowUnit(b)] || a.label.localeCompare(b.label)
-    );
-  });
+  // courses only (future course rewards are never active). Rendering lives
+  // in the shared AccountEffects component (2.12 P1, also used by Merits).
   const unknownEffects = $derived(education?.unknownEducationEffects ?? []);
   const degrees = $derived((education?.categories ?? []).filter((c) => c.complete));
 
@@ -98,41 +91,10 @@
     <section class="space-y-4" aria-label="Account effects">
       <div class="grid gap-4 lg:grid-cols-3">
         <Panel title="Account effects" caption="Active bonuses right now — merits + completed courses, one row per effect family" class="lg:col-span-2">
-          {#if activeEffects.length === 0 && unknownEffects.length === 0}
+          {#if (education.accountEffects ?? []).length === 0 && unknownEffects.length === 0}
             <p class="text-[14px] text-fg-muted">No provable active bonuses yet — invest merit ranks or complete courses.</p>
           {:else}
-            <ul class="space-y-2 text-[13px]">
-              {#each activeEffects as effect (effect.key)}
-                <li class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <span class="min-w-0">
-                    <span class="text-fg">{effect.label}</span>
-                    {#each effect.sources as source (source)}
-                      <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">{source === "merits" ? "Merits" : "Education"}</span>
-                    {/each}
-                  </span>
-                  <span class="tnum shrink-0 text-right">
-                    {#if effect.merit}
-                      <span class={`font-semibold ${effect.merit.direction === "increase" ? "text-positive" : "text-accent"}`}>
-                        {effect.merit.direction === "reduce" ? "−" : "+"}{effect.merit.total}{effect.merit.unit === "percent" ? "%" : ""}
-                      </span>
-                      <span class="text-[10px] text-fg-faint"> merit{effect.merit.unit === "special" ? " · per rank" : ""}</span>
-                    {/if}
-                    {#if effect.education}
-                      <span class={`font-semibold ${effect.merit ? "" : effect.education.direction === "increase" ? "text-positive" : "text-accent"}`}>
-                        {effect.education.direction === "reduce" ? "−" : "+"}{effect.education.total}{effect.education.unit === "percent" ? "%" : ""}
-                      </span>
-                      <span class="text-[10px] text-fg-faint"> courses ({effect.education.courses})</span>
-                    {/if}
-                  </span>
-                </li>
-              {/each}
-              {#each unknownEffects as text (text)}
-                <li class="flex items-baseline justify-between gap-3">
-                  <span class="min-w-0 text-fg-muted">{text}</span>
-                  <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Education · not quantified</span>
-                </li>
-              {/each}
-            </ul>
+            <AccountEffects effects={education.accountEffects ?? []} {unknownEffects} variant="flat" />
             <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
               Merit figures are exact (rank × verified per-rank formula); course figures quote the official catalog text — never inferred from prose. Both sources are listed separately, never summed. Future course rewards (below) are not active.
             </p>
@@ -180,9 +142,7 @@
                   <span class="truncate {cat.complete ? 'text-positive' : 'text-fg-muted'}">{cat.name}{cat.complete ? " ✓" : ""}</span>
                   <span class="tnum shrink-0 text-fg-faint">{cat.completed}/{cat.total}</span>
                 </div>
-                <div class="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
-                  <div class="h-full rounded-full {cat.complete ? 'bg-positive' : 'bg-accent/70'}" style={`width:${Math.round((cat.completed / cat.total) * 100)}%`}></div>
-                </div>
+                <ProgressBar class="mt-1" height="h-1" fillClass={cat.complete ? "bg-positive" : "bg-accent/70"} value={Math.round((cat.completed / cat.total) * 100)} />
               </li>
             {/each}
           </ul>
@@ -205,16 +165,19 @@
       <Panel title="Courses" caption="{education.completed} completed · {education.remaining} remaining of {education.total}">
         {#snippet actions()}
           <div class="flex flex-wrap items-center gap-2">
-            <div class="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface p-1" role="group" aria-label="Education filter">
-              {#each [["all", "All"], ["completed", "Completed"], ["in_progress", "In progress"], ["remaining", "Remaining"]] as [value, label] (value)}
-                <button
-                  class={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${eduFilter === value ? "bg-accent/15 text-accent" : "text-fg-muted hover:text-fg"}`}
-                  onclick={() => (eduFilter = value as typeof eduFilter)}
-                >{label}</button>
-              {/each}
-            </div>
+            <SegmentedControl
+              options={[
+                { value: "all", label: "All" },
+                { value: "completed", label: "Completed" },
+                { value: "in_progress", label: "In progress" },
+                { value: "remaining", label: "Remaining" },
+              ]}
+              value={eduFilter}
+              onchange={(v) => (eduFilter = v as typeof eduFilter)}
+              ariaLabel="Education filter"
+            />
             <input
-              class="w-36 rounded-full border border-border bg-surface px-3 py-1 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+              class="input w-36"
               placeholder="Search…"
               bind:value={eduQuery}
               aria-label="Search education courses"

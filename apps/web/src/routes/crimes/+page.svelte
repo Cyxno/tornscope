@@ -7,6 +7,11 @@
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import CoverageBanner from "$lib/components/CoverageBanner.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
@@ -126,47 +131,24 @@
       />
     {:else}
     {#if summary.coverage.trackingSince !== null}
-      <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs text-fg-muted">
-        <span class="font-medium text-fg">Tracking since {td.displayDate(summary.coverage.trackingSince)}</span>
-        — crime attempts are normalized from your permanently stored raw logs; older history Torn no longer returns is never invented.
-      </p>
+      <CoverageBanner since={summary.coverage.trackingSince}>
+        crime attempts are normalized from your permanently stored raw logs; older history Torn no longer returns is never invented.
+      </CoverageBanner>
     {/if}
 
-    <!-- Hero: the three numbers, on the open canvas -->
+    <!-- Hero: the three numbers -->
     <section class="section-rule" aria-label="Crime summary">
-      <dl class="grid grid-cols-1 gap-y-6 md:grid-cols-3 md:divide-x md:divide-border">
-        <div class="md:pr-8">
-          <dt class="text-[11px] font-medium text-fg-faint">Attempts {summary.crimesPerDay ? `· ${summary.crimesPerDay.toFixed(1)}/day` : ""}</dt>
-          <dd class="tnum mt-1 text-[40px] font-semibold leading-none text-fg">{summary.attempts}</dd>
-        </div>
-        <div class="md:px-8">
-          <dt class="text-[11px] font-medium text-fg-faint">Success rate · {summary.successful} successful · {summary.failed} failed</dt>
-          <dd class="tnum mt-1 text-[40px] font-semibold leading-none text-positive">{summary.successRate !== null ? `${Math.round(summary.successRate * 100)}%` : "—"}</dd>
-        </div>
-        <div class="md:pl-8">
-          <dt class="text-[11px] font-medium text-fg-faint">Net crime cash · exact</dt>
-          <dd class="tnum mt-1 text-[40px] font-semibold leading-none {summary.netCrimeCash >= 0 ? "text-positive" : "text-negative"}">{formatSignedMoneyCompact(summary.netCrimeCash)}</dd>
-        </div>
-      </dl>
-      <dl class="mt-8 grid grid-cols-2 gap-y-5 border-t border-border pt-5 md:grid-cols-4 md:divide-x md:divide-border">
-        <div class="md:pr-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Item rewards <span class="text-warning">est.</span></dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{summary.estimatedItemsValue !== null ? formatMoneyCompact(summary.estimatedItemsValue) : "—"}</dd>
-          <dd class="text-[11px] text-fg-faint">Torn catalog prices</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Nerve used</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{summary.nerveUsed !== null ? summary.nerveUsed : "—"}</dd>
-        </div>
-        <div class="md:px-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Value per nerve <span class="text-warning">est.</span></dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold text-fg">{summary.valuePerNerve !== null ? formatMoneyCompact(summary.valuePerNerve) : "—"}</dd>
-        </div>
-        <div class="md:pl-5">
-          <dt class="text-[11px] font-medium text-fg-faint">Jail time</dt>
-          <dd class="tnum mt-1 text-[20px] font-semibold {summary.jailedCount > 0 ? 'text-negative' : 'text-fg'}">{summary.jailedCount > 0 ? `${summary.jailedCount}× · ${Math.round(summary.totalJailSeconds / 3600)}h` : "0×"}</dd>
-        </div>
-      </dl>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <KpiCard label={`Attempts${summary.crimesPerDay ? ` · ${summary.crimesPerDay.toFixed(1)}/day` : ""}`} valueSize="display" value={String(summary.attempts)} />
+        <KpiCard label={`Success rate · ${summary.successful} successful · ${summary.failed} failed`} valueSize="display" tone="positive" value={summary.successRate !== null ? `${Math.round(summary.successRate * 100)}%` : "—"} />
+        <KpiCard label="Net crime cash · exact" valueSize="display" tone={summary.netCrimeCash >= 0 ? "positive" : "negative"} value={formatSignedMoneyCompact(summary.netCrimeCash)} />
+      </div>
+      <StatStrip class="mt-3">
+        <KpiCard label="Item rewards est." value={summary.estimatedItemsValue !== null ? formatMoneyCompact(summary.estimatedItemsValue) : "—"} sub="Torn catalog prices" />
+        <KpiCard label="Nerve used" value={summary.nerveUsed !== null ? String(summary.nerveUsed) : "—"} />
+        <KpiCard label="Value per nerve est." value={summary.valuePerNerve !== null ? formatMoneyCompact(summary.valuePerNerve) : "—"} />
+        <KpiCard label="Jail time" tone={summary.jailedCount > 0 ? "negative" : "neutral"} value={summary.jailedCount > 0 ? `${summary.jailedCount}× · ${Math.round(summary.totalJailSeconds / 3600)}h` : "0×"} />
+      </StatStrip>
     </section>
 
     <p class="text-xs text-fg-faint">
@@ -175,46 +157,50 @@
     </p>
 
     {#if summary && summary.skillProgression.length > 0}
-      <section>
-        <h2 class="section-label text-[12px]">Crime skill progression — from Torn's own skill bookkeeping</h2>
-        <div class="overflow-hidden rounded-card border border-border bg-surface shadow-panel">
-          <table class="w-full text-left text-[13px]">
-            <thead class="border-b border-border text-[11px] uppercase tracking-wide text-fg-faint">
-              <tr>
-                <th class="px-4 py-2.5 font-medium">Crime</th>
-                <th class="px-4 py-2.5 text-right font-medium">Skill level</th>
-                <th class="px-4 py-2.5 text-right font-medium">Change</th>
-                <th class="hidden px-4 py-2.5 text-right font-medium sm:table-cell">Level ups / downs</th>
-                <th class="hidden px-4 py-2.5 text-right font-medium sm:table-cell">Last change</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each summary.skillProgression as sk (sk.crime)}
-                <tr class="border-b border-border/60 last:border-0">
-                  <td class="px-4 py-2.5 capitalize text-fg">{sk.crime}</td>
-                  <td class="tnum px-4 py-2.5 text-right font-medium text-fg">
-                    {#if sk.level !== null}
-                      {sk.level}
-                    {:else if sk.snapshotLevel !== null}
-                      <span title="Exact level from Torn's personalstats snapshot — this crime has no skill-change log in your stored history">{sk.snapshotLevel}<span class="ml-1 text-[10px] font-normal text-fg-faint">snapshot</span></span>
-                    {:else}
-                      —
-                    {/if}
-                  </td>
-                  <td class="tnum px-4 py-2.5 text-right {sk.delta !== null ? (sk.delta > 0 ? 'text-positive' : sk.delta < 0 ? 'text-warning' : 'text-fg-faint') : 'text-fg-faint'}"
-                    title={sk.delta !== null && sk.delta < 0 ? "Net level decrease — includes observed skill-down events (exact observations, never hidden)" : "Net level change over observed skill events"}>
-                    {sk.delta !== null ? (sk.delta > 0 ? "+" : "") + String(sk.delta) : "—"}
-                  </td>
-                  <td class="tnum hidden px-4 py-2.5 text-right text-fg-muted sm:table-cell">{sk.levelUps} / {sk.levelDowns}</td>
-                  <td class="tnum hidden px-4 py-2.5 text-right text-fg-faint sm:table-cell">{sk.lastChangeAt !== null ? td.displayDate(sk.lastChangeAt) : "—"}</td>
+      <section class="space-y-3">
+        <SectionHeader title="Crime skill progression — from Torn's own skill bookkeeping" />
+        <Panel flush>
+          <div class="overflow-x-auto">
+            <table class="tsv-table">
+              <thead>
+                <tr>
+                  <th>Crime</th>
+                  <th class="text-right">Skill level</th>
+                  <th class="text-right">Change</th>
+                  <th class="hidden text-right sm:table-cell">Level ups / downs</th>
+                  <th class="hidden text-right sm:table-cell">Last change</th>
                 </tr>
-              {/each}
-            </tbody>
-          </table>
-          <p class="border-t border-border/60 px-4 py-2.5 text-[11px] leading-relaxed text-fg-faint">
-            Skill levels are Torn's own per-crime values (exact). Log-observed levels come from the skill bookkeeping and are observed at skill-change moments; rows marked <span class="font-medium">snapshot</span> show the exact level from the latest personalstats snapshot for crimes with no skill-change log in your stored history.
-          </p>
-        </div>
+              </thead>
+              <tbody>
+                {#each summary.skillProgression as sk (sk.crime)}
+                  <tr>
+                    <td class="capitalize text-fg">{sk.crime}</td>
+                    <td class="tnum text-right font-medium text-fg">
+                      {#if sk.level !== null}
+                        {sk.level}
+                      {:else if sk.snapshotLevel !== null}
+                        <span title="Exact level from Torn's personalstats snapshot — this crime has no skill-change log in your stored history">{sk.snapshotLevel}<span class="ml-1 text-[10px] font-normal text-fg-faint">snapshot</span></span>
+                      {:else}
+                        —
+                      {/if}
+                    </td>
+                    <td class="tnum text-right {sk.delta !== null ? (sk.delta > 0 ? 'text-positive' : sk.delta < 0 ? 'text-warning' : 'text-fg-faint') : 'text-fg-faint'}"
+                      title={sk.delta !== null && sk.delta < 0 ? "Net level decrease — includes observed skill-down events (exact observations, never hidden)" : "Net level change over observed skill events"}>
+                      {sk.delta !== null ? (sk.delta > 0 ? "+" : "") + String(sk.delta) : "—"}
+                    </td>
+                    <td class="tnum hidden text-right text-fg-muted sm:table-cell">{sk.levelUps} / {sk.levelDowns}</td>
+                    <td class="tnum hidden text-right text-fg-faint sm:table-cell">{sk.lastChangeAt !== null ? td.displayDate(sk.lastChangeAt) : "—"}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {#snippet footer()}
+            <p class="text-[11px] leading-relaxed text-fg-faint">
+              Skill levels are Torn's own per-crime values (exact). Log-observed levels come from the skill bookkeeping and are observed at skill-change moments; rows marked <span class="font-medium">snapshot</span> show the exact level from the latest personalstats snapshot for crimes with no skill-change log in your stored history.
+            </p>
+          {/snippet}
+        </Panel>
       </section>
     {/if}
 
@@ -236,11 +222,9 @@
     </section>
 
     {#if summary.jailedCount > 0}
-      <p class="rounded-tile border border-border bg-surface px-5 py-3 text-xs text-fg-muted">
-        <span class="font-medium text-fg">Jailed from crimes:</span>
-        {summary.jailedCount} time{summary.jailedCount === 1 ? "" : "s"} this range,
-        {Math.round(summary.totalJailSeconds / 3600)}h total jail time (Torn-reported jail seconds).
-      </p>
+      <Notice tone="info">
+        <span><span class="font-medium text-fg">Jailed from crimes:</span> {summary.jailedCount} time{summary.jailedCount === 1 ? "" : "s"} this range, {Math.round(summary.totalJailSeconds / 3600)}h total jail time (Torn-reported jail seconds).</span>
+      </Notice>
     {/if}
 
     <Panel title="By crime" caption="Ranked by attempts — cash exact, items (est.) from catalog prices" flush>
@@ -263,7 +247,7 @@
             </thead>
             <tbody>
               {#each summary.byCrime.slice(0, 12) as row, i (row.crime)}
-                <tr class="border-b border-border/50 last:border-0 transition-colors hover:bg-surface-2/50 {i % 2 === 1 ? 'bg-surface-2/30' : ''}">
+                <tr class="{i % 2 === 1 ? 'bg-surface-2/30' : ''}">
                   <td class="max-w-[240px] truncate font-medium text-fg" title={row.crime}>{row.crime}</td>
                   <td class="tnum text-right font-semibold text-fg">{row.attempts}</td>
                   <td class="tnum text-right {row.successRate !== null && row.successRate >= 0.5 ? 'text-positive' : 'text-fg-muted'}">{row.successRate !== null ? `${Math.round(row.successRate * 100)}%` : "—"}</td>
@@ -282,7 +266,7 @@
 
     <Panel title="Crime log" caption="Newest attempts first — exact values from your logs" flush>
       {#if !timeline || timeline.items.length === 0}
-        <div class="px-6 pb-6 pt-2"><StateMessage state="empty" title="No crime attempts in this range" /></div>
+        <StateMessage state="empty" title="No crime attempts in this range" />
       {:else}
         <div class="overflow-x-auto">
           <table class="tsv-table">

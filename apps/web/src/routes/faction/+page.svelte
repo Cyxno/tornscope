@@ -8,6 +8,9 @@
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
   import Stat from "$lib/components/Stat.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
@@ -59,6 +62,12 @@
 
   function setTab(t: Tab) {
     tab = t;
+    // ?tab= deep-link state (2.12 P2): shareable, and the legacy
+    // /faction/organized-crimes + /faction/ranked-wars redirects land here.
+    const url = new URL(window.location.href);
+    if (t !== "overview") url.searchParams.set("tab", t);
+    else url.searchParams.delete("tab");
+    window.history.replaceState({}, "", url);
     void load();
   }
 
@@ -78,6 +87,15 @@
     { id: "oc", label: "Organized Crime" },
     { id: "ledger", label: "Finance" },
   ];
+
+  // Restore ?tab= once on arrival (deep links from the legacy subroutes).
+  $effect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t && tabs.some((x) => x.id === t) && t !== "overview") {
+      tab = t as Tab;
+      void load();
+    }
+  });
 
   const resultBadge = (r: string) =>
     r === "win" ? "chip-positive" : r === "loss" ? "chip-negative" : "";
@@ -139,29 +157,28 @@
         action={{ label: "Review API access in Settings", run: () => void goto("/settings?tab=api") }}
       />
     {/if}
-    <div class="flex flex-wrap gap-1 rounded-full border border-border bg-surface p-1">
-      {#each tabs as t (t.id)}
-        <button
-          class="rounded-full px-3.5 py-1.5 text-xs font-medium transition-all {tab === t.id ? 'bg-fg font-semibold text-bg' : 'text-fg-muted hover:text-fg'}"
-          onclick={() => setTab(t.id)}
-        >
-          {t.label}
-        </button>
-      {/each}
-    </div>
+    <SegmentedControl
+      options={tabs.map((t) => ({ value: t.id, label: t.label }))}
+      value={tab}
+      onchange={(v) => setTab(v as Tab)}
+      ariaLabel="Faction section"
+      class="flex-wrap"
+    />
 
-    {#if tab === "overview"}
-      <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-        <Stat label="Respect" value={overview.faction.respect !== null ? overview.faction.respect.toLocaleString("en-US") : "—"} provenance="exact" tone="accent" sub={overview.faction.members !== null ? `${overview.faction.members} members` : null} />
-        <Stat label="Best chain" value={overview.faction.bestChain !== null ? String(overview.faction.bestChain) : "—"} provenance="exact" sub={overview.currentChain ? `latest chain ${overview.currentChain.chain}` : null} />
-        <Stat label="Wars in range" value={String(overview.wars.total)} provenance="exact" sub={`${overview.wars.wins}W · ${overview.wars.losses}L${overview.wars.ongoing > 0 ? ` · ${overview.wars.ongoing} ongoing` : ""}`} />
-        <Stat
+    {#if blockedForTab}
+      <!-- Permission banner above already explains; no blank body below. -->
+    {:else if tab === "overview"}
+      <StatStrip>
+        <KpiCard label="Respect" value={overview.faction.respect !== null ? overview.faction.respect.toLocaleString("en-US") : "—"} provenance="exact" tone="accent" sub={overview.faction.members !== null ? `${overview.faction.members} members` : null} />
+        <KpiCard label="Best chain" value={overview.faction.bestChain !== null ? String(overview.faction.bestChain) : "—"} provenance="exact" sub={overview.currentChain ? `latest chain ${overview.currentChain.chain}` : null} />
+        <KpiCard label="Wars in range" value={String(overview.wars.total)} provenance="exact" sub={`${overview.wars.wins}W · ${overview.wars.losses}L${overview.wars.ongoing > 0 ? ` · ${overview.wars.ongoing} ongoing` : ""}`} />
+        <KpiCard
           label="My faction income"
           value={formatMoneyCompact(overview.payouts.ocTotal + overview.payouts.unmatchedTotal + overview.payouts.knownTotal)}
           provenance="derived"
           sub={`OC ${formatMoneyCompact(overview.payouts.ocTotal)} · ranked war ${formatMoneyCompact(overview.payouts.knownTotal)} · unmatched ${formatMoneyCompact(overview.payouts.unmatchedTotal)}`}
         />
-      </div>
+      </StatStrip>
       <p class="text-xs text-fg-faint">
         Faction income is labelled by what it actually is: rows carrying OC scenario metadata are <span class="font-medium text-fg">OC payouts</span>;
         only rows matched to a ranked war count as war payouts — the rest is <span class="font-medium text-fg">unmatched faction income</span>.
@@ -174,27 +191,21 @@
           flush
         >
           <div class="grid grid-cols-2 gap-px bg-border md:grid-cols-4">
-            <div class="bg-surface px-4 py-3">
-              <p class="text-[11px] text-fg-faint">Respect now</p>
-              <p class="tnum mt-0.5 text-[15px] font-semibold text-fg">{overview.factionTrend.delta.respect.closing !== null ? overview.factionTrend.delta.respect.closing.toLocaleString("en-US") : "—"}</p>
-            </div>
-            <div class="bg-surface px-4 py-3">
-              <p class="text-[11px] text-fg-faint">Respect change{overview.factionTrend.delta.respect.ratePerDay !== null ? "" : ""}</p>
-              <p class="tnum mt-0.5 text-[15px] font-semibold {overview.factionTrend.delta.respect.delta !== null ? (overview.factionTrend.delta.respect.delta >= 0 ? 'text-positive' : 'text-negative') : 'text-fg-faint'}">
-                {overview.factionTrend.delta.respect.delta !== null ? (overview.factionTrend.delta.respect.delta >= 0 ? "+" : "") + overview.factionTrend.delta.respect.delta.toLocaleString("en-US") : "—"}
-              </p>
-              <p class="text-[10px] text-fg-faint">{overview.factionTrend.delta.respect.ratePerDay !== null ? `${overview.factionTrend.delta.respect.ratePerDay >= 0 ? "+" : ""}${overview.factionTrend.delta.respect.ratePerDay.toFixed(1)}/day` : ""}</p>
-            </div>
-            <div class="bg-surface px-4 py-3">
-              <p class="text-[11px] text-fg-faint">Members now</p>
-              <p class="tnum mt-0.5 text-[15px] font-semibold text-fg">{overview.factionTrend.delta.members.closing !== null ? String(overview.factionTrend.delta.members.closing) : "—"}</p>
-            </div>
-            <div class="bg-surface px-4 py-3">
-              <p class="text-[11px] text-fg-faint">Member change</p>
-              <p class="tnum mt-0.5 text-[15px] font-semibold {overview.factionTrend.delta.members.delta !== null ? (overview.factionTrend.delta.members.delta >= 0 ? 'text-positive' : 'text-negative') : 'text-fg-faint'}">
-                {overview.factionTrend.delta.members.delta !== null ? (overview.factionTrend.delta.members.delta >= 0 ? "+" : "") + String(overview.factionTrend.delta.members.delta) : "—"}
-              </p>
-            </div>
+            <Stat label="Respect now" valueSize="md" value={overview.factionTrend.delta.respect.closing !== null ? overview.factionTrend.delta.respect.closing.toLocaleString("en-US") : "—"} />
+            <Stat
+              label="Respect change"
+              valueSize="md"
+              tone={overview.factionTrend.delta.respect.delta !== null ? (overview.factionTrend.delta.respect.delta >= 0 ? "positive" : "negative") : "neutral"}
+              value={overview.factionTrend.delta.respect.delta !== null ? (overview.factionTrend.delta.respect.delta >= 0 ? "+" : "") + overview.factionTrend.delta.respect.delta.toLocaleString("en-US") : "—"}
+              sub={overview.factionTrend.delta.respect.ratePerDay !== null ? `${overview.factionTrend.delta.respect.ratePerDay >= 0 ? "+" : ""}${overview.factionTrend.delta.respect.ratePerDay.toFixed(1)}/day` : null}
+            />
+            <Stat label="Members now" valueSize="md" value={overview.factionTrend.delta.members.closing !== null ? String(overview.factionTrend.delta.members.closing) : "—"} />
+            <Stat
+              label="Member change"
+              valueSize="md"
+              tone={overview.factionTrend.delta.members.delta !== null ? (overview.factionTrend.delta.members.delta >= 0 ? "positive" : "negative") : "neutral"}
+              value={overview.factionTrend.delta.members.delta !== null ? (overview.factionTrend.delta.members.delta >= 0 ? "+" : "") + String(overview.factionTrend.delta.members.delta) : "—"}
+            />
           </div>
           <p class="mt-3 text-[11px] leading-relaxed text-fg-faint">
             Snapshot-derived, exact provenance: the deltas span the tracked snapshots only — never a fabricated join/leave date.
@@ -205,10 +216,10 @@
       {#if overview.currentWar}
         <Panel title="Current ranked war" caption="Live state from Torn" flush>
           <div class="grid grid-cols-2 gap-px bg-border md:grid-cols-4">
-            <div class="bg-surface p-5 text-center"><p class="text-[10px] uppercase tracking-[0.14em] text-fg-faint">Opponent</p><p class="mt-1 font-medium text-fg">{overview.currentWar.opponentName ?? "—"}</p></div>
-            <div class="bg-surface p-5 text-center"><p class="text-[10px] uppercase tracking-[0.14em] text-fg-faint">Score</p><p class="tnum mt-1 font-medium text-fg">{overview.currentWar.ourScore ?? "—"} : {overview.currentWar.opponentScore ?? "—"}</p></div>
-            <div class="bg-surface p-5 text-center"><p class="text-[10px] uppercase tracking-[0.14em] text-fg-faint">Target</p><p class="tnum mt-1 font-medium text-fg">{overview.currentWar.targetScore ?? "—"}</p></div>
-            <div class="bg-surface p-5 text-center"><p class="text-[10px] uppercase tracking-[0.14em] text-fg-faint">My war activity</p><p class="tnum mt-1 font-medium text-fg">{overview.currentWar.myAttacks} outgoing attacks · {formatDecimal(overview.currentWar.myRespect)} respect</p></div>
+            <Stat label="Opponent" valueSize="md" value={overview.currentWar.opponentName ?? "—"} />
+            <Stat label="Score" valueSize="md" value={`${overview.currentWar.ourScore ?? "—"} : ${overview.currentWar.opponentScore ?? "—"}`} />
+            <Stat label="Target" valueSize="md" value={overview.currentWar.targetScore !== null ? String(overview.currentWar.targetScore) : "—"} />
+            <Stat label="My war activity" valueSize="md" value={`${overview.currentWar.myAttacks} outgoing attacks · ${formatDecimal(overview.currentWar.myRespect)} respect`} />
           </div>
         </Panel>
       {/if}
@@ -217,14 +228,14 @@
         {#if overview.recentWars.length === 0}
           <StateMessage state="empty" title="No ranked wars stored yet" hint="Wars are collected by the ranked_wars sync resource." />
         {:else}
-        <div class="overflow-x-auto px-2 pb-4">
+        <div class="overflow-x-auto">
           <table class="tsv-table">
             <thead>
               <tr>
-                <th class="font-medium">Started</th>
-                <th class="font-medium">Opponent</th>
-                <th class="font-medium">Result</th>
-                <th class="text-right font-medium">Score</th>
+                <th>Started</th>
+                <th>Opponent</th>
+                <th>Result</th>
+                <th class="text-right">Score</th>
               </tr>
             </thead>
             <tbody>
@@ -232,14 +243,17 @@
                 <tr>
                   <td class="tnum whitespace-nowrap text-xs text-fg-faint">{td.displayDate(w.startedAt)}</td>
                   <td class="text-fg">{w.opponentName ?? "—"}</td>
-                  <td class="py-2 pr-4"><span class={`chip ${resultBadge(w.result)}`}>{w.result}</span></td>
+                  <td><span class={`chip ${resultBadge(w.result)}`}>{w.result}</span></td>
                   <td class="tnum text-right text-fg-muted">{w.ourScore ?? "—"} : {w.opponentScore ?? "—"}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
         </div>
-        <p class="px-6 pb-4 text-xs text-fg-faint">Showing the latest {overview.recentWars.length} of {overview.wars.total} stored wars.</p>
+        {#snippet footer()}
+          {@const ov = overview}
+          {#if ov}<p class="text-xs text-fg-faint">Showing the latest {ov.recentWars.length} of {ov.wars.total} stored wars.</p>{/if}
+        {/snippet}
         {/if}
       </Panel>
     {:else if tab === "wars" && wars}
@@ -251,14 +265,14 @@
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">Started</th>
-                  <th class="font-medium">Opponent</th>
-                  <th class="font-medium">Result</th>
-                  <th class="text-right font-medium">Score</th>
-                  <th class="text-right font-medium">My attacks</th>
-                  <th class="text-right font-medium">My respect</th>
-                  <th class="text-right font-medium">War payouts (matched)</th>
-                  <th class="text-right font-medium">My payout</th>
+                  <th>Started</th>
+                  <th>Opponent</th>
+                  <th>Result</th>
+                  <th class="text-right">Score</th>
+                  <th class="text-right">My attacks</th>
+                  <th class="text-right">My respect</th>
+                  <th class="text-right">War payouts (matched)</th>
+                  <th class="text-right">My payout</th>
                 </tr>
               </thead>
               <tbody>
@@ -288,13 +302,13 @@
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">Member</th>
-                  <th class="font-medium">Position</th>
-                  <th class="text-right font-medium">Level</th>
-                  <th class="text-right font-medium">Days in faction</th>
-                  <th class="font-medium">Last action</th>
-                  <th class="text-right font-medium">My war attacks</th>
-                  <th class="text-right font-medium">My war respect</th>
+                  <th>Member</th>
+                  <th>Position</th>
+                  <th class="text-right">Level</th>
+                  <th class="text-right">Days in faction</th>
+                  <th>Last action</th>
+                  <th class="text-right">My war attacks</th>
+                  <th class="text-right">My war respect</th>
                 </tr>
               </thead>
               <tbody>
@@ -302,7 +316,7 @@
                   <tr>
                     <td class="">
                       <span class="font-medium text-fg">{m.name ?? `Member ${m.memberId}`}</span>
-                      {#if m.isCurrentUser}<span class="chip chip-accent ml-2 !text-[10px]">you</span>{/if}
+                      {#if m.isCurrentUser}<span class="chip chip-accent chip-xs ml-2">you</span>{/if}
                     </td>
                     <td class="text-fg-muted">{m.position ?? "—"}</td>
                     <td class="tnum text-right text-fg-muted">{m.level ?? "—"}</td>
@@ -349,14 +363,13 @@
       <!-- Your organized crime: explicit, first-class -->
       <Panel title="Your organized crime" caption="Active crimes where the participant data includes your Torn ID" flush>
         {#if mine.length === 0}
-          <div class="px-6 pb-6 pt-2">
+          
             <StateMessage
               state="empty"
               title={active.some((o) => o.participantsIdentifiable) ? "You are not currently assigned to an organized crime." : "Your organized crime assignment cannot be determined with the current API permissions."}
               hint={active.some((o) => o.participantsIdentifiable) ? "When a faction slot lists you, the crime appears here." : "The stored payloads carry no participant lists — grant Faction Crimes access in Torn so membership can be read."}
             />
-          </div>
-        {:else}
+          {:else}
           <div class="divide-y divide-border">
             {#each mine as oc (oc.ocId)}
               <div class="px-6 py-4">
@@ -386,18 +399,18 @@
       <!-- Other active organized crimes: slot availability + contextual status -->
       <Panel title="Other active organized crimes" caption={`${others.length} other crime${others.length === 1 ? "" : "s"} — slot availability is separate from your participation`} flush>
         {#if others.length === 0}
-          <div class="px-6 pb-6 pt-2"><StateMessage state="empty" title="No other active organized crimes" /></div>
+          <StateMessage state="empty" title="No other active organized crimes" />
         {:else}
           <div class="overflow-x-auto">
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">Crime</th>
-                  <th class="font-medium">Tier</th>
-                  <th class="font-medium">Status</th>
-                  <th class="font-medium">Slots</th>
-                  <th class="font-medium">Ready / start</th>
-                  <th class="font-medium">Your status</th>
+                  <th>Crime</th>
+                  <th>Tier</th>
+                  <th>Status</th>
+                  <th>Slots</th>
+                  <th>Ready / start</th>
+                  <th>Your status</th>
                 </tr>
               </thead>
               <tbody>
@@ -409,7 +422,7 @@
                     <td class="">
                       <span class="tnum text-fg-muted">{oc.slotsFilled}/{oc.slotsTotal}</span>
                       {#if oc.slotsFilled >= oc.slotsTotal && oc.slotsTotal > 0}
-                        <span class="chip ml-1.5 !text-[10px]">Full</span>
+                        <span class="chip chip-xs ml-1.5">Full</span>
                       {:else}
                         <span class="ml-1.5 text-[11px] text-fg-faint">{oc.slotsTotal - oc.slotsFilled} open</span>
                       {/if}
@@ -435,20 +448,20 @@
       <!-- Completed: rewards exist (money can honestly be $0) -->
       <Panel title="Completed" caption={`${completed.length} executed crime${completed.length === 1 ? "" : "s"} — actual rewards as reported by Torn`} flush>
         {#if completed.length === 0}
-          <div class="px-6 pb-6 pt-2"><StateMessage state="empty" title="No completed organized crimes in the stored history" /></div>
+          <StateMessage state="empty" title="No completed organized crimes in the stored history" />
         {:else}
           <div class="overflow-x-auto">
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">Crime</th>
-                  <th class="font-medium">Tier</th>
-                  <th class="font-medium">Result</th>
-                  <th class="font-medium">Executed</th>
-                  <th class="font-medium">Actual rewards</th>
-                  <th class="text-right font-medium">Respect</th>
-                  <th class="text-right font-medium">Est. total value</th>
-                  <th class="font-medium">Participation</th>
+                  <th>Crime</th>
+                  <th>Tier</th>
+                  <th>Result</th>
+                  <th>Executed</th>
+                  <th>Actual rewards</th>
+                  <th class="text-right">Respect</th>
+                  <th class="text-right">Est. total value</th>
+                  <th>Participation</th>
                 </tr>
               </thead>
               <tbody>
@@ -511,14 +524,14 @@
       <!-- Expired / cancelled: no execution, no rewards — never rendered as empty reward columns -->
       <Panel title="Expired / cancelled" caption="Crimes that expired or were cancelled before execution — no rewards exist" flush>
         {#if expired.length === 0}
-          <div class="px-6 pb-6 pt-2"><StateMessage state="empty" title="Nothing expired" /></div>
+          <StateMessage state="empty" title="Nothing expired" />
         {:else}
           <div class="overflow-x-auto">
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">Crime</th>
-                  <th class="font-medium">Status</th>
+                  <th>Crime</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -549,10 +562,10 @@
             <table class="tsv-table">
               <thead>
                 <tr>
-                  <th class="font-medium">When</th>
-                  <th class="font-medium">Source</th>
-                  <th class="font-medium">Description</th>
-                  <th class="text-right font-medium">Amount</th>
+                  <th>When</th>
+                  <th>Source</th>
+                  <th>Description</th>
+                  <th class="text-right">Amount</th>
                 </tr>
               </thead>
               <tbody>

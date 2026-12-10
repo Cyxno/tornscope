@@ -63,6 +63,7 @@
         class="rounded-full px-3 py-1 text-xs font-medium transition-all {dateRange.preset === preset.value && !showCustom
           ? 'bg-fg font-semibold text-bg'
           : 'text-fg-muted hover:text-fg'}"
+        aria-pressed={dateRange.preset === preset.value && !showCustom}
         title={PRESET_HINTS[preset.value] ?? preset.label}
         onclick={() => selectPreset(preset.value)}
       >
@@ -73,6 +74,7 @@
       class="rounded-full px-3 py-1 text-xs font-medium transition-all {dateRange.preset === 'custom' || showCustom
         ? 'bg-fg font-semibold text-bg'
         : 'text-fg-muted hover:text-fg'}"
+      aria-pressed={dateRange.preset === 'custom' || showCustom}
       title="Pick exact dates — whole Torn calendar days (UTC)"
       onclick={() => (showCustom = !showCustom)}
       aria-expanded={showCustom}
@@ -86,11 +88,11 @@
   <div class="rise-in mt-3 flex flex-wrap items-center gap-2.5 rounded-tile border border-border bg-bg-raise p-3">
     <label class="flex items-center gap-1.5 text-xs text-fg-muted">
       From
-      <input type="date" bind:value={customFrom} class="input !h-8 w-36 [color-scheme:dark]" />
+      <input type="date" bind:value={customFrom} class="input !h-8 w-36" />
     </label>
     <label class="flex items-center gap-1.5 text-xs text-fg-muted">
       To
-      <input type="date" bind:value={customTo} class="input !h-8 w-36 [color-scheme:dark]" />
+      <input type="date" bind:value={customTo} class="input !h-8 w-36" />
     </label>
     <button class="btn btn-primary btn-sm" onclick={applyCustom}>Apply range</button>
     <span class="text-[11px] text-fg-faint">Dates are Torn calendar days (UTC) — the same day boundaries analytics use.</span>

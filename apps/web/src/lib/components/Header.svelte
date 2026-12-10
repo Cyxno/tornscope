@@ -69,7 +69,7 @@
     <div class="flex shrink-0 items-center gap-2">
       <a
         href="/alerts"
-        class="relative flex items-center justify-center rounded-full border border-border bg-surface p-2 text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
+        class="relative flex h-10 min-w-10 items-center justify-center rounded-full border border-border bg-surface p-2 text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
         title="Alerts"
         aria-label={`Alerts${alertUnread.count > 0 ? ` (${alertUnread.count} unread)` : ""}`}
       >
@@ -83,7 +83,7 @@
       </a>
       <a
         href="/sync"
-        class="flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
+        class="flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
         title="Sync status"
       >
         <span class="h-1.5 w-1.5 rounded-full {syncTone}"></span>
@@ -91,7 +91,7 @@
       </a>
       <a
         href="/settings"
-        class="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 pr-2.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
+        class="flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 pr-2.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
         title="Settings"
         aria-label="Settings"
       >

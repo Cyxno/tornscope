@@ -5,9 +5,11 @@
   import { activities as activitiesApi, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
-  import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
   import * as td from "$lib/time-display.svelte.js";
 
   let data = $state<CasinoSummaryResponse | null>(null);
@@ -58,25 +60,12 @@
   {:else if error}
     <StateMessage state="error" title="Could not load casino analytics" hint={error} action={{ label: "Retry", run: () => (reloadToken += 1) }} />
   {:else if data}
-    <dl class="grid grid-cols-2 gap-y-5 md:grid-cols-4 md:divide-x md:divide-border">
-      <div class="md:pr-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Activities</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.activities}</dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Total wagered</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.totalWagered.value !== null ? formatMoneyCompact(data.totalWagered.value) : "—"}</dd>
-        <dd class="mt-0.5"><ProvenanceBadge level="exact" /></dd>
-      </div>
-      <div class="md:px-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Cash returned</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold text-fg">{data.cashReturned.value !== null ? formatMoneyCompact(data.cashReturned.value) : "—"}</dd>
-      </div>
-      <div class="md:pl-5">
-        <dt class="text-[11px] font-medium text-fg-faint">Net cash</dt>
-        <dd class="tnum mt-1 text-[22px] font-semibold {data.netCash.value === null ? 'text-fg-faint' : data.netCash.value >= 0 ? 'text-positive' : 'text-negative'}">{data.netCash.value !== null ? formatSignedMoneyCompact(data.netCash.value) : "—"}</dd>
-      </div>
-    </dl>
+    <StatStrip>
+      <KpiCard label="Activities" value={String(data.activities)} />
+      <KpiCard label="Total wagered" provenance="exact" value={data.totalWagered.value !== null ? formatMoneyCompact(data.totalWagered.value) : "—"} />
+      <KpiCard label="Cash returned" value={data.cashReturned.value !== null ? formatMoneyCompact(data.cashReturned.value) : "—"} />
+      <KpiCard label="Net cash" tone={data.netCash.value === null ? "neutral" : data.netCash.value >= 0 ? "positive" : "negative"} value={data.netCash.value !== null ? formatSignedMoneyCompact(data.netCash.value) : "—"} />
+    </StatStrip>
 
     {#if data.bestResult || data.worstResult}
       <p class="text-[12px] leading-relaxed text-fg-faint">
@@ -92,7 +81,7 @@
       />
     {:else}
       <section class="section-rule" aria-label="Casino games">
-        <h2 class="section-label">By game</h2>
+        <SectionHeader title="By game" />
         <div class="mt-3 overflow-x-auto">
           <table class="tsv-table">
             <thead>
@@ -102,7 +91,7 @@
                 <th class="text-right">Wagered</th>
                 <th class="text-right">Cash won</th>
                 <th class="text-right">Net</th>
-                <th class="hidden md:table-cell text-right">Last played</th>
+                <th class="text-right">Last played</th>
               </tr>
             </thead>
             <tbody>
@@ -115,7 +104,7 @@
                   <td class="tnum text-right font-semibold {game.net === null ? 'text-fg-faint' : game.net >= 0 ? 'text-positive' : 'text-negative'}">
                     {game.net !== null ? formatSignedMoneyCompact(game.net) : "—"}
                   </td>
-                  <td class="hidden md:table-cell tnum text-right text-fg-faint">{game.lastPlayedAt !== null ? td.displayDate(game.lastPlayedAt) : "—"}</td>
+                  <td class="tnum text-right text-fg-faint">{game.lastPlayedAt !== null ? td.displayDate(game.lastPlayedAt) : "—"}</td>
                 </tr>
               {/each}
             </tbody>

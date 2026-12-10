@@ -5,6 +5,9 @@
   import { formatMoneyCompact, formatNumberCompact } from "@tornscope/shared";
   import { formatRelative } from "$lib/reltime";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import Panel from "$lib/components/Panel.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import ExpandableRow from "$lib/components/ExpandableRow.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -133,17 +136,15 @@
     description="What you own, which benefits are active, and what the next one costs — benefit math is estimated at current prices and never investment advice."
   >
     {#snippet actions()}
-      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Stock view">
-        {#each [["owned", "Owned"], ["all", "All stocks"]] as [value, label] (value)}
-          <button
-            class="chip cursor-pointer {view === value ? 'chip-accent font-semibold' : 'chip-quiet'}"
-            aria-pressed={view === value}
-            onclick={() => setView(value as typeof view)}
-          >
-            {label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={[
+          { value: "owned", label: "Owned" },
+          { value: "all", label: "All stocks" },
+        ]}
+        value={view}
+        onchange={(v) => setView(v as typeof view)}
+        ariaLabel="Stock view"
+      />
     {/snippet}
   </PageHeader>
 
@@ -161,7 +162,7 @@
   {:else if data}
     {#if data.summary.stocksOwned === 0}
       <p class="max-w-3xl font-display text-lg leading-relaxed text-fg sm:text-xl">
-        No stocks owned yet. Switch to <button class="text-link underline" onclick={() => setView("all")}>All stocks</button>
+        No stocks owned yet. Switch to <button class="text-link underline decoration-border underline-offset-2" onclick={() => setView("all")}>All stocks</button>
         to browse benefit blocks and what reaching each one would roughly cost.
       </p>
     {:else}
@@ -213,7 +214,7 @@
       <label class="flex items-center gap-1.5 text-xs text-fg-faint">
         <span class="sr-only">Sort stocks</span>
         Sort
-        <select class="input !h-8 !w-auto py-0 text-xs" value={sort} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value)}>
+        <select class="input text-xs" value={sort} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value)}>
           <option value="position">Position value</option>
           <option value="closest">Closest next benefit</option>
           <option value="cost">Est. cost to next benefit</option>
@@ -228,27 +229,22 @@
       {#if visibleRows.length === 0}
         <StateMessage state="empty" compact title="Nothing here yet" hint={view === "owned" ? "You don't own any stocks yet — switch to All stocks to plan a first position." : "No stocks available."} />
       {:else}
-        <div class="overflow-hidden rounded-card border border-border bg-surface shadow-panel">
+        <Panel flush>
           <ul class="divide-y divide-border/60">
             {#each visibleRows as row (row.id)}
               {@const isExpanded = expandedId === row.id}
               <li>
-                <button
-                  type="button"
-                  class="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-surface-2 sm:flex-row sm:items-center sm:gap-4 sm:px-5"
-                  aria-expanded={isExpanded}
-                  onclick={() => (expandedId = isExpanded ? null : row.id)}
-                >
+                <ExpandableRow expanded={isExpanded} ontoggle={() => (expandedId = isExpanded ? null : row.id)}>
                   <span class="min-w-0 flex-1">
                     <span class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                       <span class="text-[14px] font-semibold text-fg">{row.acronym}</span>
                       <span class="truncate text-xs text-fg-faint">{row.name}</span>
                       {#if !row.owned}
-                        <span class="chip chip-quiet !px-1.5 !text-[9px] !uppercase">Unowned</span>
+                        <span class="chip chip-quiet chip-xs">Unowned</span>
                       {:else if row.benefitReached}
-                        <span class="chip chip-positive !px-1.5 !text-[9px] !uppercase">Benefit active</span>
+                        <span class="chip chip-positive chip-xs">Benefit active</span>
                       {:else}
-                        <span class="chip chip-warning !px-1.5 !text-[9px] !uppercase">Below block</span>
+                        <span class="chip chip-warning chip-xs">Below block</span>
                       {/if}
                     </span>
                     {#if row.owned && row.shares !== null}
@@ -289,9 +285,7 @@
                     </span>
                   </span>
                   <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={13} class="hidden text-fg-faint sm:block" />
-                </button>
-                {#if isExpanded}
-                  <div class="border-t border-border/40 bg-bg-raise/40 px-4 py-4 sm:px-5">
+                  {#snippet detail()}
                     <div class="grid gap-6 md:grid-cols-2">
                       <div class="space-y-1.5 text-[13px]">
                         <p class="section-label">Benefit</p>
@@ -344,12 +338,12 @@
                         </p>
                       </div>
                     </div>
-                  </div>
-                {/if}
+                  {/snippet}
+                </ExpandableRow>
               </li>
             {/each}
           </ul>
-        </div>
+        </Panel>
         {#if data.priceCapturedAt}
           <p class="mt-3 text-[11px] text-fg-faint">
             Price as of {td.displayDateTime(data.priceCapturedAt)} · benefit-only economics; never investment advice.

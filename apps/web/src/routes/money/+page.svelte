@@ -12,12 +12,17 @@
   import EconomySimple from "$lib/components/EconomySimple.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
-  import Stat from "$lib/components/Stat.svelte";
+  import KpiCard from "$lib/components/KpiCard.svelte";
+  import StatStrip from "$lib/components/StatStrip.svelte";
+  import SectionHeader from "$lib/components/SectionHeader.svelte";
+  import Notice from "$lib/components/Notice.svelte";
+  import SegmentedControl from "$lib/components/SegmentedControl.svelte";
+  import Disclosure from "$lib/components/Disclosure.svelte";
+  import ProgressBar from "$lib/components/ProgressBar.svelte";
   import Chart from "$lib/components/Chart.svelte";
   import SegmentedDateRange from "$lib/components/SegmentedDateRange.svelte";
   import LensSwitcher from "$lib/components/LensSwitcher.svelte";
   import StateMessage from "$lib/components/StateMessage.svelte";
-  import ProvenanceBadge from "$lib/components/ProvenanceBadge.svelte";
   import { availabilityMessage, availabilityHasData } from "$lib/capabilities";
   import { C, ct, TOOLTIP, LEGEND, GRID, timeAxis, valueAxis, moneyValueAxis, moneyTooltipValue, dayLabel, axisTimeTooltip, tealArea, MOTION, surface, categoricalColors } from "$lib/charts";
   import * as td from "$lib/time-display.svelte.js";
@@ -401,17 +406,13 @@
       <CompareToggle />
       <!-- Presentation mode: Simple answers "what happened?", Advanced keeps
            the full analytics surface (browser-local preference). -->
-      <div class="flex items-center rounded-full border border-border bg-surface p-0.5" role="group" aria-label="Presentation mode">
-        {#each DASHBOARD_MODES as m (m.value)}
-          <button
-            class="rounded-full px-3 py-1 text-xs font-medium transition-colors {prefs.mode === m.value ? 'bg-accent-strong text-bg' : 'text-fg-muted hover:text-fg'}"
-            aria-pressed={prefs.mode === m.value}
-            onclick={() => setDashboardMode(m.value)}
-          >
-            {m.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={DASHBOARD_MODES.map((m) => ({ value: m.value, label: m.label }))}
+        value={prefs.mode}
+        onchange={(v) => setDashboardMode(v as (typeof DASHBOARD_MODES)[number]["value"])}
+        ariaLabel="Presentation mode"
+        activeTone="accent"
+      />
     {/snippet}
   </PageHeader>
 
@@ -431,12 +432,12 @@
     {#if prefs.mode === "advanced"}
     <section aria-labelledby="economy-editorial" class="rounded-card border border-border bg-surface px-5 py-5 shadow-panel sm:px-7">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="economy-editorial" class="section-label !tracking-[0.12em]">{period} at a glance</h2>
+        <h2 id="economy-editorial" class="section-label">{period} at a glance</h2>
         <div class="flex flex-wrap items-center gap-2">
-            <button class="chip chip-quiet cursor-pointer !border-border !text-[10px]" title="Official Torn snapshot delta — not profit" onclick={() => jumpToLens("networth")}>net worth</button>
-            <button class="chip chip-quiet cursor-pointer !border-border !text-[10px]" title="Value gained or lost" onclick={() => jumpToLens("effect")}>economic effect</button>
-            <button class="chip chip-quiet cursor-pointer !border-border !text-[10px]" title="Value changing form — not gain or loss" onclick={() => jumpToLens("conversions")}>conversion</button>
-            <button class="chip chip-quiet cursor-pointer !border-border !text-[10px]" title="Money that moved through the wallet" onclick={() => jumpToLens("cash")}>cash movement</button>
+            <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Official Torn snapshot delta — not profit" onclick={() => jumpToLens("networth")}>net worth</button>
+            <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Value gained or lost" onclick={() => jumpToLens("effect")}>economic effect</button>
+            <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Value changing form — not gain or loss" onclick={() => jumpToLens("conversions")}>conversion</button>
+            <button class="chip chip-xs cursor-pointer transition-colors hover:border-border-strong" title="Money that moved through the wallet" onclick={() => jumpToLens("cash")}>cash movement</button>
         </div>
       </div>
       {#if editorial.lead}
@@ -470,20 +471,21 @@
           />
         {:else}
           {#if cashStale}
-            <p class="rounded-tile border border-warning/30 bg-warning/5 px-5 py-3 text-xs leading-relaxed text-warning">
-              <span class="font-medium">{cashStale.title}.</span>
-              {cashStale.hint}
-            </p>
+            <Notice tone="warning">
+              <span><span class="font-medium">{cashStale.title}.</span> {cashStale.hint}</span>
+            </Notice>
           {/if}
 
           <!-- ─────────────── Lens 1 · Net worth ─────────────── -->
           <div id="lens-panel-networth" role="tabpanel" aria-labelledby="lens-tab-networth" class="space-y-5 {activeLens === 'networth' ? '' : 'max-lg:hidden'}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">1</span> Net worth — official snapshot movement, not profit</h2>
-              {#if economy.networth.trackingSince !== null}
-                <span class="text-[11px] text-fg-faint">Tracking since {td.displayDate(economy.networth.trackingSince)}</span>
-              {/if}
-            </div>
+            <SectionHeader index="1" title="Net worth — official snapshot movement, not profit">
+              {#snippet actions()}
+                {@const since = economy?.networth.trackingSince ?? null}
+                {#if since !== null}
+                  <span class="text-[11px] text-fg-faint">Tracking since {td.displayDate(since)}</span>
+                {/if}
+              {/snippet}
+            </SectionHeader>
             {#if nwBlocked && nwAv}
               <StateMessage
                 state={availabilityMessage(nwAv).state}
@@ -492,10 +494,10 @@
                 action={{ label: "Review API access in Settings", run: () => void goto("/settings?tab=api") }}
               />
             {:else}
-              <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-                <Stat label="Opening net worth" value={economy.networth.baseline !== null ? formatMoneyCompact(economy.networth.baseline) : "—"} provenance="exact" confidence={economy.confidence?.networth} sub={economy.networth.baselineAt !== null ? `snapshot ${td.displayDate(economy.networth.baselineAt)}` : null} />
-                <Stat label="Closing net worth" value={formatKpiValue(economy.networth.current)} provenance="exact" tone="accent" confidence={economy.confidence?.networth} sub={economy.networth.currentAt !== null ? `snapshot ${td.displayDate(economy.networth.currentAt)}` : null} />
-                <Stat
+              <StatStrip>
+                <KpiCard label="Opening net worth" value={economy.networth.baseline !== null ? formatMoneyCompact(economy.networth.baseline) : "—"} provenance="exact" confidence={economy.confidence?.networth} sub={economy.networth.baselineAt !== null ? `snapshot ${td.displayDate(economy.networth.baselineAt)}` : null} />
+                <KpiCard label="Closing net worth" value={formatKpiValue(economy.networth.current)} provenance="exact" tone="accent" confidence={economy.confidence?.networth} sub={economy.networth.currentAt !== null ? `snapshot ${td.displayDate(economy.networth.currentAt)}` : null} />
+                <KpiCard
                   label="Net worth change{economy.networth.coverage === 'partial' ? ' (partial)' : ''}"
                   value={economy.networth.coverage === "none" ? "Insufficient history" : formatSignedMoneyCompact(economy.networth.change.value)}
                   provenance="exact"
@@ -503,54 +505,50 @@
                   tone={economy.networth.change.value === null || economy.networth.coverage === "none" ? "neutral" : economy.networth.change.value >= 0 ? "positive" : "negative"}
                   sub={economy.networth.changePct !== null ? `${economy.networth.changePct >= 0 ? "+" : ""}${economy.networth.changePct.toFixed(2)}%` : null}
                 >
-                  {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.networth.change} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
-                </Stat>
-                <Stat
+                  {#snippet delta()}<DeltaChip comparison={economy?.compare?.networth.change} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+                </KpiCard>
+                <KpiCard
                   label="vs economic effect"
                   value={economy.economicEffect.net.value !== null ? formatSignedMoneyCompact(economy.economicEffect.net.value) : "—"}
                   provenance={economy.economicEffect.net.provenance}
                   confidence={economy.economicEffect.confidence}
                   title="Side by side on purpose: the two figures measure different things and are never summed"
                 />
-              </div>
+              </StatStrip>
               {#if economy.networth.position}
-                <div class="grid grid-cols-1 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel sm:grid-cols-3">
-                  <div class="bg-surface px-5 py-4">
-                    <p class="text-[11px] font-medium text-fg-faint">Gross assets — before debts</p>
-                    <p class="tnum mt-1 text-lg font-semibold text-fg">{economy.networth.position.grossAssets.current !== null ? formatMoneyCompact(economy.networth.position.grossAssets.current) : "—"}</p>
-                    <p class="mt-0.5 text-[10px] text-fg-faint">{economy.networth.position.grossAssets.change !== null ? (economy.networth.position.grossAssets.change >= 0 ? "+" : "") + formatMoneyCompact(economy.networth.position.grossAssets.change) + " in range" : "No baseline snapshot yet"}</p>
-                  </div>
-                  <div class="bg-surface px-5 py-4">
-                    <p class="text-[11px] font-medium text-fg-faint">Liabilities — loans + unpaid fees</p>
-                    <p class="tnum mt-1 text-lg font-semibold" class:text-fg={(economy.networth.position.liabilities.current ?? 0) === 0} class:text-negative={(economy.networth.position.liabilities.current ?? 0) > 0}>
-                      {economy.networth.position.liabilities.current !== null ? formatMoneyCompact(economy.networth.position.liabilities.current) : "—"}
-                    </p>
-                    <p class="mt-0.5 text-[10px] text-fg-faint">
-                      loans {economy.networth.position.loans.current !== null ? formatMoneyCompact(economy.networth.position.loans.current) : "—"} · fees {economy.networth.position.unpaidFees.current !== null ? formatMoneyCompact(economy.networth.position.unpaidFees.current) : "—"}
-                    </p>
-                  </div>
-                  <div class="bg-surface px-5 py-4">
-                    <p class="text-[11px] font-medium text-fg-faint">Net worth</p>
-                    <p class="tnum mt-1 text-lg font-semibold text-fg">{economy.networth.position.net.current !== null ? formatMoneyCompact(economy.networth.position.net.current) : "—"}</p>
-                    <p class="mt-0.5 text-[10px] text-fg-faint" title="gross assets − liabilities">gross − liabilities</p>
-                  </div>
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <KpiCard
+                    label="Gross assets — before debts"
+                    valueSize="md"
+                    value={economy.networth.position.grossAssets.current !== null ? formatMoneyCompact(economy.networth.position.grossAssets.current) : "—"}
+                    sub={economy.networth.position.grossAssets.change !== null ? (economy.networth.position.grossAssets.change >= 0 ? "+" : "") + formatMoneyCompact(economy.networth.position.grossAssets.change) + " in range" : "No baseline snapshot yet"}
+                  />
+                  <KpiCard
+                    label="Liabilities — loans + unpaid fees"
+                    valueSize="md"
+                    tone={(economy.networth.position.liabilities.current ?? 0) > 0 ? "negative" : "neutral"}
+                    value={economy.networth.position.liabilities.current !== null ? formatMoneyCompact(economy.networth.position.liabilities.current) : "—"}
+                    sub={`loans ${economy.networth.position.loans.current !== null ? formatMoneyCompact(economy.networth.position.loans.current) : "—"} · fees ${economy.networth.position.unpaidFees.current !== null ? formatMoneyCompact(economy.networth.position.unpaidFees.current) : "—"}`}
+                  />
+                  <KpiCard
+                    label="Net worth"
+                    valueSize="md"
+                    value={economy.networth.position.net.current !== null ? formatMoneyCompact(economy.networth.position.net.current) : "—"}
+                    title="gross assets − liabilities"
+                  >
+                    {#snippet sub()}gross − liabilities{/snippet}
+                  </KpiCard>
                 </div>
                 <p class="text-[11px] leading-relaxed text-fg-faint">
                   Balance-sheet figures from the official networth snapshots — exact provenance, never cashflow: a loan paying out raises assets and liabilities by the same amount.
                 </p>
               {/if}
 
-              <details class="group rounded-tile border border-border bg-surface px-5 py-3">
-                <summary class="flex cursor-pointer items-center justify-between gap-3 text-xs font-medium text-fg-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
-                  Why net worth change is not profit
-                  <span class="transition-transform group-open:rotate-180">▾</span>
-                </summary>
-                <p class="mt-2.5 border-t border-border pt-2.5 text-xs leading-relaxed text-fg-muted">
-                  Net worth change is the snapshot delta from official Torn net worth — it includes item/stock/property price moves as well as
-                  spending and income, so it is a wealth movement, never "profit". Estimated economic effects are shown separately and never
-                  merged into it.
-                </p>
-              </details>
+              <Disclosure title="Why net worth change is not profit">
+                Net worth change is the snapshot delta from official Torn net worth — it includes item/stock/property price moves as well as
+                spending and income, so it is a wealth movement, never "profit". Estimated economic effects are shown separately and never
+                merged into it.
+              </Disclosure>
 
               {#if economy.intelligence}
                 {@const intel = economy.intelligence}
@@ -625,7 +623,7 @@
                       <li class="flex items-baseline justify-between gap-3">
                         <span class="text-fg">
                           {c.label}
-                          <span class="ml-1.5 chip chip-quiet !border-border !px-1.5 !text-[9px] !uppercase" title="Official Torn net worth snapshot delta">recorded</span>
+                          <span class="ml-1.5 chip chip-quiet chip-xs" title="Official Torn net worth snapshot delta">recorded</span>
                         </span>
                         <span class="tnum font-medium {(c.value ?? 0) >= 0 ? 'text-positive' : 'text-negative'}">{c.value !== null ? formatSignedMoneyCompact(c.value) : "—"}</span>
                       </li>
@@ -680,33 +678,33 @@
         {/if}
           <!-- ─────────────── Lens 2 · Economic effect ─────────────── -->
           <div id="lens-panel-effect" role="tabpanel" aria-labelledby="lens-tab-effect" class="space-y-5 {activeLens === 'effect' ? '' : 'max-lg:hidden'}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">2</span> Economic effect — value genuinely gained or lost</h2>
-              <span class="chip chip-quiet !border-border !text-[10px]" title="The closest figure to profit and loss — but never labeled profit, because acquisition costs are unknown">economic effect, not profit</span>
-            </div>
-            <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-              <Stat label="Income (earned)" value={formatKpiValue(economy.economicEffect.income)} provenance={economy.economicEffect.income.provenance} tone="positive" confidence={economy.economicEffect.confidence} title="Earned money plus derived bank interest — conversions excluded" />
-              <Stat label="Expenses (true)" value={formatKpiValue(economy.economicEffect.expenses)} provenance="exact" tone="negative" confidence={economy.economicEffect.confidence} title="Value consumed or paid away — asset purchases excluded" />
-              <Stat
+            <SectionHeader index="2" title="Economic effect — value genuinely gained or lost">
+              {#snippet actions()}
+                <span class="chip chip-quiet chip-xs" title="The closest figure to profit and loss — but never labeled profit, because acquisition costs are unknown">economic effect, not profit</span>
+              {/snippet}
+            </SectionHeader>
+            <StatStrip>
+              <KpiCard label="Income (earned)" value={formatKpiValue(economy.economicEffect.income)} provenance={economy.economicEffect.income.provenance} tone="positive" confidence={economy.economicEffect.confidence} title="Earned money plus derived bank interest — conversions excluded" />
+              <KpiCard label="Expenses (true)" value={formatKpiValue(economy.economicEffect.expenses)} provenance="exact" tone="negative" confidence={economy.economicEffect.confidence} title="Value consumed or paid away — asset purchases excluded" />
+              <KpiCard
                 label="Net economic effect"
                 value={formatKpiValue(economy.economicEffect.net, formatSignedMoneyCompact)}
                 provenance={economy.economicEffect.net.provenance}
                 confidence={economy.economicEffect.confidence}
                 tone={economy.economicEffect.net.value === null ? "neutral" : economy.economicEffect.net.value >= 0 ? "positive" : "negative"}
               />
-              <Stat
+              <KpiCard
                 label="Bank interest (derived)"
                 value={economy.economicEffect.interestIncome !== 0 || economy.economicEffect.interestComplete ? formatMoneyCompact(economy.economicEffect.interestIncome) : "—"}
                 provenance="derived"
                 confidence={economy.economicEffect.confidence}
                 sub={economy.economicEffect.interestComplete ? "split from principal returns" : "some withdrawals could not be split — figure may understate"}
               />
-            </div>
+            </StatStrip>
             {#if !economy.economicEffect.interestComplete}
-              <p class="rounded-tile border border-warning/30 bg-warning/5 px-5 py-3 text-xs leading-relaxed text-warning">
-                Some bank withdrawals in this range have their principal outside the recorded history, so their interest cannot be split out. Bank
-                interest is understated rather than guessed.
-              </p>
+              <Notice tone="warning">
+                <span>Some bank withdrawals in this range have their principal outside the recorded history, so their interest cannot be split out. Bank interest is understated rather than guessed.</span>
+              </Notice>
             {/if}
 
             <section class="grid gap-6 lg:grid-cols-2">
@@ -742,23 +740,11 @@
 
             <!-- Estimated economic context — provenance-labeled, never merged -->
             <Panel title="Estimated economic context" caption="Catalog-based estimates — shown for context, never merged into the figures above">
-              <div class="grid grid-cols-2 gap-px overflow-hidden rounded-tile border border-border bg-border md:grid-cols-4">
-                <div class="bg-surface p-4">
-                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-medium text-fg-faint">Consumed value</p><ProvenanceBadge level="estimated" /></div>
-                  <p class="tnum mt-1 text-lg font-semibold text-negative">{formatKpiValue(economy.consumption.totalValue)}</p>
-                </div>
-                <div class="bg-surface p-4">
-                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-medium text-fg-faint">Drugs consumed</p><ProvenanceBadge level="estimated" /></div>
-                  <p class="tnum mt-1 text-lg font-semibold text-negative">{economy.consumption.drugValue !== null ? formatMoneyCompact(economy.consumption.drugValue) : "—"}</p>
-                </div>
-                <div class="bg-surface p-4">
-                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-medium text-fg-faint">Travel profit</p><ProvenanceBadge level="estimated" /></div>
-                  <p class="tnum mt-1 text-lg font-semibold {economy.travel.estimatedProfit.value === null ? 'text-fg-faint' : economy.travel.estimatedProfit.value >= 0 ? 'text-positive' : 'text-negative'}">{formatKpiValue(economy.travel.estimatedProfit)}</p>
-                </div>
-                <div class="bg-surface p-4">
-                  <div class="flex items-center justify-between gap-2"><p class="text-[11px] font-medium text-fg-faint">Non-cash wealth gained</p><ProvenanceBadge level={economy.nonCashGains.provenance === "estimated" ? "estimated" : "exact"} /></div>
-                  <p class="tnum mt-1 text-lg font-semibold text-fg-muted">{economy.nonCashGains.value !== null ? formatMoneyCompact(economy.nonCashGains.value) : "—"}</p>
-                </div>
+              <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 xl:grid-cols-4">
+                <KpiCard flat label="Consumed value" valueSize="md" provenance="estimated" tone="negative" value={formatKpiValue(economy.consumption.totalValue)} />
+                <KpiCard flat label="Drugs consumed" valueSize="md" provenance="estimated" tone="negative" value={economy.consumption.drugValue !== null ? formatMoneyCompact(economy.consumption.drugValue) : "—"} />
+                <KpiCard flat label="Travel profit" valueSize="md" provenance="estimated" tone={economy.travel.estimatedProfit.value === null ? "neutral" : economy.travel.estimatedProfit.value >= 0 ? "positive" : "negative"} value={formatKpiValue(economy.travel.estimatedProfit)} />
+                <KpiCard flat label="Non-cash wealth gained" valueSize="md" provenance={economy.nonCashGains.provenance === "estimated" ? "estimated" : "exact"} value={economy.nonCashGains.value !== null ? formatMoneyCompact(economy.nonCashGains.value) : "—"} />
               </div>
               {#if economy.consumption.byCategory.length > 0}
                 <ul class="mt-5 space-y-4">
@@ -773,9 +759,7 @@
                           {row.totalValue !== null ? `-${formatMoneyCompact(row.totalValue).replace("-", "")}` : "Incomplete"}
                         </span>
                       </div>
-                      <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
-                        <div class="h-full rounded-full bg-negative/70" style="width: {row.totalValue !== null ? Math.round((row.totalValue / topConsumedValue) * 100) : 0}%"></div>
-                      </div>
+                      <ProgressBar class="mt-1.5" fillClass="bg-negative/70" value={row.totalValue !== null ? Math.round((row.totalValue / topConsumedValue) * 100) : 0} />
                     </li>
                   {/each}
                 </ul>
@@ -790,33 +774,28 @@
 
           <!-- ─────────────── Lens 3 · Asset conversions ─────────────── -->
           <div id="lens-panel-conversions" role="tabpanel" aria-labelledby="lens-tab-conversions" class="space-y-5 {activeLens === 'conversions' ? '' : 'max-lg:hidden'}">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">3</span> Asset conversions — value changing form, not gain or loss</h2>
-              <span class="chip chip-quiet !border-border !text-[10px]" title="Conversions are neither income nor spending">conversion ≠ income</span>
-            </div>
-            <details class="group rounded-tile border border-border bg-surface px-5 py-3">
-              <summary class="flex cursor-pointer items-center justify-between gap-3 text-xs font-medium text-fg-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
-                Why conversions are kept apart from income
-                <span class="transition-transform group-open:rotate-180">▾</span>
-              </summary>
-              <p class="mt-2.5 border-t border-border pt-2.5 text-xs leading-relaxed text-fg-muted">
-                A bank deposit, a stock purchase or a bazaar sale changes the FORM of value you already own — cash becomes an asset, or an asset becomes
-                cash. Nothing is gained or lost at that moment, so conversions never enter income, expenses or economic effect. They still move your
-                wallet, which is why the wallet reconciliation counts them.
-              </p>
-            </details>
-            <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-              <Stat label="Cash → assets" value={formatKpiValue(economy.conversions.cashIntoAssets)} provenance="exact" confidence={economy.confidence?.cashFlow} title="Cash that left the wallet into things you still own" />
-              <Stat label="Assets → cash" value={formatKpiValue(economy.conversions.assetsIntoCash)} provenance="exact" tone="accent" confidence={economy.confidence?.cashFlow} title="Value you owned that returned to the wallet as cash" />
-              <Stat
+            <SectionHeader index="3" title="Asset conversions — value changing form, not gain or loss">
+              {#snippet actions()}
+                <span class="chip chip-quiet chip-xs" title="Conversions are neither income nor spending">conversion ≠ income</span>
+              {/snippet}
+            </SectionHeader>
+            <Disclosure title="Why conversions are kept apart from income">
+              A bank deposit, a stock purchase or a bazaar sale changes the FORM of value you already own — cash becomes an asset, or an asset becomes
+              cash. Nothing is gained or lost at that moment, so conversions never enter income, expenses or economic effect. They still move your
+              wallet, which is why the wallet reconciliation counts them.
+            </Disclosure>
+            <StatStrip>
+              <KpiCard label="Cash → assets" value={formatKpiValue(economy.conversions.cashIntoAssets)} provenance="exact" confidence={economy.confidence?.cashFlow} title="Cash that left the wallet into things you still own" />
+              <KpiCard label="Assets → cash" value={formatKpiValue(economy.conversions.assetsIntoCash)} provenance="exact" tone="accent" confidence={economy.confidence?.cashFlow} title="Value you owned that returned to the wallet as cash" />
+              <KpiCard
                 label="Net cash effect"
                 value={formatKpiValue(economy.conversions.netCashEffect, formatSignedMoneyCompact)}
                 provenance="derived"
                 confidence={economy.confidence?.cashFlow}
                 title="Assets → cash minus cash → assets: how far conversions drained or refilled the wallet"
               />
-              <Stat label="Bank movements" value={formatMoneyCompact(economy.conversions.bankTransfers)} provenance="exact" confidence={economy.confidence?.cashFlow} sub="wallet ↔ bank, both directions" />
-            </div>
+              <KpiCard label="Bank movements" value={formatMoneyCompact(economy.conversions.bankTransfers)} provenance="exact" confidence={economy.confidence?.cashFlow} sub="wallet ↔ bank, both directions" />
+            </StatStrip>
 
             <Panel title="Conversion pairs" caption="Every conversion route in this range, largest first">
               {#if economy.conversions.byPair.length === 0}
@@ -832,9 +811,7 @@
                         </span>
                         <span class="tnum font-medium text-fg-muted">{formatMoneyCompact(row.amount)}</span>
                       </div>
-                      <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
-                        <div class="h-full rounded-full bg-accent/60" style="width: {Math.round((row.amount / conversionBarTop) * 100)}%"></div>
-                      </div>
+                      <ProgressBar class="mt-1.5" value={Math.round((row.amount / conversionBarTop) * 100)} />
                     </li>
                   {/each}
                 </ul>
@@ -842,24 +819,16 @@
             </Panel>
 
             {#if economy.sales.cashReceived > 0}
-              <div class="grid grid-cols-1 gap-px overflow-hidden rounded-tile border border-border bg-border md:grid-cols-3">
-                <div class="bg-surface p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-fg-faint">Sale proceeds <span class="uppercase tracking-wide">(cash received)</span></p>
-                  <p class="tnum mt-1 text-xl font-semibold text-fg">{formatMoneyCompact(economy.sales.cashReceived)}</p>
-                </div>
-                <div class="bg-surface p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-fg-faint">Estimated item value sold</p>
-                  <p class="tnum mt-1 text-xl font-semibold text-fg-muted">{economy.sales.inventoryValueRemoved !== null ? formatMoneyCompact(economy.sales.inventoryValueRemoved) : "—"}</p>
-                </div>
-                <div class="bg-surface p-4 sm:p-5">
-                  <p class="text-[11px] font-medium text-fg-faint" title="Sale proceeds minus estimated catalog value of the sold items. Not called profit: acquisition cost is not reliably known.">Estimated value difference</p>
-                  <p class="tnum mt-1 text-xl font-semibold {economy.sales.economicResult === null ? 'text-fg-faint' : economy.sales.economicResult >= 0 ? 'text-positive' : 'text-negative'}">
-                    {economy.sales.economicResult !== null ? formatSignedMoneyCompact(economy.sales.economicResult) : "—"}
-                  </p>
-                  <p class="mt-1 text-[10.5px] leading-relaxed text-fg-faint">
-                    {economy.sales.provenance === "estimated" ? "estimated from current catalog prices" : "item valuation unavailable for this range"}
-                  </p>
-                </div>
+              <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <KpiCard label="Sale proceeds (cash received)" value={formatMoneyCompact(economy.sales.cashReceived)} />
+                <KpiCard label="Estimated item value sold" tone="neutral" value={economy.sales.inventoryValueRemoved !== null ? formatMoneyCompact(economy.sales.inventoryValueRemoved) : "—"} />
+                <KpiCard
+                  label="Estimated value difference"
+                  tone={economy.sales.economicResult === null ? "neutral" : economy.sales.economicResult >= 0 ? "positive" : "negative"}
+                  title="Sale proceeds minus estimated catalog value of the sold items. Not called profit: acquisition cost is not reliably known."
+                  value={economy.sales.economicResult !== null ? formatSignedMoneyCompact(economy.sales.economicResult) : "—"}
+                  sub={economy.sales.provenance === "estimated" ? "estimated from current catalog prices" : "item valuation unavailable for this range"}
+                />
               </div>
             {/if}
           </div>
@@ -868,19 +837,10 @@
           <div id="lens-panel-cash" role="tabpanel" aria-labelledby="lens-tab-cash" class="space-y-5 {activeLens === 'cash' ? '' : 'max-lg:hidden'}">
             {#if economy.transfers && economy.transfers.moved > 0}
               <Panel title="Internal transfers" caption="Vault and bank deposits/withdrawals — your own money changing pools. Accounting-neutral: never income, never expense, never P/L">
-                <div class="grid grid-cols-2 gap-px overflow-hidden rounded-tile border border-border bg-border md:grid-cols-3">
-                  <div class="bg-surface px-4 py-3">
-                    <p class="text-[11px] text-fg-faint">Deposited</p>
-                    <p class="tnum mt-0.5 text-[15px] font-semibold text-fg">{formatMoneyCompact(economy.transfers.deposited)}</p>
-                  </div>
-                  <div class="bg-surface px-4 py-3">
-                    <p class="text-[11px] text-fg-faint">Withdrawn</p>
-                    <p class="tnum mt-0.5 text-[15px] font-semibold text-fg">{formatMoneyCompact(economy.transfers.withdrawn)}</p>
-                  </div>
-                  <div class="bg-surface px-4 py-3">
-                    <p class="text-[11px] text-fg-faint">Total moved</p>
-                    <p class="tnum mt-0.5 text-[15px] font-semibold text-fg">{formatMoneyCompact(economy.transfers.moved)}</p>
-                  </div>
+                <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
+                  <KpiCard flat label="Deposited" valueSize="md" value={formatMoneyCompact(economy.transfers.deposited)} />
+                  <KpiCard flat label="Withdrawn" valueSize="md" value={formatMoneyCompact(economy.transfers.withdrawn)} />
+                  <KpiCard flat label="Total moved" valueSize="md" value={formatMoneyCompact(economy.transfers.moved)} />
                 </div>
                 {#if economy.transfers.byAccount.length > 1}
                   <ul class="mt-3 space-y-1.5 text-[13px]">
@@ -897,29 +857,30 @@
               </Panel>
             {/if}
 
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 class="section-label text-[12px]"><span class="mr-2 text-accent">4</span> Cash movement — money that moved through your wallet (transport, not P&amp;L)</h2>
-              <span class="chip chip-quiet !border-border !text-[10px]" title="Cash in and out is not the same as income and expense">cash ≠ income</span>
-            </div>
-            <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-panel md:grid-cols-4">
-              <!-- Neutral transport (V1.0 sign-is-not-sentiment): the wallet
-                   totals carry NO sentiment; the economic splits (earned /
-                   true expenses) inside the subs keep theirs. -->
-              <Stat label="{period} Wallet inflow" value={formatKpiValue(economy.cashFlow.income)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`earned ${formatMoneyCompact(economy.cashFlow.trueIncome)} · asset sales ${formatMoneyCompact(economy.cashFlow.assetInflow)} (movement)`}>
-                {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.money.cashInflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
-              </Stat>
-              <Stat label="{period} Wallet outflow" value={formatKpiValue(economy.cashFlow.expenses)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`true expenses ${formatMoneyCompact(economy.cashFlow.trueExpense)} · asset purchases ${formatMoneyCompact(economy.cashFlow.assetOutflow)} (movement)`}>
-                {#snippet deltaChip()}<DeltaChip comparison={economy?.compare?.money.cashOutflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
-              </Stat>
-              <Stat
+            <SectionHeader index="4" title="Cash movement — money that moved through your wallet (transport, not P&L)">
+              {#snippet actions()}
+                <span class="chip chip-quiet chip-xs" title="Cash in and out is not the same as income and expense">cash ≠ income</span>
+              {/snippet}
+            </SectionHeader>
+            <!-- Neutral transport (V1.0 sign-is-not-sentiment): the wallet
+                 totals carry NO sentiment; the economic splits (earned /
+                 true expenses) inside the subs keep theirs. -->
+            <StatStrip>
+              <KpiCard label="{period} Wallet inflow" value={formatKpiValue(economy.cashFlow.income)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`earned ${formatMoneyCompact(economy.cashFlow.trueIncome)} · asset sales ${formatMoneyCompact(economy.cashFlow.assetInflow)} (movement)`}>
+                {#snippet delta()}<DeltaChip comparison={economy?.compare?.money.cashInflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+              </KpiCard>
+              <KpiCard label="{period} Wallet outflow" value={formatKpiValue(economy.cashFlow.expenses)} provenance="exact" tone="neutral" confidence={economy.confidence?.cashFlow} sub={`true expenses ${formatMoneyCompact(economy.cashFlow.trueExpense)} · asset purchases ${formatMoneyCompact(economy.cashFlow.assetOutflow)} (movement)`}>
+                {#snippet delta()}<DeltaChip comparison={economy?.compare?.money.cashOutflow} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
+              </KpiCard>
+              <KpiCard
                 label="{period} Net cash movement"
                 value={formatKpiValue(economy.cashFlow.netCashFlow)}
                 provenance="exact"
                 confidence={economy.confidence?.cashFlow}
                 tone="neutral"
               />
-              <Stat label="Unclassified rows" value={String(economy.cashFlow.unclassifiedCount)} provenance="exact" confidence={economy.confidence?.cashFlow} sub={economy.cashFlow.unclassifiedCount > 0 ? "recorded, not yet interpretable" : "every row classified"} />
-            </div>
+              <KpiCard label="Unclassified rows" value={String(economy.cashFlow.unclassifiedCount)} provenance="exact" confidence={economy.confidence?.cashFlow} sub={economy.cashFlow.unclassifiedCount > 0 ? "recorded, not yet interpretable" : "every row classified"} />
+            </StatStrip>
 
             <!-- Donut legends need ~210px min-content per column; two chart panels only
                  genuinely fit side by side on very wide screens. -->
@@ -1007,9 +968,9 @@
                           <td class="text-fg">{row.label}</td>
                           <td>
                             {#if row.conversion}
-                              <span class="chip chip-quiet !border-border !px-1.5 !text-[9px] !uppercase" title="Asset → cash conversion — not earnings">conversion</span>
+                              <span class="chip chip-quiet chip-xs" title="Asset → cash conversion — not earnings">conversion</span>
                             {:else}
-                              <span class="chip chip-positive !px-1.5 !text-[9px] !uppercase">earned</span>
+                              <span class="chip chip-positive chip-xs">earned</span>
                             {/if}
                           </td>
                           <td class="tnum text-right {row.conversion ? 'text-fg-muted' : 'text-positive'}">{formatMoneyCompact(row.total)}</td>
@@ -1047,9 +1008,9 @@
                           <td class="text-fg">{row.label}</td>
                           <td>
                             {#if row.conversion}
-                              <span class="chip chip-quiet !border-border !px-1.5 !text-[9px] !uppercase" title="Value still owned in another form — not an economic loss">asset conversion</span>
+                              <span class="chip chip-quiet chip-xs" title="Value still owned in another form — not an economic loss">asset conversion</span>
                             {:else}
-                              <span class="chip chip-negative !px-1.5 !text-[9px] !uppercase">true expense</span>
+                              <span class="chip chip-negative chip-xs">true expense</span>
                             {/if}
                           </td>
                           <td class="tnum text-right {row.conversion ? 'text-fg-muted' : 'text-negative'}">{formatMoneyCompact(row.total)}</td>
@@ -1112,7 +1073,7 @@
               <div class="flex items-baseline justify-between gap-3 border-t border-border pt-1.5">
                 <dt class="font-medium text-fg">
                   Residual
-                  <span class="ml-1.5 {qualityChip.cls} chip !px-1.5 !text-[9px] !uppercase" title="Residual = actual closing − expected closing. Small residuals are rounding; larger ones mean movements the available money logs do not explain.">{qualityChip.label}</span>
+                  <span class="ml-1.5 {qualityChip.cls} chip chip-xs" title="Residual = actual closing − expected closing. Small residuals are rounding; larger ones mean movements the available money logs do not explain.">{qualityChip.label}</span>
                 </dt>
                 <dd class="tnum font-semibold {residualTone}">{wallet.residual !== null ? formatSignedMoney(wallet.residual) : "—"}</dd>
               </div>
@@ -1159,18 +1120,12 @@
         </Panel>
 
         <!-- ─────────────── Methodology ─────────────── -->
-        <details class="group rounded-tile border border-border bg-surface px-5 py-3">
-          <summary class="flex cursor-pointer items-center justify-between gap-3 text-xs font-medium text-fg-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
-            How these lenses relate
-            <span class="transition-transform group-open:rotate-180">▾</span>
-          </summary>
-          <p class="mt-2.5 border-t border-border pt-2.5 text-xs leading-relaxed text-fg-muted">
-            Net worth is the official snapshot delta of everything you own. Economic effect counts value genuinely gained or
-            lost. Conversions move value between forms. Cash movement counts money through the wallet — throughput, not
-            performance. The lenses are related, not additive — cash net + economic net + conversion net does not
-            equal net worth change, because net worth also includes market repricing and unobserved activity.
-          </p>
-        </details>
+        <Disclosure title="How these lenses relate">
+          Net worth is the official snapshot delta of everything you own. Economic effect counts value genuinely gained or
+          lost. Conversions move value between forms. Cash movement counts money through the wallet — throughput, not
+          performance. The lenses are related, not additive — cash net + economic net + conversion net does not
+          equal net worth change, because net worth also includes market repricing and unobserved activity.
+        </Disclosure>
       </aside>
     </div>
     {/if}
@@ -1178,13 +1133,13 @@
     <!-- Ledger -->
     <Panel title="The cash ledger" caption="Every real cash movement recorded from Torn logs — deduplicated, exact amounts">
       <div class="mb-4 flex flex-wrap items-center gap-2">
-        <select bind:value={category} class="input !h-8 w-40">
+        <select bind:value={category} class="input w-40">
           <option value="">All categories</option>
           {#each MONEY_CATEGORIES as cat (cat)}
             <option value={cat}>{humanLabel(cat)}</option>
           {/each}
         </select>
-        <select bind:value={direction} class="input !h-8 w-32">
+        <select bind:value={direction} class="input w-32">
           <option value="">In &amp; out</option>
           <option value="income">Cash in</option>
           <option value="expense">Cash out</option>
@@ -1193,7 +1148,7 @@
           placeholder="Search description…"
           bind:value={search}
           oninput={onSearchInput}
-          class="input !h-8 w-full sm:w-56"
+          class="input w-full sm:w-56"
         />
       </div>
 
