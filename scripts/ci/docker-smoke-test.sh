@@ -116,12 +116,16 @@ fi
 
 # Web page itself must render through the same public path (web → api internal
 # networking is exercised by /api/ready already; this is the browser entry).
-page=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "$WEB_URL/" || echo 000)
+# 2.13.3: "/" is a 302 redirect to the Live dashboard (/today) by design —
+# follow redirects so the assertion still proves "the browser entry renders
+# a 200 page", without weakening it to accept any redirect target blindly:
+# curl -L ends at /today, whose 200 is what we check.
+page=$(curl -sL -o /dev/null -w "%{http_code}" -m 10 "$WEB_URL/" || echo 000)
 if [[ "$page" != "200" ]]; then
   fail "Web page did not return 200 (got $page)"
   exit 1
 fi
-echo "==> Web page returned 200"
+echo "==> Web page returned 200 (via Live redirect from /)"
 
 # Build-identity assertion (V1.0 hardening): the READY api container must
 # report exactly the GIT_SHA the images were built with — catches stale
