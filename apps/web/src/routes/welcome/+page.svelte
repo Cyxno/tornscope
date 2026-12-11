@@ -345,8 +345,10 @@
   <div class="w-full max-w-xl space-y-8 lg:space-y-10">
     <div class="space-y-3 text-center">
       <div class="flex items-center justify-center gap-3">
-        <a href="/today" class="inline-flex items-center justify-center" title="TornScope">
-          <img src="/brand/tornscope-logo.png" alt="TornScope" class="h-14 w-auto" />
+        <a href="/today" class="inline-flex items-center justify-center" title="TornScope — Live" aria-label="TornScope — Live">
+          <!-- 2.13.3: editorial text wordmark (theme-aware) replaces the
+               legacy cyan-scope logo plate; brand PNGs retired. -->
+          <span class="font-display text-[34px] font-semibold leading-none tracking-tight text-fg">Torn<span class="italic text-rule">Scope</span></span>
         </a>
         <span
           class="chip chip-accent !text-[10px] font-semibold uppercase tracking-[0.14em]"
