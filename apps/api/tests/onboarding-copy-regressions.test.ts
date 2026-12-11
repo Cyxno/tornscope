@@ -107,8 +107,8 @@ describe("xanax personal-cost semantics", () => {
 
 describe("labels and casing", () => {
   it("overview combat panel uses direction-aware labels", () => {
-    expect(read("../../web/src/routes/+page.svelte")).toContain("Outgoing attacks");
-    expect(read("../../web/src/routes/+page.svelte")).toContain("Successful defenses");
+    expect(read("../../web/src/routes/overview/+page.svelte")).toContain("Outgoing attacks");
+    expect(read("../../web/src/routes/overview/+page.svelte")).toContain("Successful defenses");
   });
 
   it("completed OC rows read 'You participated' for historical participation", () => {
@@ -135,7 +135,7 @@ describe("document titles", () => {
     // per-page titles — app.html must contain no title element at all.
     expect(read("../../web/src/app.html")).not.toContain("<title>");
     for (const [path, expected] of [
-      ["../../web/src/routes/+page.svelte", "Overview · TornScope"],
+      ["../../web/src/routes/overview/+page.svelte", "Overview · TornScope"],
       ["../../web/src/routes/drugs/+page.svelte", "Drugs · TornScope"],
       ["../../web/src/routes/travel/+page.svelte", "Travel · TornScope"],
       ["../../web/src/routes/faction/+page.svelte", "Faction · TornScope"],

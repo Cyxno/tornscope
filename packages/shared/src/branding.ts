@@ -14,7 +14,7 @@ export const branding = {
    * Must match the release tag this main branch is preparing; bump together
    * with the root package.json version.
    */
-  publicVersion: "v2.13.2",
+  publicVersion: "v2.13.3",
 } as const;
 
 export type Branding = typeof branding;
