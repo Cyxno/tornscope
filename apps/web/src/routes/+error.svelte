@@ -13,7 +13,7 @@
     {page.error?.message ?? "An unexpected error occurred"}
   </p>
   <div class="mt-2 flex flex-wrap items-center justify-center gap-2.5">
-    <a href="/" class="btn btn-primary">
+    <a href="/overview" class="btn btn-primary">
       Back to Overview
     </a>
     <a href="/settings" class="btn">

@@ -120,8 +120,8 @@ describe("progressive disclosure structure", () => {
 
 describe("active state derivation", () => {
   it("isActivePath keeps its deep-link semantics", () => {
-    expect(isActivePath("/", "/")).toBe(true);
-    expect(isActivePath("/today", "/")).toBe(false);
+    expect(isActivePath("/overview", "/overview")).toBe(true);
+    expect(isActivePath("/today", "/overview")).toBe(false);
     expect(isActivePath("/today", "/today")).toBe(true);
     expect(isActivePath("/faction/ranked-wars", "/faction")).toBe(true);
     expect(isActivePath("/drugs", "/drugs")).toBe(true);
@@ -168,8 +168,10 @@ describe("active state derivation", () => {
     const rankedWars = activeItemForPath("/faction/ranked-wars");
     expect(rankedWars?.item.label).toBe("Faction");
 
-    const home = activeItemForPath("/");
+    const home = activeItemForPath("/overview");
     expect(home?.item.label).toBe("Overview");
+    // 2.13.3: / itself redirects to Live — /today resolves to the Live item.
+    expect(activeItemForPath("/today")?.item.label).toBe("Live");
     expect(home?.family).toBeUndefined();
 
     // Non-nav routes have no context (header shows no page label there).
@@ -183,6 +185,27 @@ describe("active state derivation", () => {
     const family = familyForPath("/timeline");
     expect(family?.parent?.href).toBe(activityTab?.href);
     expect(family?.children.some((c) => c.href === "/logs")).toBe(true);
+  });
+});
+
+describe("Live-first landing (2.13.3): / redirects to Live, Overview keeps its page", () => {
+  it("the root route is a 302 redirect to /today (reversible, never cached as permanent)", () => {
+    const root = read("../src/routes/+page.ts");
+    expect(root).toContain('redirect(302, "/today")');
+    // No root page component remains — the redirect IS the root route.
+    expect(() => read("../src/routes/+page.svelte")).toThrow();
+  });
+
+  it("Overview lives at /overview and the nav model points there", () => {
+    const overview = read("../src/routes/overview/+page.svelte");
+    expect(overview).toContain("<title>Overview · TornScope</title>");
+    const item = ALL_NAV_ITEMS.find((i) => i.label === "Overview");
+    expect(item?.href).toBe("/overview");
+    const live = ALL_NAV_ITEMS.find((i) => i.label === "Live");
+    expect(live?.href).toBe("/today");
+    // Live leads the core section and the mobile tabs (default landing).
+    expect(NAV_SECTIONS[0]?.entries[0]?.label).toBe("Live");
+    expect(MOBILE_TABS[0]?.label).toBe("Live");
   });
 });
 

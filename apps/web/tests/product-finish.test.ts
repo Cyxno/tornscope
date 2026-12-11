@@ -14,7 +14,7 @@ const read = (p: string) => readFileSync(join(__dirname, "../src", p), "utf8");
 
 describe("PF-001: markup is never interpolated into text expressions", () => {
   const routes = [
-    "routes/+page.svelte",
+    "routes/overview/+page.svelte",
     "routes/today/+page.svelte",
     "routes/money/+page.svelte",
     "routes/drugs/+page.svelte",
@@ -40,7 +40,7 @@ describe("PF-001: markup is never interpolated into text expressions", () => {
 
 describe("PF-007: conditional inline tails keep punctuation attached", () => {
   const files = [
-    "routes/+page.svelte",
+    "routes/overview/+page.svelte",
     "routes/progression/+page.svelte",
     "routes/today/+page.svelte",
     "routes/money/+page.svelte",
@@ -76,7 +76,7 @@ describe("PF-026: Settings capability labels never leak raw keys", () => {
 
 describe("PF-006: in-app navigation never full-page-reloads", () => {
   const files = [
-    "routes/+page.svelte",
+    "routes/overview/+page.svelte",
     "routes/money/+page.svelte",
     "routes/progression/+page.svelte",
     "routes/travel/+page.svelte",
@@ -95,7 +95,7 @@ describe("PF-006: in-app navigation never full-page-reloads", () => {
 
   it("keeps the one intentional hard reset (profile deletion) in settings", () => {
     const settings = read("routes/settings/+page.svelte");
-    expect(settings).toContain('window.location.href = "/"');
+    expect(settings).toContain('window.location.href = "/today"'); // 2.13.3: Live is the landing page
     // …and the only other window.location uses are reads (URL sync), never
     // navigation assignments.
     for (const file of [...files, "routes/settings/+page.svelte"]) {

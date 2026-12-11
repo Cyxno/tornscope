@@ -46,7 +46,7 @@ describe("compare wiring (source contracts)", () => {
   it("toggle mounts on Overview, Economy and Progression — not on Education", () => {
     const toggle = read("../src/lib/components/CompareToggle.svelte");
     expect(toggle).toContain('role="switch"');
-    expect(read("../src/routes/+page.svelte")).toContain("<CompareToggle />");
+    expect(read("../src/routes/overview/+page.svelte")).toContain("<CompareToggle />");
     expect(read("../src/routes/money/+page.svelte")).toContain("<CompareToggle />");
     expect(read("../src/routes/progression/+page.svelte")).toContain("<CompareToggle />");
     expect(read("../src/routes/education/+page.svelte")).not.toContain("<CompareToggle />");

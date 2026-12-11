@@ -59,7 +59,7 @@
           <span class="truncate">{t.label}</span><span class="tnum font-semibold text-fg">{t.relative ?? ""}</span>
         </span>
       {/each}
-      <a href="/today" class="text-link ml-auto shrink-0 text-[11px] font-semibold">Today →</a>
+      <a href="/today" class="text-link ml-auto shrink-0 text-[11px] font-semibold">Live →</a>
     </div>
   </div>
 {/if}

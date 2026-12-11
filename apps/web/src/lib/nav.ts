@@ -45,8 +45,10 @@ export interface NavSection {
 
 // ---- Items -------------------------------------------------------------------
 
-const overview: NavItem = { href: "/", label: "Overview", icon: "overview", section: "core" };
-const today: NavItem = { href: "/today", label: "Today", icon: "today", section: "core" };
+const overview: NavItem = { href: "/overview", label: "Overview", icon: "overview", section: "core" };
+// 2.13.3: the /today page IS the Live experience (canonical URL unchanged,
+// label updated) and the default landing page — see routes/+page.ts.
+const today: NavItem = { href: "/today", label: "Live", icon: "today", section: "core" };
 const goals: NavItem = { href: "/goals", label: "Goals", icon: "goal", section: "intelligence" };
 const insights: NavItem = { href: "/insights", label: "Insights", icon: "insight", section: "intelligence" };
 const economy: NavItem = { href: "/money", label: "Economy", icon: "economy", section: "analytics" };
@@ -93,7 +95,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     id: "core",
     label: "Core",
-    entries: [overview, today],
+    entries: [today, overview],
     families: [],
   },
   {
@@ -171,12 +173,11 @@ export const MOBILE_SHEET_GROUPS: Array<{ id: string; label: string; icon: IconN
  * app's core promise. The Activity tab also covers its family (Timeline,
  * Logs) so a history page keeps a lit tab.
  */
-export const MOBILE_TABS: NavItem[] = [overview, today, activity];
+export const MOBILE_TABS: NavItem[] = [today, overview, activity];
 
 // ---- Active-state helpers --------------------------------------------------------
 
 export function isActivePath(pathname: string, href: string): boolean {
-  if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

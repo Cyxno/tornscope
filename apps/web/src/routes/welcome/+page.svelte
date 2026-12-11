@@ -345,7 +345,7 @@
   <div class="w-full max-w-xl space-y-8 lg:space-y-10">
     <div class="space-y-3 text-center">
       <div class="flex items-center justify-center gap-3">
-        <a href="/" class="inline-flex items-center justify-center" title="TornScope">
+        <a href="/today" class="inline-flex items-center justify-center" title="TornScope">
           <img src="/brand/tornscope-logo.png" alt="TornScope" class="h-14 w-auto" />
         </a>
         <span

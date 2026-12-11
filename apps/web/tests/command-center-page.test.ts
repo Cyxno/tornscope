@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
  */
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-const overview = read("../src/routes/+page.svelte");
+const overview = read("../src/routes/overview/+page.svelte");
 const component = read("../src/lib/components/CommandCenter.svelte");
 const view = read("../src/lib/command-center-view.ts");
 

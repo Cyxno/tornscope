@@ -165,7 +165,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     }
     try {
       await endpoints.deleteProfile();
-      window.location.href = "/";
+      window.location.href = "/today";
     } catch (err) {
       deletingProfile = false;
       onApiKeyError(err);

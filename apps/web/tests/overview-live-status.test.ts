@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const liveNow = read("../src/lib/components/LiveNow.svelte");
 const liveNowLogic = read("../src/lib/live-now.ts");
-const overview = read("../src/routes/+page.svelte");
+const overview = read("../src/routes/overview/+page.svelte");
 
 describe("LiveNow cockpit — whole-row Torn actions", () => {
   it("the primary action is a stretched semantic anchor in every sub-block (bars, cooldown tiles, active states)", () => {

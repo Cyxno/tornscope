@@ -33,7 +33,7 @@
       id: "record",
       title: "Record",
       standfirst: "The history itself — days, events, signals and goals.",
-      hrefs: ["/today", "/timeline", "/logs", "/insights", "/goals"],
+      hrefs: ["/today", "/overview", "/timeline", "/logs", "/insights", "/goals"],
     },
     {
       id: "system",
@@ -60,7 +60,8 @@
     "/rewards-games": "The rewards and games hub — casino, rewards and hunting.",
     "/rewards": "Bonuses and rewards claimed.",
     "/hunting": "Targets hunted and what they returned.",
-    "/today": "The day so far — money, training and travel as they happened.",
+    "/today": "Live now — resources, cooldowns, travel and today’s record.",
+    "/overview": "The long view — net worth, goals and the story of the account.",
     "/timeline": "Every recorded event, in order.",
     "/logs": "Torn log types, volumes and coverage.",
     "/insights": "Signals and patterns drawn from the whole history.",
@@ -84,7 +85,7 @@
   <header class="rule-double pt-4">
     <p class="kicker">Contents</p>
     <h1 class="font-display mt-1.5 text-[34px] font-medium leading-[1.05] tracking-[-0.01em] text-fg sm:text-[42px]">Sections</h1>
-    <p class="fig-caption mt-2 max-w-2xl text-[14px]">Every part of the record, arranged by desk. Begin at the <a href="/" class="text-link font-semibold not-italic">Overview</a> for the account at a glance.</p>
+    <p class="fig-caption mt-2 max-w-2xl text-[14px]">Every part of the record, arranged by desk. Begin at <a href="/today" class="text-link font-semibold not-italic">Live</a> for right now; the <a href="/overview" class="text-link font-semibold not-italic">Overview</a> keeps the long view.</p>
   </header>
 
   {#each DESKS as desk (desk.id)}
