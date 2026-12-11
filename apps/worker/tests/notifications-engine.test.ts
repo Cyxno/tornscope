@@ -63,6 +63,7 @@ import {
   retryFailedForUser,
   deliverEvent,
   evaluateNotifications,
+  evaluateUser,
   timelineActivationBoundary,
   BARS_MAX_AGE_SECONDS,
   RETRY_BACKOFF_MINUTES,
@@ -817,7 +818,10 @@ suite("timeline attention boundary (1.0.1 regression)", () => {
         },
       });
     }
-    await evaluateNotifications();
+    // Direct evaluateUser: bypasses the 120s evaluateNotifications tick
+    // throttle (lastRunAt), which a prior test in this file already armed —
+    // calling evaluateNotifications() here would no-op and see zero events.
+    await evaluateUser(userId, "UTC");
     const events = await db.notificationEvent.findMany({ where: { userId, type: "mail" } });
     expect(events).toHaveLength(2);
     expect(new Set(events.map((e) => e.dedupeKey)).size).toBe(2);

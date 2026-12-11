@@ -975,7 +975,13 @@ export function legacyTravelPreAlert(nowSec: number, current: LiveTimerState, pr
   return travelLandingPreAlert(current, nowSec, preMinutes);
 }
 
-async function evaluateUser(userId: string, timezone: string): Promise<void> {  const db = getPrismaClient();
+/**
+ * Per-user evaluation. Exported as a test seam (same precedent as
+ * `evaluateTimerAndDeadlines`): DB-backed tests call it directly to bypass
+ * the 120s `evaluateNotifications` tick throttle, whose module-level
+ * `lastRunAt` would otherwise make order-dependent tests flaky.
+ */
+export async function evaluateUser(userId: string, timezone: string): Promise<void> {  const db = getPrismaClient();
   const prefs = await db.notificationPreference.findUnique({ where: { userId } });
   if (!prefs) return;
   const [credential] = await Promise.all([
