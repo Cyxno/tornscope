@@ -72,6 +72,32 @@ function scheduledFlight(landsAt = LANDS_AT, nowSec = NOW, enabled = ALL): Trave
 }
 
 describe("reconcileTravelDeadlines — scheduling T-10 / T-5 / T-2", () => {
+  // 2.13.3: the observed destination is persisted ON each deadline so
+  // warning copy names the landing place across restarts/fetch failures.
+  it("persists travelDestination on scheduled deadlines (and round-trips it)", () => {
+    const r = reconcileTravelDeadlines(input({ observation: { travelLandsAt: LANDS_AT, travelDestination: "UAE" } }));
+    expect(r.next.pending).toHaveLength(3);
+    expect(r.next.pending.every((d) => d.destination === "UAE")).toBe(true);
+    const roundTripped = parseTravelSchedule(JSON.parse(JSON.stringify(r.next)));
+    expect(roundTripped.pending.map((d) => d.destination)).toEqual(["UAE", "UAE", "UAE"]);
+    // Returning home reports "Torn" — no hardcoded country handling.
+    const home = reconcileTravelDeadlines(input({ observation: { travelLandsAt: LANDS_AT, travelDestination: "Torn" } }));
+    expect(home.next.pending.every((d) => d.destination === "Torn")).toBe(true);
+    // Unknown destination stays null → generic copy at composition time.
+    const unknown = reconcileTravelDeadlines(input());
+    expect(unknown.next.pending.every((d) => d.destination === null)).toBe(true);
+  });
+
+  it("refreshes a missing destination on pending deadlines of the same flight", () => {
+    const first = reconcileTravelDeadlines(input()); // no destination observed yet
+    const second = reconcileTravelDeadlines(input({
+      observation: { travelLandsAt: LANDS_AT, travelDestination: "Canada" },
+      previous: first.next,
+      nowSec: NOW + 10,
+    }));
+    expect(second.next.pending.every((d) => d.destination === "Canada")).toBe(true);
+  });
+
   it("schedules each threshold with the correct desiredDeliveryAt = landsAt - minutes*60", () => {
     for (const m of TRAVEL_THRESHOLDS) {
       const r = reconcileTravelDeadlines(input({ enabledThresholds: [m] }));
@@ -368,7 +394,7 @@ describe("reconcileTravelDeadlines — API failure (observation === null)", () =
   it("returns the previous schedule UNCHANGED: no due, no cancelled, no fabricated landing", () => {
     const prev = scheduledFlight(LANDS_AT, NOW, ALL);
     const r = reconcileTravelDeadlines(input({ observation: null, previous: prev, nowSec: NOW + 100 }));
-    expect(r.next).toBe(prev); // identity preserved, not a rewritten copy
+    expect(r.next).toEqual(prev); // deep-equal preserved, nothing dropped or rewritten
     expect(r.due).toHaveLength(0);
     expect(r.cancelled).toHaveLength(0);
     expect(r.stats.cancelled).toBe(0);
@@ -384,7 +410,32 @@ describe("reconcileTravelDeadlines — API failure (observation === null)", () =
     const r = reconcileTravelDeadlines(input({ observation: null, previous: prev, nowSec: LANDS_AT + 10 }));
     expect(r.due).toHaveLength(0);
     expect(r.cancelled).toHaveLength(0);
-    expect(r.next).toBe(prev);
+    expect(r.next).toEqual(prev);
+  });
+
+  // 2.13.3 fix: a transient fetch failure exactly at the due instant must
+  // not silently drop a still-useful persisted deadline (the next good
+  // observation would find it expired and cancel it as missed).
+  it("a DUE persisted deadline still fires on a failed fetch (within its usefulness window)", () => {
+    const prev = scheduledFlight(LANDS_AT, NOW, ALL);
+    const dueAt = travelDeadlineAt(LANDS_AT, 2) + 10; // inside T-2 tolerance, before landing
+    const r = reconcileTravelDeadlines(input({ observation: null, previous: prev, nowSec: dueAt }));
+    expect(r.due.map((d) => d.type)).toEqual(["travel_landing_2m"]);
+    expect(r.cancelled).toHaveLength(0);
+    expect(r.next.flightId).toBe(LANDS_AT);
+    // The fired deadline is retired from pending and armed for one tick —
+    // a later reconcile never re-offers it.
+    expect(r.next.pending.map((d) => d.type).sort()).toEqual(["travel_landing_10m", "travel_landing_5m"]);
+    const again = reconcileTravelDeadlines(input({ observation: null, previous: r.next, nowSec: dueAt + 5 }));
+    expect(again.due).toHaveLength(0);
+  });
+
+  it("a missed persisted deadline does NOT fire late on a failed fetch", () => {
+    const prev = scheduledFlight(LANDS_AT, NOW, ALL);
+    // Past the T-2 tolerance expiry (but before landing): never a late lie.
+    const lateAt = travelDeadlineAt(LANDS_AT, 2) + 300;
+    const r = reconcileTravelDeadlines(input({ observation: null, previous: prev, nowSec: lateAt }));
+    expect(r.due).toHaveLength(0);
   });
 });
 

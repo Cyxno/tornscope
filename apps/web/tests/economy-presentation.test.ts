@@ -15,7 +15,7 @@ const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, im
 
 const simple = read("../../web/src/lib/components/EconomySimple.svelte");
 const money = read("../../web/src/routes/money/+page.svelte");
-const overview = read("../../web/src/routes/+page.svelte");
+const overview = read("../../web/src/routes/overview/+page.svelte");
 
 describe("economy simple view", () => {
   it("leads with the official net worth change", () => {

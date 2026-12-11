@@ -122,26 +122,67 @@ export const TRAVEL_WARNING_TITLES: Record<TravelThreshold, string> = {
   2: "Landing in 2 minutes",
 };
 
-export function composeTravelWarning(minutes: TravelThreshold): ComposedCopy {
+/**
+ * 2.13.3: resolve the flight's landing destination for notification copy.
+ *
+ * The destination ALWAYS comes from the canonical travel state (the Torn
+ * `/user` travel selection's `destination` field, threaded through
+ * fetchLiveTimers → LiveTimerState → the persisted deadline schedule) —
+ * never from a hardcoded country list. Outbound flights report the target
+ * country ("UAE", "Canada", …); flights returning home report "Torn".
+ *
+ * Defensive by contract: unknown, missing, non-string, overlong or
+ * implausible values return null and every composer falls back to the
+ * honest generic wording. Notification copy never throws and never prints
+ * a fabricated destination.
+ */
+export function normalizeTravelDestination(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim().replace(/\s+/g, " ");
+  if (name.length === 0 || name.length > 40) return null;
+  // Letters, spaces and the punctuation real place names carry — anything
+  // else (control chars, markup, digits) means the payload is not a
+  // trustworthy destination label.
+  if (!/^[\p{L}][\p{L} .'-]*$/u.test(name)) return null;
+  return name;
+}
+
+export function composeTravelWarning(minutes: TravelThreshold, destination?: unknown): ComposedCopy {
+  const dest = normalizeTravelDestination(destination);
+  if (dest === null) {
+    return {
+      title: TRAVEL_WARNING_TITLES[minutes],
+      // TravelThreshold is 10 | 5 | 2 — always plural in the current product.
+      body: `Your flight lands in about ${minutes} minutes.`,
+    };
+  }
   return {
-    title: TRAVEL_WARNING_TITLES[minutes],
-    // TravelThreshold is 10 | 5 | 2 — always plural in the current product.
-    body: `Your flight lands in about ${minutes} minutes.`,
+    title: `Landing in ${dest} in ${minutes} minutes`,
+    body: `Your flight lands in ${dest} in about ${minutes} minutes.`,
   };
 }
 
-export function composeTravelLanded(): ComposedCopy {
-  return { title: "You have landed", body: "Your flight has landed. You can act again." };
+export function composeTravelLanded(destination?: unknown): ComposedCopy {
+  const dest = normalizeTravelDestination(destination);
+  if (dest === null) {
+    return { title: "You have landed", body: "Your flight has landed. You can act again." };
+  }
+  return {
+    title: `Landed in ${dest}`,
+    body: `You have landed in ${dest}. You can act again.`,
+  };
 }
 
 /** Legacy single-threshold heads-up (kept for existing typeConfig users). */
-export function composeLegacyTravelSoon(minutes: number): ComposedCopy {
+export function composeLegacyTravelSoon(minutes: number, destination?: unknown): ComposedCopy {
+  const dest = normalizeTravelDestination(destination);
+  const where = dest === null ? "" : ` in ${dest}`;
   if (!Number.isFinite(minutes) || minutes <= 0) {
-    return { title: "Landing soon", body: "Your flight is about to land." };
+    return { title: "Landing soon", body: `Your flight is about to land${where}.` };
   }
   return {
     title: "Landing soon",
-    body: `Your flight lands in about ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+    body: `Your flight lands${where} in about ${minutes} minute${minutes === 1 ? "" : "s"}.`,
   };
 }
 
@@ -159,10 +200,10 @@ export const TIMER_COMPOSITION: Record<string, ComposedCopy> = {
   jail_release: { title: "Jail release", body: "You have been released from jail." },
   education_complete: { title: "Education completed", body: "Your education course has completed." },
   education_done: { title: "Education completed", body: "Your education course has completed." },
-  bank_matured: { title: "Bank investment matured", body: "Your bank investment has matured." },
+  bank_matured: { title: "Bank investment matured", body: "Your bank investment has matured — collect your funds." },
   nerve_full: { title: "Nerve full", body: "Your nerve is full." },
   energy_full: { title: "Energy full", body: "Your energy is full." },
-  energy_near_full: { title: "Energy near full", body: "Your energy crossed your chosen threshold." },
+  energy_near_full: { title: "Energy near full", body: "Your energy reached your chosen threshold." },
 };
 
 /**

@@ -17,12 +17,12 @@
    */
   const envLabel = publicEnv.PUBLIC_ENV_LABEL?.trim() || "Production";
   const PRIMARY = [
-    { href: "/", label: "Overview" },
+    { href: "/today", label: "Live" },
+    { href: "/overview", label: "Overview" },
     { href: "/money", label: "Economy" },
     { href: "/progression", label: "Progression" },
     { href: "/combat", label: "Combat" },
     { href: "/timeline", label: "Timeline" },
-    { href: "/today", label: "Today" },
   ];
   const path = $derived(page.url.pathname);
   const syncTone = $derived(
@@ -41,7 +41,7 @@
       {#if me.data?.torn}<span class="hidden md:inline"> · Level {me.data.torn.level ?? "—"}</span>{/if}
       <span class="ml-2 hidden rounded-full border border-rule/50 px-1.5 py-px text-[9px] font-semibold tracking-[0.12em] text-rule lg:inline-block" title={`${envLabel} environment`}>{envLabel}</span>
     </p>
-    <a href="/" class="font-display text-[26px] font-semibold leading-none tracking-tight text-fg sm:text-[32px]" aria-label="TornScope — Overview">TornScope</a>
+    <a href="/today" class="font-display text-[26px] font-semibold leading-none tracking-tight text-fg sm:text-[32px]" aria-label="TornScope — Live">TornScope</a>
     <div class="flex items-center justify-end gap-2">
       <a href="/sync" class="hidden items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:border-border-strong hover:text-fg sm:inline-flex" title="Sync status">
         <span class="h-1.5 w-1.5 rounded-full {syncTone}"></span><span class="hidden lg:inline">{syncLabel}</span>

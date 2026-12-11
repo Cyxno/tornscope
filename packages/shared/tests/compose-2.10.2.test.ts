@@ -194,6 +194,44 @@ describe("travel composition — exact titles/bodies and distinctness", () => {
     expect(w2.body).toContain("2 minutes");
   });
 
+  // 2.13.3: destination-aware travel copy (canonical travel state, never
+  // a hardcoded country list). Outbound = target country; returning = Torn.
+  it("composeTravelWarning names the destination when one is known", () => {
+    expect(composeTravelWarning(2, "UAE")).toEqual({
+      title: "Landing in UAE in 2 minutes",
+      body: "Your flight lands in UAE in about 2 minutes.",
+    });
+    expect(composeTravelWarning(5, "Torn")).toEqual({
+      title: "Landing in Torn in 5 minutes",
+      body: "Your flight lands in Torn in about 5 minutes.",
+    });
+    expect(composeTravelWarning(10, "Canada")).toEqual({
+      title: "Landing in Canada in 10 minutes",
+      body: "Your flight lands in Canada in about 10 minutes.",
+    });
+    expect(composeTravelWarning(2, "Cayman Islands").title).toBe("Landing in Cayman Islands in 2 minutes");
+  });
+
+  it("composeTravelWarning/Landed fall back to generic copy for unknown or implausible destinations", () => {
+    for (const bad of [undefined, null, "", "   ", 42, {}, "x".repeat(41), "Bad<script>", "UAE\nin 2 minutes", "../../../etc"]) {
+      expect(composeTravelWarning(2, bad).title).toBe("Landing in 2 minutes");
+      expect(composeTravelWarning(2, bad).body).toBe("Your flight lands in about 2 minutes.");
+      expect(composeTravelLanded(bad).title).toBe("You have landed");
+    }
+    expect(composeTravelWarning(2, "  UAE  ").title).toBe("Landing in UAE in 2 minutes"); // trimmed
+  });
+
+  it("composeTravelLanded(destination) names where the flight landed", () => {
+    expect(composeTravelLanded("UAE")).toEqual({
+      title: "Landed in UAE",
+      body: "You have landed in UAE. You can act again.",
+    });
+    expect(composeTravelLanded("Torn")).toEqual({
+      title: "Landed in Torn",
+      body: "You have landed in Torn. You can act again.",
+    });
+  });
+
   it("composeTravelLanded() is exact and distinct from every pre-landing warning", () => {
     const landed = composeTravelLanded();
     expect(landed).toEqual({ title: "You have landed", body: "Your flight has landed. You can act again." });

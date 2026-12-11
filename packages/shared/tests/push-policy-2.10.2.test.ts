@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   pushDeliveryOptions,
+  pushOptionsForExpiry,
   ACTIONABLE_PUSH_TTL_SECONDS,
   DEFAULT_PUSH_TTL_SECONDS,
   PUSH_DELIVERY_POLICY,
@@ -112,5 +113,35 @@ describe("no 2.10.2 type falls back to the 4-week provider default", () => {
       expect(p.urgency).not.toBeUndefined();
       expect(p.topic.length).toBeLessThanOrEqual(32);
     }
+  });
+});
+
+/**
+ * 2.13.3: provider TTL is bounded by the fact's hard usefulness deadline.
+ * A T-2 warning (usefulness ≤ ~2 min) must never ride the registry's 3600s
+ * TTL to a reconnecting device after the flight has landed.
+ */
+describe("pushOptionsForExpiry — TTL clamped to remaining usefulness", () => {
+  const NOW = 1_800_000_000;
+
+  it("clamps TTL to the remaining window for a deadline-bound fact", () => {
+    const opts = pushOptionsForExpiry("travel_landing_2m", NOW + 90, NOW);
+    expect(opts.ttlSeconds).toBe(90);
+    expect(opts.urgency).toBe("high"); // policy urgency/topic preserved
+    expect(opts.topic).toBe(pushDeliveryOptions("travel_landing_2m").topic);
+  });
+
+  it("never exceeds the registry TTL when the window is longer", () => {
+    expect(pushOptionsForExpiry("travel_landing_2m", NOW + 99_999, NOW).ttlSeconds).toBe(ACTIONABLE_PUSH_TTL_SECONDS);
+  });
+
+  it("expired facts get TTL 0 — never retained by the push service", () => {
+    expect(pushOptionsForExpiry("travel_landing_2m", NOW - 1, NOW).ttlSeconds).toBe(0);
+    expect(pushOptionsForExpiry("travel_landing_2m", NOW, NOW).ttlSeconds).toBe(0);
+  });
+
+  it("without a deadline the registry policy applies unchanged", () => {
+    expect(pushOptionsForExpiry("travel_landing_2m", null, NOW)).toEqual(pushDeliveryOptions("travel_landing_2m"));
+    expect(pushOptionsForExpiry("travel_landing_2m", undefined, NOW)).toEqual(pushDeliveryOptions("travel_landing_2m"));
   });
 });

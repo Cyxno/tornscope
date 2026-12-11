@@ -69,7 +69,12 @@ proves the tree is internally coherent whatever it is).
       migration. **2.13.2** (Live & Today) follows the same runbook shape in
       §10 of [RELEASE-NOTES-2.13.2.md](RELEASE-NOTES-2.13.2.md): a
       frontend-only Today-route redesign with no migration, no schema
-      change and no new environment variables.
+      change and no new environment variables. **2.13.3** (Quality,
+      Notifications & Live UX) follows the same shape in §10 of
+      [RELEASE-NOTES-2.13.3.md](RELEASE-NOTES-2.13.3.md): notification
+      reliability fixes (worker + shared), Live-first routing, hotbar
+      wrap and PWA icon assets — still no migration, no schema change
+      and no new environment variables.
 - [ ] `.env.example` `TORNSCOPE_VERSION` updated to the release version.
 
 ## 6. Container image publication

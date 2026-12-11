@@ -56,7 +56,7 @@
       demoError = null;
       await endpoints.setDemoView(false);
       await refreshMe();
-      await goto("/");
+      await goto("/today");
     } catch (err) {
       // Leaving demo must not die silently (an unhandled rejection would keep
       // the banner up with no feedback); surface why it failed inline —

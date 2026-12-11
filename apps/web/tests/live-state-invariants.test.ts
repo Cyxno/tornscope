@@ -188,7 +188,7 @@ describe("cockpit snapshot: atomic freshness, corrupt/mixed invalidation", () =>
   });
 
   it("Overview never re-stamps snapshot freshness with Date.now()", () => {
-    const overview = read("../src/routes/+page.svelte");
+    const overview = read("../src/routes/overview/+page.svelte");
     expect(overview).toContain("fetchedAtMs: today.fetchedAt");
     expect(overview).not.toContain("fetchedAtMs: Date.now()");
   });

@@ -15,7 +15,7 @@ import { CONFIDENCE_LABELS, CONFIDENCE_REASON_COPY } from "../../web/src/lib/con
  */
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
-const overview = read("../../web/src/routes/+page.svelte");
+const overview = read("../../web/src/routes/overview/+page.svelte");
 const money = read("../../web/src/routes/money/+page.svelte");
 const timeline = read("../../web/src/routes/timeline/+page.svelte");
 const travel = read("../../web/src/routes/travel/+page.svelte");

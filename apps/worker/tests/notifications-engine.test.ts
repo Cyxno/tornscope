@@ -63,6 +63,7 @@ import {
   retryFailedForUser,
   deliverEvent,
   evaluateNotifications,
+  evaluateUser,
   timelineActivationBoundary,
   BARS_MAX_AGE_SECONDS,
   RETRY_BACKOFF_MINUTES,
@@ -469,7 +470,8 @@ suite("energy producer (bars snapshots: fresh, transition, re-arm)", () => {
     state = await run(userId, ctx, state);
     const events = await db.notificationEvent.findMany({ where: { userId, type: "energy_near_full" } });
     expect(events).toHaveLength(1);
-    expect(events[0]?.body).toContain("close to full");
+    expect(events[0]?.title).toBe("Energy near full");
+    expect(events[0]?.body).toBe("Your energy reached your chosen threshold.");
     // Sensitive variant carries exact numbers only in sensitiveBody drafts —
     // the stored default body stays generic (privacy).
     expect(events[0]?.body).not.toContain("140");
@@ -795,6 +797,35 @@ suite("timeline attention boundary (1.0.1 regression)", () => {
     const again = await db.notificationEvent.findMany({ where: { userId, type: "mail" } });
     expect(again).toHaveLength(1);
   });
+
+  // 2.13.3 P0 regression: timeline titles are templated constants
+  // ("You received mail"), so title-keyed consumable dedupe suppressed
+  // every repeat forever. Distinct timeline rows must each notify once.
+  it("identical timeline titles from distinct rows each notify (2.13.3 dedupe)", async () => {
+    process.env.VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY ?? "test-vapid-public";
+    process.env.VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY ?? "test-vapid-private";
+    const userId = await makeProfile({ devices: 1, toggles: { mail: true } });
+    await db.notificationState.create({ data: { userId, lastTimelineSeq: 0n } });
+    for (const ref of [`mail-a-${userId}`, `mail-b-${userId}`]) {
+      await db.timelineEvent.create({
+        data: {
+          userId,
+          occurredAt: new Date((nowSec - 60) * 1000),
+          type: "torn_event",
+          title: "You received mail",
+          source: "torn_log",
+          sourceRef: `torn_event:${ref}`,
+        },
+      });
+    }
+    // Direct evaluateUser: bypasses the 120s evaluateNotifications tick
+    // throttle (lastRunAt), which a prior test in this file already armed —
+    // calling evaluateNotifications() here would no-op and see zero events.
+    await evaluateUser(userId, "UTC");
+    const events = await db.notificationEvent.findMany({ where: { userId, type: "mail" } });
+    expect(events).toHaveLength(2);
+    expect(new Set(events.map((e) => e.dedupeKey)).size).toBe(2);
+  });
 });
 
 suite("2.10.0 proactive alerts → Web Push", () => {
@@ -877,6 +908,109 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     expect(events[0]!.deliverAt).not.toBeNull();
     expect(events[0]!.expiresAt).not.toBeNull();
     expect(webpushMock.state.calls.length).toBe(0); // nothing fires during the window
+  });
+
+  // 2.13.3: the bridge must respect the alert RULE's quiet hours — a row
+  // committed as `deferred` must not push early, and the cursor must not
+  // advance past it (it pushes once its quiet window ends).
+  it("deferred alert rows do not push during rule quiet hours; cursor holds behind them", async () => {
+    const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
+    const userId = await makeProfile({ devices: 1, toggles: { alert_bar_capped: true } });
+    await seedAlertPushCursor(userId, nowSec - 10);
+    const rule = await db.alertRule.upsert({
+      where: { userId_triggerType: { userId, triggerType: "bar_capped" } },
+      create: { userId, triggerType: "bar_capped" },
+      update: {},
+    });
+    const deferredUntil = new Date((nowSec + 3600) * 1000);
+    await db.alertDelivery.create({
+      data: {
+        userId, ruleId: rule.id, triggerType: "bar_capped",
+        dedupeKey: "barcapped:deferred-quiet:1",
+        occurredAt: new Date(nowSec * 1000),
+        title: "Energy bar capped", message: "Your energy bar has been full for 30 minutes.",
+        status: "deferred", deferredUntil,
+      },
+    });
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(userId, await ctxFor(userId));
+    expect(await db.notificationEvent.count({ where: { userId } })).toBe(0);
+    expect(webpushMock.state.calls.length).toBe(0);
+
+    // Quiet window ends: the same row now pushes exactly once.
+    await db.alertDelivery.updateMany({ where: { userId }, data: { status: "sent", deferredUntil: new Date((nowSec - 1) * 1000) } });
+    await evaluateAlertDeliveriesForPush(userId, await ctxFor(userId));
+    expect(await db.notificationEvent.count({ where: { userId } })).toBe(1);
+    expect(webpushMock.state.calls.length).toBe(1);
+  });
+
+  // 2.13.3 final audit — shared cross-engine dedupe: when the canonical
+  // engine already delivered the same fact, the alert bridge must not
+  // push it again; when it has not (toggle off ⇒ no canonical row, other
+  // kind, or a far-away fact time), the alert push proceeds untouched.
+  it("canonical-delivered facts suppress the duplicate alert push; independent facts still push", async () => {
+    const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
+    const mkAlert = async (userId: string, key: string): Promise<void> => {
+      const rule = await db.alertRule.upsert({
+        where: { userId_triggerType: { userId, triggerType: "cooldown_ready" } },
+        create: { userId, triggerType: "cooldown_ready" },
+        update: {},
+      });
+      await db.alertDelivery.create({
+        data: {
+          userId, ruleId: rule.id, triggerType: "cooldown_ready", dedupeKey: key,
+          occurredAt: new Date(nowSec * 1000), title: "Drug cooldown ready",
+          message: "Your drug cooldown has finished. You can use drugs again.",
+          payload: { cooldownKind: "drug" }, status: "sent",
+        },
+      });
+    };
+    const mkCanonical = async (userId: string, type: string, occurredAtSec: number): Promise<void> => {
+      await db.notificationEvent.create({
+        data: {
+          userId, type, dedupeKey: `test-canonical:${type}:${occurredAtSec}`,
+          occurredAt: new Date(occurredAtSec * 1000), title: "canonical", body: "canonical",
+          status: "delivered",
+        },
+      });
+    };
+
+    // A: canonical drug_cooldown delivered 30s before the alert fact → suppressed.
+    const a = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true, drug_cooldown: true } });
+    await seedAlertPushCursor(a, nowSec - 10);
+    await mkCanonical(a, "drug_cooldown", nowSec - 30);
+    await mkAlert(a, "xengine:a:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(a, await ctxFor(a));
+    expect(await db.notificationEvent.count({ where: { userId: a, type: "alert_cooldown_ready_drug" } })).toBe(0);
+    expect(webpushMock.state.calls.length).toBe(0);
+
+    // B: no canonical row (toggle was off) → alert pushes (preferences preserved).
+    const b = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true, drug_cooldown: false } });
+    await seedAlertPushCursor(b, nowSec - 10);
+    await mkAlert(b, "xengine:b:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(b, await ctxFor(b));
+    expect(await db.notificationEvent.count({ where: { userId: b, type: "alert_cooldown_ready_drug" } })).toBe(1);
+    expect(webpushMock.state.calls.length).toBe(1);
+
+    // C: canonical delivered a DIFFERENT kind (medical) → drug alert still pushes.
+    const c = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true } });
+    await seedAlertPushCursor(c, nowSec - 10);
+    await mkCanonical(c, "medical_cooldown", nowSec - 30);
+    await mkAlert(c, "xengine:c:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(c, await ctxFor(c));
+    expect(await db.notificationEvent.count({ where: { userId: c, type: "alert_cooldown_ready_drug" } })).toBe(1);
+
+    // D: canonical fact far outside the window (2h ago) → alert pushes.
+    const d = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true } });
+    await seedAlertPushCursor(d, nowSec - 10);
+    await mkCanonical(d, "drug_cooldown", nowSec - 7200);
+    await mkAlert(d, "xengine:d:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(d, await ctxFor(d));
+    expect(await db.notificationEvent.count({ where: { userId: d, type: "alert_cooldown_ready_drug" } })).toBe(1);
   });
 
   it("first run after 2.10.1 seeds the cursor at now() and replays NO history (no deploy spam)", async () => {

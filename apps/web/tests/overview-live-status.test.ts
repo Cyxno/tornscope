@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const liveNow = read("../src/lib/components/LiveNow.svelte");
 const liveNowLogic = read("../src/lib/live-now.ts");
-const overview = read("../src/routes/+page.svelte");
+const overview = read("../src/routes/overview/+page.svelte");
 
 describe("LiveNow cockpit — whole-row Torn actions", () => {
   it("the primary action is a stretched semantic anchor in every sub-block (bars, cooldown tiles, active states)", () => {
@@ -122,6 +122,24 @@ describe("LiveNow cockpit — cooldown tiles and active states", () => {
     expect(strip).toContain("deriveLiveBoard(today");
     expect(strip).toContain(".today()");
     expect(strip).toContain("dashboardNow()");
+  });
+
+  // 2.13.3 responsive hotbar: mobile keeps horizontal swipe; desktop must
+  // never silently clip (Education/timers/Live link were unreachable).
+  it("strip wraps at lg instead of clipping, and keeps mobile swipe below lg", () => {
+    const strip = read("../src/lib/components/editorial/LiveStatusStrip.svelte");
+    // Mobile/tablet: single-row horizontal finger-swipe (unchanged).
+    expect(strip).toContain("overflow-x-auto");
+    expect(strip).toContain("no-scrollbar");
+    // Desktop: wrap within the container — every item reachable, no
+    // hidden overflow, tight row gap so the sticky strip stays slim.
+    expect(strip).toContain("lg:flex-wrap");
+    expect(strip).toContain("lg:overflow-visible");
+    expect(strip).toContain("lg:gap-y-1");
+    // Items keep shrink-0 (bar numbers never truncate); the Live link
+    // keeps ml-auto so it right-aligns at the end of the final row.
+    expect(strip).toContain("ml-auto shrink-0");
+    expect(strip).toContain(">Live →</a>");
   });
 
   it("the Overview article body is a real desktop 8/4 grid, not a stretched column", () => {

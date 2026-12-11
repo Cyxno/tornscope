@@ -13,6 +13,9 @@ import {
   normalizeTypeConfig,
   providerRejectionReason,
   pushDeliveryOptions,
+  pushOptionsForExpiry,
+  normalizeTornTimestamp,
+  alertCanonicalCounterpart,
   travelLandingPreAlert,
   composeTravelWarning,
   composeNotification,
@@ -220,8 +223,14 @@ export async function ingest(userId: string, draft: NotificationDraft, ctx: Inge
         expiresAtReason: deadlineElapsed ? "travel deadline elapsed before evaluation" : null,
       },
     });
-  } catch {
-    return "duplicate";
+  } catch (err) {
+    // 2.13.3: ONLY the (userId, dedupeKey) unique violation is a duplicate.
+    // The previous catch-all masked real DB failures (outages, schema
+    // drift) as "duplicate", which callers then treated as "already
+    // announced" — silently swallowing facts. Non-P2002 errors propagate
+    // so the tick fails loudly and retries next tick.
+    if ((err as { code?: unknown }).code === "P2002") return "duplicate";
+    throw err;
   }
   if (deadlineElapsed) return "created";
 
@@ -291,6 +300,10 @@ async function deliverToSubscriptions(
     tag: `${draft.type}:${draft.dedupeKey}`,
     icon: "/icons/tornscope-notifications-192.png",
     badge: "/icons/tornscope-badge-monochrome.png",
+    // 2.13.3: hard usefulness deadline (epoch sec) when the producer set
+    // one — the service worker drops pushes that arrive past it instead
+    // of presenting a stale "Landing in 2 minutes" as fresh.
+    ...(draft.expiresAtSec !== undefined ? { expiresAt: draft.expiresAtSec } : {}),
   });
 
   const dispatchedAt = new Date();
@@ -318,7 +331,10 @@ async function deliverToSubscriptions(
     } catch {
       continue; // already delivered/attempted for this device
     }
-    const outcome = await sendToSubscriptionRow(sub, payload, pushDeliveryOptions(draft.type));
+    // 2.13.3: clamp the provider TTL to the fact's remaining usefulness
+    // window so a reconnecting device can never receive it as fresh
+    // after it stopped being true.
+    const outcome = await sendToSubscriptionRow(sub, payload, pushOptionsForExpiry(draft.type, draft.expiresAtSec, Math.floor(Date.now() / 1000)));
     if (outcome === "sent") {
       const acceptedAt = new Date();
       providerAcceptedAt ??= acceptedAt;
@@ -474,6 +490,9 @@ export async function flushDeferredForUser(userId: string, ctx: IngestContext): 
       title: event.title,
       body: event.body,
       clickPath: event.clickPath,
+      // 2.13.3: carry the persisted hard deadline so TTL/retention bounds
+      // still apply on the deferred-flush path.
+      expiresAtSec: event.expiresAt !== null ? Math.floor(event.expiresAt.getTime() / 1000) : undefined,
     });
   }
   void ctx;
@@ -513,8 +532,9 @@ export async function retryFailedForUser(userId: string): Promise<void> {
         tag: `${event.type}:${event.dedupeKey}`,
         icon: "/icons/tornscope-notifications-192.png",
         badge: "/icons/tornscope-badge-monochrome.png",
+        expiresAt: Math.floor(effectiveExpiresAt(event).getTime() / 1000),
       });
-      const options = pushDeliveryOptions(event.type);
+      const options = pushOptionsForExpiry(event.type, Math.floor(effectiveExpiresAt(event).getTime() / 1000), Math.floor(Date.now() / 1000));
       const outcome = await sendToSubscriptionRow(delivery.subscription, payload, options);
       if (outcome === "sent") {
         const acceptedAt = new Date();
@@ -623,18 +643,62 @@ export async function fetchLiveTimers(userId: string, tornBaseUrl: string, minIn
   const travelLandsAt = inFlight
     ? (typeof travel.arrival_at === "number" && travel.arrival_at > now ? travel.arrival_at : toTs(travel.time_left))
     : null;
+  // 2.13.3: capture the landing destination from the SAME travel selection
+  // (target country outbound; "Torn" while returning home). It is the
+  // canonical destination the Today service resolves — never a hardcoded
+  // country list. Only meaningful in flight; grounded/abroad observations
+  // carry null so stale destinations cannot leak into later copy.
+  const travelDestination = inFlight && typeof travel.destination === "string" && travel.destination.trim() !== ""
+    ? travel.destination
+    : null;
+  // 2.13.3 P0 fix — v2 field shapes (UserEducationSchema/UserBarSchema in
+  // @tornscope/torn-api; the Today service reads the same fields):
+  //  * education: `{ complete, current: { id, until } | null }` — there is
+  //    NO `timeleft` field, so educationEndsAt was permanently null and the
+  //    education_complete / education_done timers could never fire.
+  //  * bars: `full_time` (NOT `fulltime`) — seconds remaining, or an
+  //    absolute unix time on older vintages (buildLiveBar's rule in
+  //    shared today.ts). nerve_full / bar_capped were likewise dead.
+  const barFullAt = (bar: unknown): number | null => {
+    const fullTime = (bar as { full_time?: unknown } | null)?.full_time;
+    if (typeof fullTime !== "number" || fullTime <= 0) return null;
+    const fullAt = fullTime >= 1e9 ? fullTime : now + fullTime;
+    // Already-full reads as null (the transition detector's "finished"
+    // signal), exactly like Torn's full_time = 0.
+    return fullAt > now ? fullAt : null;
+  };
+  // Education/bank: normalize (absolute, ms, or seconds-remaining shapes),
+  // then map an already-past end to null — Torn clears these at completion,
+  // and null is what lets the transition detector fire exactly once.
+  const activeUntil = (value: unknown): number | null => {
+    if (typeof value !== "number" || value <= 0) return null;
+    const end = normalizeTornTimestamp(value, now);
+    return end > now ? end : null;
+  };
+  const educationUntil = body.education?.current?.until;
+  const cityBankUntil = body.money?.city_bank?.until;
+  const observed = (selection: unknown): boolean => selection !== undefined && selection !== null && typeof selection === "object";
   return {
     cooldownDrugEndsAt: toTs(cd.drug),
     cooldownMedicalEndsAt: toTs(cd.medical),
     cooldownBoosterEndsAt: toTs(cd.booster),
     travelObserved,
     travelLandsAt,
+    travelDestination,
+    // 2.13.3: per-selection presence. A partial response reports the
+    // selection unobserved instead of letting null timers read as
+    // "finished" (see LiveTimerState observed flags).
+    cooldownsObserved: observed(body.cooldowns),
+    educationObserved: observed(body.education),
+    bankObserved: observed(body.money),
+    barsObserved: observed(body.bars),
+    basicObserved: observed(body.basic),
     hospitalizedUntil: typeof body.basic?.status?.until === "number" && body.basic?.status?.state === "Hospital" ? body.basic.status.until : null,
     jailedUntil: typeof body.basic?.status?.until === "number" && body.basic?.status?.state === "Jail" ? body.basic.status.until : null,
-    educationEndsAt: typeof body.education?.timeleft === "number" && body.education.timeleft > 0 ? now + body.education.timeleft : null,
-    bankMaturesAt: typeof body.money?.city_bank?.until === "number" && body.money.city_bank.until > now ? body.money.city_bank.until : null,
-    energyFullAt: toTs(body.bars?.energy?.fulltime),
-    nerveFullAt: toTs(body.bars?.nerve?.fulltime),
+    educationEndsAt: activeUntil(educationUntil),
+    bankMaturesAt: activeUntil(cityBankUntil),
+    energyFullAt: barFullAt(body.bars?.energy),
+    nerveFullAt: barFullAt(body.bars?.nerve),
   };
 }
 
@@ -756,8 +820,8 @@ export async function evaluateTimerAndDeadlines(
     observation: current === null
       ? null
       : travelUsable
-        ? { travelLandsAt: current.travelLandsAt ?? null }
-        : { travelLandsAt: schedule.flightId },
+        ? { travelLandsAt: current.travelLandsAt ?? null, travelDestination: current.travelDestination ?? null }
+        : { travelLandsAt: schedule.flightId, travelDestination: current.travelDestination ?? null },
     nowSec,
     previous: schedule,
     enabledThresholds,
@@ -771,7 +835,9 @@ export async function evaluateTimerAndDeadlines(
   });
 
   for (const d of reconciled.due) {
-    const copy = composeTravelWarning(d.thresholdMinutes as TravelThreshold);
+    // 2.13.3: name the landing destination — persisted on the deadline,
+    // falling back to the current observation for pre-2.13.3 schedules.
+    const copy = composeTravelWarning(d.thresholdMinutes as TravelThreshold, d.destination ?? current?.travelDestination);
     const outcome = await ingest(userId, {
       type: d.type,
       dedupeKey: d.eventKey,
@@ -798,24 +864,50 @@ export async function evaluateTimerAndDeadlines(
   // ---- 2. Timer transitions (the loop that 2.0.5 deleted) ----------------
   if (current !== null) {
     const previous = (state?.previousState ?? null) as LiveTimerState | null;
-    // F13 fix: when the travel selection was NOT observable in this response,
-    // `travelLandsAt: null` means "unknown", not "landed". Diff against the
-    // last KNOWN travel value and drop any landing transition the diff would
-    // otherwise fabricate. Other timer transitions are unaffected.
-    const diffCurrent: LiveTimerState = travelUsable
-      ? current
-      : { ...current, travelLandsAt: previous?.travelLandsAt ?? null };
+    // F13 fix (travel), generalized in the 2.13.3 final audit: when a
+    // selection was NOT observable in this response, its null ends mean
+    // "unknown", not "finished". Carry the last known values forward for
+    // EVERY unobserved selection — diffing against nulls would fabricate
+    // transitions today, and persisting nulls as the baseline would lose
+    // a genuine transition that completes during the unobserved window.
+    // The diff's own observed-guards suppress anything this tick; the
+    // carried baseline lets the real transition fire on the next
+    // observed tick.
+    const diffCurrent: LiveTimerState = { ...current };
+    if (previous !== null) {
+      if (current.travelObserved === false) {
+        diffCurrent.travelLandsAt = previous.travelLandsAt ?? null;
+        diffCurrent.travelDestination = previous.travelDestination ?? null;
+      }
+      if (current.cooldownsObserved === false) {
+        diffCurrent.cooldownDrugEndsAt = previous.cooldownDrugEndsAt ?? null;
+        diffCurrent.cooldownMedicalEndsAt = previous.cooldownMedicalEndsAt ?? null;
+        diffCurrent.cooldownBoosterEndsAt = previous.cooldownBoosterEndsAt ?? null;
+      }
+      if (current.educationObserved === false) diffCurrent.educationEndsAt = previous.educationEndsAt ?? null;
+      if (current.bankObserved === false) diffCurrent.bankMaturesAt = previous.bankMaturesAt ?? null;
+      if (current.barsObserved === false) {
+        diffCurrent.nerveFullAt = previous.nerveFullAt ?? null;
+        diffCurrent.energyFullAt = previous.energyFullAt ?? null;
+      }
+      if (current.basicObserved === false) {
+        diffCurrent.hospitalizedUntil = previous.hospitalizedUntil ?? null;
+        diffCurrent.jailedUntil = previous.jailedUntil ?? null;
+      }
+    }
     const { events: rawEvents, nextEligibleAt } = diffTimerTransitions(previous, diffCurrent, nowSec, TIMER_GRACE_SECONDS, occurrences);
     // F13: drop a fabricated landing when travel was not observable.
     const events = travelUsable ? rawEvents : rawEvents.filter((e) => e.type !== "travel_landed");
     const nextOccurrences = trackTimerOccurrences(occurrences, diffCurrent, nowSec);
     for (const event of events) {
-      // Central composition: identical wording everywhere. The actual landing
-      // is a distinct event from any pre-landing warning.
-      const copy = composeNotification(event.type) ?? { title: event.title, body: event.body };
+      // Central composition: identical wording everywhere. The copy comes
+      // from diffTimerTransitions (which composes centrally, including the
+      // destination-aware landing copy) — re-composing here by type alone
+      // would lose the destination. The actual landing is a distinct event
+      // from any pre-landing warning.
       const drug = event.type === "drug_cooldown" ? composeDrugCooldown() : null;
-      const title = drug ? drug.title : copy.title;
-      const body = drug ? drug.body : copy.body;
+      const title = drug ? drug.title : event.title;
+      const body = drug ? drug.body : event.body;
       const outcome = await ingest(userId, {
         type: event.type,
         // Actual landing uses its own stable identity, never a warning key.
@@ -823,7 +915,11 @@ export async function evaluateTimerAndDeadlines(
         dedupeKey: event.type === "travel_landed"
           ? travelLandedEventKey(previous?.travelLandsAt ?? current.travelLandsAt ?? nowSec)
           : event.eventKey,
-        occurredAt: nowSec,
+        // 2.13.3: the FACT time is when the timer elapsed, not when the
+        // worker got around to evaluating it — ingest's staleness gate
+        // then expires long-finished timers after downtime instead of
+        // delivering them as fresh.
+        occurredAt: event.endedAt ?? nowSec,
         title,
         body,
         clickPath: event.clickPath,
@@ -850,10 +946,11 @@ export async function evaluateTimerAndDeadlines(
     await db.notificationState.update({
       where: { userId },
       data: {
-        // F13: never persist an UNOBSERVED travel value as `null` — it would
-        // look like a landing on the next full observation. Carry the last
-        // known travel state forward instead.
-        previousState: (travelUsable ? current : diffCurrent) as never,
+        // F13 (generalized 2.13.3): never persist an UNOBSERVED selection's
+        // nulls as the baseline — carry last known ends forward (see
+        // diffCurrent construction), so a transition completing during a
+        // partial-response window still fires on the next observed tick.
+        previousState: diffCurrent as never,
         nextEligibleAt: new Date(wakeAt * 1000),
         systemState: {
           ...(freshSystemState as Record<string, unknown>),
@@ -878,7 +975,13 @@ export function legacyTravelPreAlert(nowSec: number, current: LiveTimerState, pr
   return travelLandingPreAlert(current, nowSec, preMinutes);
 }
 
-async function evaluateUser(userId: string, timezone: string): Promise<void> {  const db = getPrismaClient();
+/**
+ * Per-user evaluation. Exported as a test seam (same precedent as
+ * `evaluateTimerAndDeadlines`): DB-backed tests call it directly to bypass
+ * the 120s `evaluateNotifications` tick throttle, whose module-level
+ * `lastRunAt` would otherwise make order-dependent tests flaky.
+ */
+export async function evaluateUser(userId: string, timezone: string): Promise<void> {  const db = getPrismaClient();
   const prefs = await db.notificationPreference.findUnique({ where: { userId } });
   if (!prefs) return;
   const [credential] = await Promise.all([
@@ -936,7 +1039,14 @@ async function evaluateUser(userId: string, timezone: string): Promise<void> {  
       if (cls === null) continue;
       await ingest(userId, {
         type: cls.type,
-        dedupeKey: cls.eventKey,
+        // 2.13.3 P0 fix: the classifier's eventKey is built from templated
+        // timeline TITLES ("Money receive", "You got a mail from X"), which
+        // repeat verbatim for genuinely new facts. Keying the profile-level
+        // dedupe on the title alone suppressed every repeat FOREVER (the
+        // unique (userId, dedupeKey) row already existed). The timeline
+        // row's stable id makes each real event distinct while replays of
+        // the same row stay idempotent.
+        dedupeKey: `${cls.eventKey}:${row.id}`,
         occurredAt: Math.floor(row.occurredAt.getTime() / 1000),
         title: cls.title,
         body: cls.body,
@@ -1045,11 +1155,23 @@ export async function evaluateAlertDeliveriesForPush(userId: string, ctx: Ingest
     select: {
       triggerType: true, dedupeKey: true, occurredAt: true,
       createdAt: true, title: true, message: true, payload: true,
+      status: true, deferredUntil: true,
     },
   });
   if (rows.length === 0) return;
 
+  // 2.13.3: respect the alert RULE's quiet hours. A row committed as
+  // `deferred` (quiet window) must not push early — before this fix the
+  // bridge selected by cursor alone, so push fired inside quiet hours
+  // while the Discord dispatch correctly waited. Stop the batch at the
+  // first not-yet-due deferred row and advance the cursor only past the
+  // rows actually processed; the deferred row is re-selected next tick
+  // (its createdAt stays > cursor) and pushes once its window ends.
+  let processedThroughSec: number | null = null;
   for (const row of rows) {
+    if (row.status === "deferred" && row.deferredUntil !== null && row.deferredUntil.getTime() > nowSec * 1000) {
+      break;
+    }
     // 2.10.2: preserve the cooldown KIND through push ingestion. A
     // `cooldown_ready` alert carries `payload.cooldownKind`; map it to the
     // per-kind push type so title, body, toggle and dedupe stay distinct.
@@ -1061,7 +1183,40 @@ export async function evaluateAlertDeliveriesForPush(userId: string, ctx: Ingest
     const type = row.triggerType === "cooldown_ready" && perKind !== null
       ? perKind
       : `alert_${row.triggerType}`;
-    if (!notificationType(type)) continue; // trigger retired from the registry
+    if (!notificationType(type)) {
+      // Retired trigger: never pushable — advance past it so it cannot
+      // wedge the cursor behind a deferred row forever.
+      processedThroughSec = Math.floor(row.createdAt.getTime() / 1000);
+      continue;
+    }
+    // 2.13.3 final audit — shared cross-engine dedupe: if the canonical
+    // engine already delivered (or quiet-deferred) this same fact, skip
+    // the second push. A canonical ledger row only exists when the user
+    // had that toggle ON (toggle-off creates no row), so independent
+    // preferences are preserved exactly: canonical-off ⇒ alert pushes;
+    // canonical-on ⇒ one push total. The alert's inbox row and channel
+    // deliveries already happened in the alerts engine and are untouched.
+    const counterpart = alertCanonicalCounterpart(row.triggerType, row.payload);
+    if (counterpart !== null) {
+      const factSec = Math.floor(row.occurredAt.getTime() / 1000);
+      const canonicalHit = counterpart.dedupeKey
+        ? await db.notificationEvent.findFirst({
+            where: { userId, type: counterpart.type, dedupeKey: counterpart.dedupeKey, status: { in: ["delivered", "pending", "deferred"] } },
+            select: { id: true },
+          })
+        : await db.notificationEvent.findFirst({
+            where: {
+              userId, type: counterpart.type, status: { in: ["delivered", "pending", "deferred"] },
+              occurredAt: { gte: new Date((factSec - counterpart.windowSeconds) * 1000), lte: new Date((factSec + counterpart.windowSeconds) * 1000) },
+            },
+            select: { id: true },
+          });
+      if (canonicalHit !== null) {
+        await bumpDiagnostics(userId, { suppressed: 1 });
+        processedThroughSec = Math.floor(row.createdAt.getTime() / 1000);
+        continue;
+      }
+    }
     const composed = perKind !== null ? composeNotification(type.replace("alert_cooldown_ready_", "") + "_cooldown") : null;
     await ingest(userId, {
       type,
@@ -1076,13 +1231,16 @@ export async function evaluateAlertDeliveriesForPush(userId: string, ctx: Ingest
       // other alert→push bridge row keeps the generic alert-rule provenance.
       eventSource: perKind !== null ? "alert-rule/cooldown" : "alert-rule",
     }, ctx);
+    processedThroughSec = Math.floor(row.createdAt.getTime() / 1000);
   }
 
-  // Advance to the last COMMITTED row, so a >20-row backlog drains on the
-  // next ticks. Merge over the current slice to preserve other producers' keys
-  // (a concurrent producer write must not be clobbered by this cursor update).
+  // Advance only past rows actually processed (never past a not-yet-due
+  // deferred row), so a >20-row backlog drains on the next ticks. Merge
+  // over the current slice to preserve other producers' keys (a concurrent
+  // producer write must not be clobbered by this cursor update).
+  if (processedThroughSec === null) return;
   const fresh = (await db.notificationState.findUnique({ where: { userId }, select: { systemState: true } }))?.systemState ?? {};
-  const lastCreatedAtSec = Math.floor(rows[rows.length - 1]!.createdAt.getTime() / 1000);
+  const lastCreatedAtSec = processedThroughSec;
   await db.notificationState.update({
     where: { userId },
     data: {

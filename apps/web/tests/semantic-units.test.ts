@@ -37,7 +37,7 @@ describe("unit semantics: no currency on non-money metrics", () => {
   });
 
   it("overview progression glimpse uses number formatters", () => {
-    const overview = read("routes/+page.svelte");
+    const overview = read("routes/overview/+page.svelte");
     expect(overview).toContain("formatNumberCompact(data.progression.battlestatGain.value)");
     expect(overview).toContain("formatNumberCompact(data.progression.energyTrained.value)");
   });
@@ -55,7 +55,7 @@ describe("unit semantics: no currency on non-money metrics", () => {
 
 describe("financial semantics", () => {
   it("net worth surfaces never say profit; the disclaimer exists", () => {
-    const overview = read("routes/+page.svelte");
+    const overview = read("routes/overview/+page.svelte");
     const daily = read("lib/components/DailySummary.svelte");
     // Labels/headings never claim profit...
     const labeled = overview + daily;

@@ -69,6 +69,13 @@ export async function evaluateGoalsProducer(ctx: IngestContext, systemState: Rec
           provenance: "derived",
         }, ctx);
       }
+      if (!wantsAchieved) {
+        // 2.13.3 P1 fix: never consume the achievement while the toggle is off.
+        // Before this fix the goal flipped to achieved unconditionally;
+        // only active goals are queried again, so opting in later could
+        // never deliver the notification. Leave it active (and un-announced).
+        continue;
+      }
       // Persist the achievement so the UI/producer agree without a page load.
       await db.goal.updateMany({ where: { id: goal.id, userId: ctx.userId, status: "active" }, data: { status: "achieved", achievedAt: new Date(nowSec * 1000) } });
       continue;
@@ -135,13 +142,17 @@ export async function evaluateOcProducer(ctx: IngestContext, systemState: Record
     const id = String(oc.ocId);
     if (announced.includes(id)) continue; // once per OC per readiness window
     const readyAt = Math.floor(oc.readyAt!.getTime() / 1000);
-    const hours = Math.max(1, Math.round((readyAt - nowSec) / 3600));
+    // 2.13.3: minute-honest remaining time ("about 1h" for a 20-minute OC lied).
+    const remainMinutes = Math.max(1, Math.round((readyAt - nowSec) / 60));
+    const remainText = remainMinutes < 60
+      ? `about ${remainMinutes} minute${remainMinutes === 1 ? "" : "s"}`
+      : `about ${Math.floor(remainMinutes / 60)}h ${remainMinutes % 60}m`;
     await ingest(ctx.userId, {
       type: "oc_ready_soon",
       dedupeKey: `oc:soon:${id}:${readyAt}`,
       occurredAt: nowSec,
       title: `OC almost ready: ${oc.name}`,
-      body: `Your organized crime becomes ready in about ${hours}h.`,
+      body: `Your organized crime becomes ready in ${remainText}.`,
       clickPath: "/faction",
       provenance: "derived",
     }, ctx);

@@ -20,6 +20,13 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = { title: "TornScope", body: event.data ? event.data.text() : "" };
   }
+  // 2.13.3: drop pushes past their hard usefulness deadline instead of
+  // presenting stale facts ("Landing in 2 minutes") as fresh. The server
+  // also bounds the provider TTL (pushOptionsForExpiry); this is the
+  // last-line guard for anything buffered by the push service.
+  if (typeof payload.expiresAt === "number" && payload.expiresAt > 0 && Math.floor(Date.now() / 1000) > payload.expiresAt) {
+    return;
+  }
   const title = typeof payload.title === "string" && payload.title ? payload.title : "TornScope";
   const options = {
     body: typeof payload.body === "string" ? payload.body : "",

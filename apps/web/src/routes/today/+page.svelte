@@ -229,7 +229,7 @@
   const TORN_TRAVEL_LINK = TORN_URLS.travel;
 </script>
 
-<svelte:head><title>Today · TornScope</title></svelte:head>
+<svelte:head><title>Live · TornScope</title></svelte:head>
 
 <div class="space-y-5 lg:space-y-6">
   <!-- Compact live masthead: gold kicker date, one-line greeting + status,

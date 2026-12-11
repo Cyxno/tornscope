@@ -81,9 +81,13 @@ describe("classifyAttentionEvent", () => {
     expect(cls?.eventKey).toBe("oc-init:Stage Fright");
   });
 
-  it("classifies education completion and bank maturity events", () => {
-    expect(classifyAttentionEvent("The education course you were taking has ended. Please click here.")?.type).toBe("education_complete");
-    expect(classifyAttentionEvent("Your bank investment has ended. Please click here to collect your funds.")?.type).toBe("bank_matured");
+  it("does NOT classify education/bank timeline titles (2.13.3: single producer)", () => {
+    // Education completion and bank maturity now notify ONLY via the
+    // live-timer transition detector. Classifying them here too caused
+    // once-ever title dedupe suppression and duplicate pushes with
+    // divergent wording for the same fact.
+    expect(classifyAttentionEvent("The education course you were taking has ended. Please click here.")).toBeNull();
+    expect(classifyAttentionEvent("Your bank investment has ended. Please click here to collect your funds.")).toBeNull();
   });
 
   it("returns null for routine events (bazaar sales, attacks on you)", () => {
@@ -419,6 +423,59 @@ describe("timer transition diff", () => {
     const current: LiveTimerState = {};
     const { events } = diffTimerTransitions(previous, current, now);
     expect(events.map((e) => e.type)).toEqual(["nerve_full"]);
+  });
+
+  // 2.13.3: destination-aware actual landing + fact-time endedAt.
+  it("landing transition names the previous observation's destination and carries endedAt", () => {
+    const previous: LiveTimerState = { travelLandsAt: now - 30, travelDestination: "UAE" };
+    const current: LiveTimerState = { travelLandsAt: null, travelDestination: null };
+    const { events } = diffTimerTransitions(previous, current, now);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.title).toBe("Landed in UAE");
+    expect(events[0]!.body).toBe("You have landed in UAE. You can act again.");
+    expect(events[0]!.endedAt).toBe(now - 30);
+    expect(events[0]!.destination).toBe("UAE");
+  });
+
+  it("returning flight lands in Torn when the destination says so", () => {
+    const previous: LiveTimerState = { travelLandsAt: now - 5, travelDestination: "Torn" };
+    const current: LiveTimerState = { travelLandsAt: null };
+    const { events } = diffTimerTransitions(previous, current, now);
+    expect(events[0]!.title).toBe("Landed in Torn");
+  });
+
+  // 2.13.3 honesty guards: an unobserved selection is not evidence its
+  // timers finished (partial / permission-limited /user responses).
+  it("suppresses transitions for unobserved selections", () => {
+    const previous: LiveTimerState = {
+      travelLandsAt: now - 10,
+      cooldownDrugEndsAt: now - 10,
+      educationEndsAt: now - 10,
+      bankMaturesAt: now - 10,
+      nerveFullAt: now - 10,
+    };
+    const current: LiveTimerState = {
+      travelLandsAt: null,
+      cooldownDrugEndsAt: null,
+      educationEndsAt: null,
+      bankMaturesAt: null,
+      nerveFullAt: null,
+      travelObserved: false,
+      cooldownsObserved: false,
+      educationObserved: false,
+      bankObserved: false,
+      barsObserved: false,
+    };
+    const { events } = diffTimerTransitions(previous, current, now);
+    expect(events).toHaveLength(0);
+  });
+
+  it("bank maturity uses the central collect-your-funds copy", () => {
+    const previous: LiveTimerState = { bankMaturesAt: now - 9 };
+    const current: LiveTimerState = {};
+    const { events } = diffTimerTransitions(previous, current, now);
+    expect(events[0]!.title).toBe("Bank investment matured");
+    expect(events[0]!.body).toBe("Your bank investment has matured — collect your funds.");
   });
 
   it("computes next eligible at the soonest active timer end (no per-minute polling)", () => {

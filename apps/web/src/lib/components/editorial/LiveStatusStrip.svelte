@@ -39,7 +39,14 @@
 
 {#if today && (board.bars.length > 0 || board.timers.length > 0)}
   <div class="sticky top-0 z-30 border-b border-border bg-bg/95 backdrop-blur-sm">
-    <div class="no-scrollbar mx-auto flex max-w-7xl items-center gap-4 overflow-x-auto px-4 py-1.5 sm:px-6" aria-label="Live status">
+    <!-- 2.13.3: below lg the strip is the familiar swipeable single row
+         (overflow-x-auto, scrollbar hidden — unchanged touch behaviour).
+         At lg+ the content (bars + ready pills + timers + Live link)
+         exceeds the capped container, so it WRAPS instead: every item
+         stays reachable with no hidden clipping and no scroll hunting.
+         Row gap stays tight (gap-y-1) so the sticky strip grows by at
+         most one slim row, and only when content actually overflows. -->
+    <div class="no-scrollbar mx-auto flex max-w-7xl items-center gap-4 overflow-x-auto px-4 py-1.5 sm:px-6 lg:flex-wrap lg:overflow-visible lg:gap-y-1" aria-label="Live status">
       <span class="kicker shrink-0">Live</span>
       {#each board.bars as bar (bar.key)}
         <span class="flex shrink-0 items-center gap-2 text-[11.5px]">
@@ -59,7 +66,7 @@
           <span class="truncate">{t.label}</span><span class="tnum font-semibold text-fg">{t.relative ?? ""}</span>
         </span>
       {/each}
-      <a href="/today" class="text-link ml-auto shrink-0 text-[11px] font-semibold">Today →</a>
+      <a href="/today" class="text-link ml-auto shrink-0 text-[11px] font-semibold">Live →</a>
     </div>
   </div>
 {/if}

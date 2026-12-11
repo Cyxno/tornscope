@@ -211,3 +211,20 @@ describe("API observation failure — no events fabricated (pure-level contract)
     expect(diffTimerTransitions(active, {}, NOW, GRACE, null).events).toHaveLength(0);
   });
 });
+
+describe("trackTimerOccurrences — unobserved selections keep their episode id (2.13.3 final audit)", () => {
+  it("a partial response (selection unobserved, end null) does not close the episode", () => {
+    const opened = trackTimerOccurrences(null, { cooldownDrugEndsAt: NOW + 1000, travelLandsAt: NOW + 2000 }, NOW);
+    expect(opened.cooldownDrugEndsAt).toBe(NOW + 1000);
+    const partial: LiveTimerState = { cooldownDrugEndsAt: null, cooldownsObserved: false, travelLandsAt: null, travelObserved: false };
+    const after = trackTimerOccurrences(opened, partial, NOW + 60);
+    expect(after.cooldownDrugEndsAt).toBe(NOW + 1000); // kept, not deleted
+    expect(after.travelLandsAt).toBe(NOW + 2000);
+    // When the selection returns mid-episode the SAME id continues…
+    const resumed = trackTimerOccurrences(after, { cooldownDrugEndsAt: NOW + 900 }, NOW + 120);
+    expect(resumed.cooldownDrugEndsAt).toBe(NOW + 1000);
+    // …and a genuine observed finish (observed=true, end null) still closes it.
+    const closed = trackTimerOccurrences(resumed, { cooldownDrugEndsAt: null, cooldownsObserved: true }, NOW + 1100);
+    expect("cooldownDrugEndsAt" in closed).toBe(false);
+  });
+});

@@ -24,6 +24,7 @@ import {
   syncIncidentSignature,
   composeDrugCooldown,
   composeTravelLanded,
+  composeNotification,
   COOLDOWN_COPY,
   type AlertDraft,
   type AlertQuietHours,
@@ -35,6 +36,7 @@ import {
 import {
   extractBattlestats,
   goalCurrentValue,
+  goalMetricRegistry,
   liquidWealth,
   type GoalFacts,
 } from "@tornscope/analytics";
@@ -407,7 +409,9 @@ function evaluateTravelLanded(
   // A user with both engines enabled must never see two differently-worded
   // "landed" notifications for one flight.
   return evaluateTimerTransitions(previous, live, ["travel"], "travel_landed", nowSec, maxGapSeconds, () => {
-    const copy = composeTravelLanded();
+    // 2.13.3: name the landing destination like the canonical engine —
+    // the previous observation's destination (recorded while flying in).
+    const copy = composeTravelLanded(previous?.timers?.travelDestination ?? live?.travelDestination);
     return { title: copy.title, message: copy.body };
   }, LIVE_TIMER_PROVENANCE);}
 
@@ -418,10 +422,11 @@ function evaluateEducationDone(
   nowSec: number,
   maxGapSeconds: number
 ): RuleEvaluation {
-  return evaluateTimerTransitions(previous, live, ["education"], "education_done", nowSec, maxGapSeconds, () => ({
-    title: "Education completed",
-    message: "Your education course has finished.",
-  }), LIVE_TIMER_PROVENANCE);
+  // 2.13.3: central copy — one education wording on every delivery path.
+  return evaluateTimerTransitions(previous, live, ["education"], "education_done", nowSec, maxGapSeconds, () => {
+    const copy = composeNotification("education_complete") ?? { title: "Education completed", body: "Your education course has completed." };
+    return { title: copy.title, message: copy.body };
+  }, LIVE_TIMER_PROVENANCE);
 }
 
 function evaluateBankMatured(
@@ -431,10 +436,11 @@ function evaluateBankMatured(
   nowSec: number,
   maxGapSeconds: number
 ): RuleEvaluation {
-  return evaluateTimerTransitions(previous, live, ["bank"], "bank_matured", nowSec, maxGapSeconds, () => ({
-    title: "Bank investment matured",
-    message: "A city-bank investment matured — collect your funds.",
-  }), LIVE_TIMER_PROVENANCE);}
+  // 2.13.3: central copy — one bank wording on every delivery path.
+  return evaluateTimerTransitions(previous, live, ["bank"], "bank_matured", nowSec, maxGapSeconds, () => {
+    const copy = composeNotification("bank_matured") ?? { title: "Bank investment matured", body: "Your bank investment has matured — collect your funds." };
+    return { title: copy.title, message: copy.body };
+  }, LIVE_TIMER_PROVENANCE);}
 
 async function evaluateOcReady(
   db: ReturnType<typeof getPrismaClient>,
@@ -958,7 +964,8 @@ async function evaluateGoalMilestoneRule(
       dedupeKey: `goal:${goal.id}:m:${result.newlyReached}`,
       occurredAt: current?.at ?? nowSec,
       title: `Goal ${pct}% reached`,
-      message: `Your ${goal.metric} goal is ${pct}% complete.`,
+      // 2.13.3: human metric label, never the raw metric id ("networth").
+      message: `Your ${goalMetricRegistry[goal.metric]?.label ?? goal.metric} goal is ${pct}% complete.`,
       payload: { goalId: goal.id, metric: goal.metric, target: goal.target, fraction: result.newlyReached, progress },
       provenance: {
         confidence: "derived",

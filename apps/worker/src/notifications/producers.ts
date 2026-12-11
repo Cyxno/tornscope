@@ -95,7 +95,8 @@ export async function evaluateEnergyProducer(
       dedupeKey: `energy:full:${observedKey}`,
       occurredAt,
       title: "Energy full",
-      body: "Your energy bar is full.",
+      // 2.13.3: exact central composition (notification-compose TIMER_COMPOSITION).
+      body: "Your energy is full.",
       sensitiveBody: `Energy ${latest.energyCurrent} / ${latest.energyMaximum} — ready to spend.`,
       clickPath: "/today",
     }, ctx);
@@ -113,8 +114,8 @@ export async function evaluateEnergyProducer(
         type: "energy_near_full",
         dedupeKey: `energy:near:${ctx.config.nearFullThreshold}:${observedKey}`,
         occurredAt,
-        title: "Energy nearly full",
-        body: "Your energy is close to full.",
+        title: "Energy near full",
+        body: "Your energy reached your chosen threshold.", // 2.13.3: exact central composition
         sensitiveBody: `Energy ${latest.energyCurrent} / ${latest.energyMaximum}.`,
         clickPath: "/today",
       }, ctx);
@@ -208,13 +209,18 @@ export async function evaluateSystemProducer(
   }
 
   // ---- Recovery (low, off by default) ---------------------------------------
-  if (wantsRecovered && prevDegraded.length > 0 && degradedSet.length === 0) {
+  // 2.13.3: name the resources that actually recovered, and never claim
+  // "all sources" when a previously-degraded resource merely moved to the
+  // capability-lost set (that is not a recovery).
+  const recoveredSet = prevDegraded.filter((r) => degradedSet.includes(r) === false && capabilitySet.includes(r) === false);
+  if (wantsRecovered && prevDegraded.length > 0 && degradedSet.length === 0 && recoveredSet.length > 0) {
+    const recoveredLabels = recoveredSet.map((r) => humanResource(r));
     await ingest(ctx.userId, {
       type: "sync_recovered",
       dedupeKey: `sync:recovered:${prevDegraded.join(",")}:${nowSec}`,
       occurredAt: nowSec,
       title: "Data sources recovered",
-      body: "All TornScope data sources are updating again.",
+      body: `${recoveredLabels.join(", ")} ${recoveredLabels.length === 1 ? "is" : "are"} updating again.`,
       clickPath: "/sync",
     }, ctx);
   }
@@ -379,7 +385,9 @@ export async function evaluateEconomyProducer(
     for (const row of fresh) {
       const amount = bigintToNumber(row.amount) ?? 0;
       if (Math.abs(amount) < ctx.config.cashThreshold) continue;
-      const pretty = formatMoney(amount);
+      // 2.13.3: direction is already worded ("A payment of …"), so the
+      // amount itself is unsigned — "A payment of −$5.0m" double-negated.
+      const pretty = formatMoney(Math.abs(amount));
       const conversion = SALE_CATEGORIES.has(row.category) && row.direction === "income";
       const catLabel = humanMoneyCategory(row.category);
       await ingest(ctx.userId, {
