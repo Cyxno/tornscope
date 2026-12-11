@@ -27,11 +27,14 @@
  *   "lands in 2 minutes" after the flight landed is a lie; it is cancelled.
  * - An API failure is represented by `null` observation: the caller keeps the
  *   previous schedule untouched, so no landing is fabricated.
- * - Destination changes are NOT observable from `LiveTimerState` (the Torn
- *   /user selection carries no destination id), so a changed landing
- *   timestamp is the flight-change signal. Same landing timestamp + different
- *   destination cannot be distinguished; the stable key is deliberately based
- *   on the landing timestamp alone, which prevents duplicate scheduling.
+ * - 2.13.3: the Torn /user travel selection DOES carry `destination`
+ *   (target country outbound, "Torn" while returning), threaded through
+ *   `LiveTimerState.travelDestination` and persisted on each deadline so
+ *   warning copy can name the landing place ("Landing in UAE in 2
+ *   minutes") across restarts. The flight identity stays the landing
+ *   timestamp: same-timestamp destination swaps remain indistinguishable
+ *   by design, which prevents duplicate scheduling. A changed landing
+ *   timestamp is still the flight-change signal.
  * - Worker restarts are safe: the schedule is persisted, so a due deadline is
  *   delivered on the first tick after recovery (within its usefulness window).
  */
@@ -101,6 +104,13 @@ export interface ScheduledDeadline {
   flightId: number;
   /** Threshold in minutes, or null for actual landing. */
   thresholdMinutes: TravelThreshold | null;
+  /**
+   * 2.13.3: landing destination observed for this flight ("UAE", "Torn",
+   * …), persisted so warning copy survives restarts and fetch failures.
+   * Optional: schedules persisted before 2.13.3 have no destination and
+   * compose the honest generic wording.
+   */
+  destination?: string | null;
 }
 
 /** Persisted state slice stored in NotificationState.systemState. */
@@ -139,7 +149,10 @@ function validDeadline(d: unknown): d is ScheduledDeadline {
     Number.isFinite((d as ScheduledDeadline).expiresAt) &&
     Number.isFinite((d as ScheduledDeadline).flightId) &&
     ((d as ScheduledDeadline).thresholdMinutes === null ||
-      TRAVEL_THRESHOLDS.includes((d as ScheduledDeadline).thresholdMinutes as TravelThreshold));
+      TRAVEL_THRESHOLDS.includes((d as ScheduledDeadline).thresholdMinutes as TravelThreshold)) &&
+    ((d as ScheduledDeadline).destination === undefined ||
+      (d as ScheduledDeadline).destination === null ||
+      typeof (d as ScheduledDeadline).destination === "string");
 }
 
 /** Tolerate missing/legacy/malformed persisted values without throwing. */
@@ -172,7 +185,7 @@ export function parseTravelSchedule(raw: unknown): TravelScheduleState {
 
 export interface DeadlineReconcileInput {
   /** Fresh observation, or null when the Torn API call failed. */
-  observation: Pick<LiveTimerState, "travelLandsAt"> | null;
+  observation: Pick<LiveTimerState, "travelLandsAt" | "travelDestination"> | null;
   /** Current epoch seconds. */
   nowSec: number;
   /** Persisted schedule from the previous evaluation. */
@@ -268,15 +281,34 @@ export function reconcileTravelDeadlines(input: DeadlineReconcileInput): Deadlin
   if (observation === null) {
     // API failure: keep the schedule. A future tick will re-reconcile. No
     // landing is inferred, no deadline is cancelled, no warning is fabricated.
-    const future = previous.pending
+    // 2.13.3 fix: a deadline that is DUE and still useful (inside its
+    // tolerance window, before landing) still fires from the persisted
+    // schedule. Before this fix a transient fetch failure exactly at the
+    // due instant silently dropped the default-on T-2 warning — the next
+    // good observation found it expired and cancelled it as missed.
+    const stillValid = (d: ScheduledDeadline): boolean =>
+      nowSec >= d.desiredDeliveryAt && nowSec <= d.expiresAt && nowSec < d.sourceAt && !alreadyResolved.has(d.eventKey);
+    const due = [...previous.pending, ...previous.armedDue].filter(stillValid);
+    // Dedupe by eventKey (armedDue mirrors just-due pending entries).
+    const seen = new Set<string>();
+    const uniqueDue = due.filter((d) => (seen.has(d.eventKey) ? false : (seen.add(d.eventKey), true)));
+    for (const d of uniqueDue) record(d.eventKey, "due_dispatched_to_ingest");
+    const dueKeys = new Set(uniqueDue.map((d) => d.eventKey));
+    const stillPending = previous.pending.filter((d) => !dueKeys.has(d.eventKey));
+    const future = stillPending
       .filter((d) => d.desiredDeliveryAt > nowSec)
       .map((d) => d.desiredDeliveryAt);
     return {
-      due: [],
+      due: uniqueDue,
       cancelled,
-      next: previous,
+      next: {
+        ...previous,
+        pending: stillPending,
+        armedDue: uniqueDue,
+        resolved,
+      },
       nextWakeAtSec: future.length > 0 ? Math.min(...future) : null,
-      stats: { scheduled: previous.pending.length, due: 0, cancelled: 0, expired: 0 },
+      stats: { scheduled: stillPending.length, due: uniqueDue.length, cancelled: 0, expired: 0 },
     };
   }
 
@@ -327,6 +359,15 @@ export function reconcileTravelDeadlines(input: DeadlineReconcileInput): Deadlin
       continue;
     }
     kept.push(d);
+  }
+
+  // 2.13.3: refresh the destination on still-pending deadlines of the SAME
+  // flight when a fresh observation provides one (e.g. a schedule persisted
+  // by an older build, or a flight first observed without the selection).
+  if (typeof observation.travelDestination === "string" && observation.travelDestination.trim() !== "") {
+    for (const d of kept) {
+      if (!d.destination) d.destination = observation.travelDestination;
+    }
   }
 
   const due: ScheduledDeadline[] = [];
@@ -387,6 +428,10 @@ export function reconcileTravelDeadlines(input: DeadlineReconcileInput): Deadlin
         expiresAt,
         flightId: landsAt,
         thresholdMinutes: minutes,
+        // 2.13.3: persist the observed landing destination with the
+        // deadline so warning copy names it even after a restart or a
+        // failed fetch at the due instant. Sanitized at composition time.
+        destination: observation.travelDestination ?? null,
       };
       scheduledCount += 1;
       if (nowSec > expiresAt || nowSec >= landsAt) {

@@ -27,6 +27,7 @@ export {
   composeTravelLanded,
   composeTravelWarning,
   composeLegacyTravelSoon,
+  normalizeTravelDestination,
   cooldownKindFromTimerKind,
   TRAVEL_WARNING_TITLES,
   TIMER_COMPOSITION,

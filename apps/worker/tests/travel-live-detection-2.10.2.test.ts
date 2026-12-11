@@ -137,3 +137,66 @@ describe("fetchLiveTimers — travel detection (2.10.2 v2 payload)", () => {
     }
   });
 });
+
+/**
+ * 2.13.3 regression coverage for fetchLiveTimers beyond travel:
+ *  - travelDestination threads from the v2 selection (outbound country /
+ *    returning "Torn") so warning + landed copy can name the place;
+ *  - education reads `education.current.until` (v2 shape) — the old
+ *    `timeleft` read was permanently null (P0: education timers dead);
+ *  - bars read `full_time` (v2 shape, seconds-remaining or absolute) —
+ *    the old `fulltime` read was permanently null (P0: nerve dead);
+ *  - bank reads `money.city_bank.until` via timestamp normalization;
+ *  - partial responses report selections unobserved instead of letting
+ *    null timers masquerade as "finished".
+ */
+describe("fetchLiveTimers — destination + v2 education/bars/bank fields (2.13.3)", () => {
+  async function live(body: Record<string, unknown>) {
+    stubUser(body);
+    return fetchLiveTimers("test-user", "https://api.torn.com/v2", 0);
+  }
+
+  it("captures the outbound destination (Argentina) and the returning destination (Torn)", async () => {
+    const outbound = await live(payload(flyingV2));
+    expect(outbound?.travelDestination).toBe("Argentina");
+    const returning = await live(payload({ destination: "Torn", method: "Airliner", departed_at: NOW - 600, arrival_at: LANDS_AT, time_left: TIME_LEFT }));
+    expect(returning?.travelDestination).toBe("Torn");
+    expect(returning?.travelLandsAt).toBe(LANDS_AT);
+    const grounded = await live(payload(groundedV2));
+    expect(grounded?.travelDestination).toBeNull(); // no stale destination when grounded
+  });
+
+  it("reads education.current.until (absolute unix) and maps a finished course to null", async () => {
+    const active = await live({ education: { complete: [1], current: { id: 42, until: NOW + 7200 } } });
+    expect(active?.educationObserved).toBe(true);
+    expect(active?.educationEndsAt).toBe(NOW + 7200);
+    const finished = await live({ education: { complete: [1, 42], current: null } });
+    expect(finished?.educationEndsAt).toBeNull();
+    const past = await live({ education: { complete: [], current: { id: 42, until: NOW - 60 } } });
+    expect(past?.educationEndsAt).toBeNull(); // already ended → transition signal
+  });
+
+  it("reads bars full_time as seconds-remaining AND absolute; 0/full is null", async () => {
+    const remaining = await live({ bars: { energy: { current: 10, maximum: 150, full_time: 3600 }, nerve: { current: 1, maximum: 10, full_time: 600 } } });
+    expect(remaining?.energyFullAt).toBe(NOW + 3600);
+    expect(remaining?.nerveFullAt).toBe(NOW + 600);
+    const absolute = await live({ bars: { nerve: { current: 1, maximum: 10, full_time: NOW + 900 } } });
+    expect(absolute?.nerveFullAt).toBe(NOW + 900);
+    const full = await live({ bars: { nerve: { current: 10, maximum: 10, full_time: 0 } } });
+    expect(full?.nerveFullAt).toBeNull();
+  });
+
+  it("reads bank city_bank.until and reports unobserved selections on partial responses", async () => {
+    const active = await live({ money: { city_bank: { amount: 100, until: NOW + 86400 } } });
+    expect(active?.bankObserved).toBe(true);
+    expect(active?.bankMaturesAt).toBe(NOW + 86400);
+    const partial = await live({ travel: flyingV2 }); // no bars/cooldowns/education/money/basic
+    expect(partial?.travelObserved).toBe(true);
+    expect(partial?.cooldownsObserved).toBe(false);
+    expect(partial?.educationObserved).toBe(false);
+    expect(partial?.bankObserved).toBe(false);
+    expect(partial?.barsObserved).toBe(false);
+    expect(partial?.basicObserved).toBe(false);
+    expect(partial?.nerveFullAt).toBeNull();
+  });
+});

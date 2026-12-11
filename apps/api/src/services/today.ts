@@ -822,7 +822,9 @@ export function collectUpcoming(nowSec: number, src: UpcomingSources): UpcomingE
     out.push({
       id: "travel:landing",
       category: "travel",
-      title: src.travel.direction === "returning" ? "Return home" : `Land in ${src.travel.country ?? "destination"}`,
+      // 2.13.3: never the literal "Land in destination" when the country
+      // is unknown — say so honestly instead.
+      title: src.travel.direction === "returning" ? "Return home" : src.travel.country ? `Land in ${src.travel.country}` : "Landing",
       at: src.travel.landsAt,
       remainingSeconds: src.travel.landsAt - nowSec,
       severity: "info",

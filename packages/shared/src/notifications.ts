@@ -16,6 +16,7 @@
  */
 import { z } from "zod";
 import { ALERT_TRIGGERS } from "./alerts.js";
+import { composeNotification, composeTravelLanded, normalizeTravelDestination } from "./notification-compose.js";
 
 /* -------------------------------------------------------------------------- */
 /* Urgency model (explicit — business-as-usual is never "critical")            */
@@ -476,6 +477,24 @@ export const TEST_PUSH_OPTIONS: PushDeliveryOptions = {
   topic: "ts-test",
 };
 
+/**
+ * 2.13.3: wire options BOUNDED by a fact's hard usefulness deadline.
+ *
+ * The registry TTL (3600s for actionable types) is the provider-retention
+ * ceiling, but a T-2 travel warning delivered through it can legitimately
+ * arrive at a reconnecting device long after the flight landed. When the
+ * producer supplies `expiresAtSec` (the honest usefulness instant), the
+ * provider TTL is clamped to the remaining window — an expired fact gets
+ * TTL 0 and is never retained for later delivery. Without a deadline the
+ * registry policy applies unchanged.
+ */
+export function pushOptionsForExpiry(typeId: string, expiresAtSec: number | null | undefined, nowSec: number): PushDeliveryOptions {
+  const base = pushDeliveryOptions(typeId);
+  if (expiresAtSec === null || expiresAtSec === undefined || !Number.isFinite(expiresAtSec)) return base;
+  const remaining = Math.floor(expiresAtSec - nowSec);
+  return { ...base, ttlSeconds: Math.max(0, Math.min(base.ttlSeconds, remaining)) };
+}
+
 export function pushDeliveryOptions(typeId: string): PushDeliveryOptions {
   if (typeId === "test") return TEST_PUSH_OPTIONS;
   // Canonical id wins. A bare trigger id (e.g. "cooldown_ready", used by
@@ -933,29 +952,14 @@ export function classifyAttentionEvent(title: string): AttentionClassification |
     };
   }
 
-  // ---- Education / bank completion events (torn_event) --------------------
-  if (/education course you were taking has ended/i.test(t)) {
-    return {
-      type: "education_complete",
-      urgency: "normal",
-      title: "Education completed",
-      body: "Your education course has ended.",
-      sensitiveBody: null,
-      eventKey: `education:${t}`,
-      clickPath: "/today",
-    };
-  }
-  if (/your bank investment has ended/i.test(t)) {
-    return {
-      type: "bank_matured",
-      urgency: "normal",
-      title: "Bank investment matured",
-      body: "Your bank investment has ended — collect your funds.",
-      sensitiveBody: null,
-      eventKey: `bank:${t}`,
-      clickPath: "/money",
-    };
-  }
+  // ---- Education / bank completion (2.13.3: NOT classified here) ----------
+  // These facts have exactly ONE notification producer: the live-timer
+  // transition detector (TIMER_RULES). Before 2.13.3 the timeline classifier
+  // ALSO emitted them under title-only dedupe keys, so (a) only the first
+  // such event per title could EVER notify, and (b) once that key differed,
+  // the same maturity/completion could push twice with different wording.
+  // The timeline rows themselves are unaffected — they still appear in the
+  // Timeline pages/logs; they simply no longer draft notifications.
 
   return null;
 }
@@ -984,6 +988,26 @@ export interface LiveTimerState {
    * backwards compatibility with hand-built fixtures.
    */
   travelObserved?: boolean;
+  /**
+   * 2.13.3: the flight's landing destination from the same Torn travel
+   * selection ("UAE" outbound, "Torn" while returning home). Metadata like
+   * `travelObserved`, never a timer rule: it travels with `travelLandsAt`
+   * in the persisted previous state so the actual-landing transition can
+   * name where the flight landed. Null/undefined = unknown → generic copy.
+   */
+  travelDestination?: string | null;
+  /**
+   * 2.13.3: per-selection presence flags, same honesty contract as
+   * `travelObserved`. A partial / permission-limited /user response that
+   * omits a selection must never read as "every timer in it finished":
+   * transitions for rules in an unobserved selection are suppressed.
+   * Undefined = observed (backwards compatibility with stored fixtures).
+   */
+  cooldownsObserved?: boolean;
+  educationObserved?: boolean;
+  bankObserved?: boolean;
+  barsObserved?: boolean;
+  basicObserved?: boolean;
   hospitalizedUntil?: number | null;
   jailedUntil?: number | null;
   educationEndsAt?: number | null;
@@ -992,8 +1016,11 @@ export interface LiveTimerState {
   nerveFullAt?: number | null;
 }
 
-/** Numeric timer keys only — `travelObserved` is metadata, never a rule. */
-type TimerKey = Exclude<keyof LiveTimerState, "travelObserved">;
+/** Numeric timer keys only — observed flags and travelDestination are metadata, never rules. */
+type TimerKey = Exclude<
+  keyof LiveTimerState,
+  "travelObserved" | "travelDestination" | "cooldownsObserved" | "educationObserved" | "bankObserved" | "barsObserved" | "basicObserved"
+>;
 
 interface TimerRule {
   key: TimerKey;
@@ -1002,6 +1029,8 @@ interface TimerRule {
   readyLabel: string;
   /** Overrides the registry click path for more specific destinations. */
   clickPath?: string;
+  /** 2.13.3: selection-presence flag that must not be false for this rule to fire. */
+  observedKey?: "travelObserved" | "cooldownsObserved" | "educationObserved" | "bankObserved" | "barsObserved" | "basicObserved";
 }
 
 /** The tracked live timers. Keys are stable: rule + end timestamp.
@@ -1015,15 +1044,15 @@ interface TimerRule {
  * `travel_arrival` is a legacy id: the engine now emits `travel_landed`.
  */
 export const TIMER_RULES: TimerRule[] = [
-  { key: "travelLandsAt", type: "travel_landed", label: "You have landed", readyLabel: "Your flight has landed. You can act again." },
-  { key: "hospitalizedUntil", type: "hospital_release", label: "Hospital release", readyLabel: "You have been released from hospital." },
-  { key: "jailedUntil", type: "jail_release", label: "Jail release", readyLabel: "You have been released from jail." },
-  { key: "cooldownDrugEndsAt", type: "drug_cooldown", label: "Drug cooldown ready", readyLabel: "Your drug cooldown has finished. You can use drugs again." },
-  { key: "cooldownMedicalEndsAt", type: "medical_cooldown", label: "Medical cooldown ready", readyLabel: "Your medical cooldown has finished. You can use medical items again." },
-  { key: "cooldownBoosterEndsAt", type: "booster_cooldown", label: "Booster cooldown ready", readyLabel: "Your booster cooldown has finished. You can use boosters again." },
-  { key: "educationEndsAt", type: "education_complete", label: "Education completed", readyLabel: "Your education course has completed." },
-  { key: "bankMaturesAt", type: "bank_matured", label: "Bank investment matured", readyLabel: "Your bank investment has matured.", clickPath: "/money" },
-  { key: "nerveFullAt", type: "nerve_full", label: "Nerve full", readyLabel: "Your nerve is full." },
+  { key: "travelLandsAt", type: "travel_landed", label: "You have landed", readyLabel: "Your flight has landed. You can act again.", observedKey: "travelObserved" },
+  { key: "hospitalizedUntil", type: "hospital_release", label: "Hospital release", readyLabel: "You have been released from hospital.", observedKey: "basicObserved" },
+  { key: "jailedUntil", type: "jail_release", label: "Jail release", readyLabel: "You have been released from jail.", observedKey: "basicObserved" },
+  { key: "cooldownDrugEndsAt", type: "drug_cooldown", label: "Drug cooldown ready", readyLabel: "Your drug cooldown has finished. You can use drugs again.", observedKey: "cooldownsObserved" },
+  { key: "cooldownMedicalEndsAt", type: "medical_cooldown", label: "Medical cooldown ready", readyLabel: "Your medical cooldown has finished. You can use medical items again.", observedKey: "cooldownsObserved" },
+  { key: "cooldownBoosterEndsAt", type: "booster_cooldown", label: "Booster cooldown ready", readyLabel: "Your booster cooldown has finished. You can use boosters again.", observedKey: "cooldownsObserved" },
+  { key: "educationEndsAt", type: "education_complete", label: "Education completed", readyLabel: "Your education course has completed.", observedKey: "educationObserved" },
+  { key: "bankMaturesAt", type: "bank_matured", label: "Bank investment matured", readyLabel: "Your bank investment has matured.", clickPath: "/money", observedKey: "bankObserved" },
+  { key: "nerveFullAt", type: "nerve_full", label: "Nerve full", readyLabel: "Your nerve is full.", observedKey: "barsObserved" },
 ];
 
 export interface TimerTransitionEvent {
@@ -1033,6 +1062,15 @@ export interface TimerTransitionEvent {
   body: string;
   eventKey: string;
   clickPath: string;
+  /**
+   * 2.13.3: the observed end that just elapsed (epoch sec). Callers use it
+   * as the event's `occurredAt` so ingest's staleness gate judges the FACT
+   * time — after worker downtime a long-finished cooldown expires as stale
+   * instead of being delivered fresh as if it just happened.
+   */
+  endedAt: number;
+  /** 2.13.3: landing destination for travel_landed copy, when known. */
+  destination?: string | null;
 }
 
 /**
@@ -1066,17 +1104,33 @@ export function diffTimerTransitions(
   for (const rule of TIMER_RULES) {
     const prevEnd = previous?.[rule.key] ?? null;
     const curEnd = current[rule.key] ?? null;
-    if (prevEnd !== null && curEnd === null && prevEnd <= nowSec + graceSeconds) {
+    // 2.13.3 honesty guard: an unobserved selection is not evidence that
+    // its timers finished. Suppress the transition (the engine also keeps
+    // the last known value forward, so the genuine transition still fires
+    // once the selection is observable again).
+    const unobserved = rule.observedKey !== undefined && current[rule.observedKey] === false;
+    if (!unobserved && prevEnd !== null && curEnd === null && prevEnd <= nowSec + graceSeconds) {
       const meta = notificationType(rule.type);
       const stable = occurrences?.[rule.key];
       const identity = typeof stable === "number" && Number.isFinite(stable) ? stable : prevEnd;
+      // Central composition (notification-compose.ts): identical copy on
+      // every delivery path. The actual landing names its destination
+      // when the previous observation recorded one.
+      const destination = rule.type === "travel_landed"
+        ? normalizeTravelDestination(previous?.travelDestination ?? current.travelDestination)
+        : null;
+      const copy = rule.type === "travel_landed"
+        ? composeTravelLanded(destination)
+        : (composeNotification(rule.type) ?? { title: rule.label, body: rule.readyLabel });
       events.push({
         type: rule.type,
         urgency: meta?.urgency ?? "time_sensitive",
-        title: rule.label,
-        body: rule.readyLabel,
+        title: copy.title,
+        body: copy.body,
         eventKey: `${rule.key}:ended:${identity}`,
         clickPath: rule.clickPath ?? meta?.clickPath ?? "/today",
+        endedAt: prevEnd,
+        destination,
       });
     }
     if (curEnd !== null && curEnd > nowSec) {
@@ -1137,16 +1191,20 @@ export function travelLandingPreAlert(
   const fireAt = landsAt - preMinutes * 60;
   if (nowSec < fireAt) return null;
   const meta = notificationType("travel_landing_soon");
+  const dest = normalizeTravelDestination(current.travelDestination);
+  const where = dest === null ? "" : ` in ${dest}`;
   return {
     type: "travel_landing_soon",
     urgency: meta?.urgency ?? "time_sensitive",
     title: "Landing soon",
     body:
       preMinutes >= 1
-        ? `Your flight lands in about ${preMinutes} minute${preMinutes === 1 ? "" : "s"}.`
-        : "Your flight is about to land.",
+        ? `Your flight lands${where} in about ${preMinutes} minute${preMinutes === 1 ? "" : "s"}.`
+        : `Your flight is about to land${where}.`,
     eventKey: `travelLandsAt:pre:${landsAt}:${preMinutes}`,
     clickPath: meta?.clickPath ?? "/today",
+    endedAt: landsAt,
+    destination: dest,
   };
 }
 

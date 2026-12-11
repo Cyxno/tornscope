@@ -530,6 +530,20 @@ export interface AlertTimerState {
   bankMaturesAt?: number | null;
   energyFullAt?: number | null;
   nerveFullAt?: number | null;
+  /**
+   * 2.13.3: selection-presence + destination metadata mirroring
+   * LiveTimerState (the alerts engine consumes the same fetchLiveTimers
+   * observation). `false` means "not observable in this response" and
+   * suppresses transitions for that selection — an absent travel/cooldown/
+   * education selection is never evidence the timers finished.
+   */
+  travelObserved?: boolean;
+  travelDestination?: string | null;
+  cooldownsObserved?: boolean;
+  educationObserved?: boolean;
+  bankObserved?: boolean;
+  barsObserved?: boolean;
+  basicObserved?: boolean;
 }
 
 /** Evaluator working state persisted on AlertRule.lastState (Json). Only the
@@ -588,7 +602,7 @@ export interface AlertTimerEvent {
   label: string;
 }
 
-const COOLDOWN_KIND_TO_KEY: Record<CooldownKind, keyof AlertTimerState> = {
+const COOLDOWN_KIND_TO_KEY: Record<CooldownKind, "cooldownDrugEndsAt" | "cooldownBoosterEndsAt" | "cooldownMedicalEndsAt"> = {
   drug: "cooldownDrugEndsAt",
   booster: "cooldownBoosterEndsAt",
   medical: "cooldownMedicalEndsAt",
@@ -629,13 +643,26 @@ export function diffAlertTimers(
   if (nowSec - previous.observedAt > maxGapSeconds) return [];
   const events: AlertTimerEvent[] = [];
   for (const kind of kinds) {
-    const key = kind === "cooldown_drug" || kind === "cooldown_booster" || kind === "cooldown_medical"
+    const key: "cooldownDrugEndsAt" | "cooldownBoosterEndsAt" | "cooldownMedicalEndsAt" | "travelLandsAt" | "educationEndsAt" | "bankMaturesAt" = kind === "cooldown_drug" || kind === "cooldown_booster" || kind === "cooldown_medical"
       ? COOLDOWN_KIND_TO_KEY[kind.replace("cooldown_", "") as CooldownKind]
       : kind === "travel"
         ? "travelLandsAt"
         : kind === "education"
           ? "educationEndsAt"
           : "bankMaturesAt";
+    // 2.13.3 honesty guard (mirrors the canonical F13 fix): when the
+    // selection was not observable in the current response, a null end
+    // means "unknown", never "finished". The previous observation's flag
+    // is checked too — a baseline captured from an unobserved response
+    // (null ends) cannot be active anyway, but belt and braces is cheap.
+    const observedKey = kind === "travel"
+      ? "travelObserved"
+      : kind === "education"
+        ? "educationObserved"
+        : kind === "bank"
+          ? "bankObserved"
+          : "cooldownsObserved";
+    if (current[observedKey] === false || previous.timers[observedKey] === false) continue;
     const prevEnd = previous.timers[key] ?? null;
     if (prevEnd === null || prevEnd <= previous.observedAt) continue; // not active at previous observation
     const curEnd = current[key] ?? null;

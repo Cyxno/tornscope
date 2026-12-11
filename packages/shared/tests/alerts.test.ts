@@ -158,6 +158,24 @@ describe("diffAlertTimers", () => {
     expect(events[0]!.endSec).toBe(NOW - 30);
   });
 
+  // 2.13.3 (P1-1): an unobserved selection must never fabricate a landing /
+  // completion / maturity — the canonical engine had this guard (F13), the
+  // alert engine did not, so a partial /user response pushed false alerts.
+  it("suppresses travel/education/bank/cooldown transitions when the selection was unobserved", () => {
+    const travelPrev = {
+      observedAt: NOW - 120,
+      timers: { travelLandsAt: NOW - 30, educationEndsAt: NOW - 40, bankMaturesAt: NOW - 50, cooldownDrugEndsAt: NOW - 60 } as AlertTimerState,
+    };
+    const partial: AlertTimerState = {
+      travelLandsAt: null, educationEndsAt: null, bankMaturesAt: null, cooldownDrugEndsAt: null,
+      travelObserved: false, educationObserved: false, bankObserved: false, cooldownsObserved: false,
+    };
+    expect(diffAlertTimers(travelPrev, partial, NOW, ["travel", "education", "bank", "cooldown_drug"])).toEqual([]);
+    // …and fires normally once the selection is observable again.
+    const observedNow: AlertTimerState = { travelLandsAt: null, travelObserved: true };
+    expect(diffAlertTimers(travelPrev, observedNow, NOW, ["travel"]).map((e) => e.kind)).toEqual(["travel"]);
+  });
+
   it("keeps a timer that became active and expired between observations silent (never observed active)", () => {
     // prev observation saw ready (null), current also ready → nothing.
     const readyPrev = { observedAt: NOW - 120, timers: { cooldownDrugEndsAt: null } as AlertTimerState };
