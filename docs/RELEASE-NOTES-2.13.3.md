@@ -43,9 +43,32 @@ severity order:
 | P1-4 | Provider TTL (3600s) vastly exceeded usefulness windows (T-2 ≈ 2 min); the service worker displayed anything received | Fixed — TTL clamped to remaining usefulness (`pushOptionsForExpiry`); SW drops expired pushes |
 | P1-5 | The alert→push bridge ignored alert-rule quiet hours (push fired inside quiet windows while Discord correctly waited) | Fixed — deferred rows hold the bridge cursor until their window ends |
 | P1-6 | A due persisted travel deadline was silently dropped if the Torn fetch failed at the due instant (next good fetch found it expired) | Fixed — still-valid persisted deadlines fire on fetch failure |
-| P1-7 | Same fact can push twice when *both* the canonical toggle and a Proactive Alert rule are enabled (distinct engines/keys, both default-on) | Documented (§4) — elections are user-configured on both surfaces; no behavior change |
+| P1-7 | Same fact pushed twice when *both* the canonical toggle and a Proactive Alert rule were enabled (distinct engines/keys, both default-on) | Fixed (final audit) — shared event-level dedupe at the alert→push bridge (below) |
 | P1-8 | Goal achievement flipped goal status while its toggle was off; only active goals are queried later, so opting in afterwards could never notify | Fixed — status flip is gated on the toggle |
 | P1-9 | `ingest()` catch-all returned `"duplicate"` for *any* DB error, masking outages as dedupe | Fixed — only P2002 is a duplicate; other errors propagate |
+
+**Cross-engine dedupe (final pre-release audit).** The canonical engine
+and the Proactive Alerts engine could both push the same fact (cooldowns,
+landing, bank maturity, education, goal milestones, sync incidents) when
+both were enabled. The alert→push bridge now applies a shared event-level
+dedupe (`alertCanonicalCounterpart` in
+`packages/shared/src/notifications.ts`): for same-fact families it checks
+for a delivered/deferred canonical ledger row for that fact (timer/sync
+families by fact time within ±15 min — both engines reconstruct the same
+end from independent fetches, drifting by seconds; goal milestones by
+exact canonical dedupe identity) and skips the second push. Independent
+preferences are preserved exactly: suppression requires a canonical row,
+which only exists when the canonical toggle was on (toggle-off creates
+none, so the alert pushes; canonical capability/stale drops likewise leave
+the alert path intact). Triggers measuring genuinely different moments
+(OC almost-ready vs ready, bank-soon vs matured, bar-capped vs bar-full)
+deliberately do not map. The alert's in-app inbox row and channel
+deliveries are unaffected — only the duplicate *push* is suppressed, and
+the suppression is counted in notification diagnostics. A related
+hardening: unobserved selections now carry their last known timer ends
+forward as the persisted baseline (all selections, not just travel), so a
+transition completing during a partial API response fires exactly once on
+the next observed tick instead of being lost.
 
 Wording harmonization (one central composition in
 `packages/shared/src/notification-compose.ts`): bank maturity ("Your bank
@@ -154,18 +177,19 @@ overflows, with bar numbers still never truncated (`shrink-0` retained).
 
 ## 3. Validation performed
 
-- Full Vitest suite on the final tree: **2083 passed, 378 skipped, 0 failed**
-  (150 files passed, 43 skipped of 193), including new regression coverage:
+- Full Vitest suite on the final tree: **2089 passed, 380 skipped, 0 failed**
+  (151 files passed, 43 skipped of 194), including new regression coverage:
   destination-aware travel copy + sanitization fallbacks, v2 live-fetch
   fields for every selection, unobserved-selection guards (canonical +
   alert), scheduler destination persistence and due-on-fetch-failure,
   push-expiry TTL clamping, goals-producer toggle gating and OC wording,
   Live-first routing contract, hotbar wrap contract, and PWA icon
   dimensions/colors. (2.13.2 baseline: 2055 passed / 376 skipped.)
-- DB-backed suites (378 skipped locally): this environment has no
+- DB-backed suites (380 skipped locally): this environment has no
   PostgreSQL/Docker and no `TEST_DATABASE_URL`, so DB suites — including
-  the two new DB-backed tests (timeline-repeat dedupe, bridge deferred
-  quiet-hours) — did **not** run locally and require the hosted CI run.
+  the new DB-backed tests (timeline-repeat dedupe, bridge deferred
+  quiet-hours, cross-engine push dedupe, unobserved-selection
+  carry-forward) — did **not** run locally and require the hosted CI run.
   They are written against the existing DB harness patterns.
 - `pnpm lint`: 0 errors (49 pre-existing warnings in untouched files;
   none introduced). `pnpm typecheck` (`tsc -b`): clean. `pnpm check:web`
@@ -191,12 +215,20 @@ overflows, with bar numbers still never truncated (`shrink-0` retained).
 
 ## 4. Known exceptions
 
-- Canonical-vs-alert duplicates: a fact covered by both a canonical
-  notification toggle and a user-created Proactive Alert rule (both
-  default-on for several triggers) can still push twice with identical
-  copy — the two engines are independently user-configurable, and
-  suppressing one by default would silently disable the other's rules.
-  Documented behavior; dedupe within each engine is exact.
+- Cross-engine pushes for the same fact are deduped at the push bridge
+  (above); the alert's in-app inbox entry and any Discord/channel
+  deliveries from the alerts engine still occur (those are the rule
+  engine's own configured surfaces, not duplicate pushes).
+- Historic wording investigation ("Landing from TornScope in X minutes"):
+  that exact string exists in **no** tagged release, branch or clone
+  (pickaxe-verified across all refs and the prototype checkouts), and the
+  service worker has always passed payload titles through verbatim. The
+  received notification was the destination-less title "Landing in
+  N minutes" rendered under the OS/browser's TornScope app attribution —
+  reading as landing "from" the app because no destination was named.
+  The destination-aware copy in §1.2 removes the ambiguity; the bounded
+  push TTL + service-worker expiry drop also close the secondary legacy
+  path (pre-2.10.1 pushes carried the provider's 4-week default TTL).
 - `.github/social-preview.png` still shows 2.13.2 screenshots and its
   "TORNSCOPE 2.13.2" caption; it is a GitHub repository-settings asset (no
   code references). Refresh manually after release if desired.

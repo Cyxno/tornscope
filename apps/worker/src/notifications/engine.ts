@@ -15,6 +15,7 @@ import {
   pushDeliveryOptions,
   pushOptionsForExpiry,
   normalizeTornTimestamp,
+  alertCanonicalCounterpart,
   travelLandingPreAlert,
   composeTravelWarning,
   composeNotification,
@@ -863,13 +864,37 @@ export async function evaluateTimerAndDeadlines(
   // ---- 2. Timer transitions (the loop that 2.0.5 deleted) ----------------
   if (current !== null) {
     const previous = (state?.previousState ?? null) as LiveTimerState | null;
-    // F13 fix: when the travel selection was NOT observable in this response,
-    // `travelLandsAt: null` means "unknown", not "landed". Diff against the
-    // last KNOWN travel value and drop any landing transition the diff would
-    // otherwise fabricate. Other timer transitions are unaffected.
-    const diffCurrent: LiveTimerState = travelUsable
-      ? current
-      : { ...current, travelLandsAt: previous?.travelLandsAt ?? null };
+    // F13 fix (travel), generalized in the 2.13.3 final audit: when a
+    // selection was NOT observable in this response, its null ends mean
+    // "unknown", not "finished". Carry the last known values forward for
+    // EVERY unobserved selection — diffing against nulls would fabricate
+    // transitions today, and persisting nulls as the baseline would lose
+    // a genuine transition that completes during the unobserved window.
+    // The diff's own observed-guards suppress anything this tick; the
+    // carried baseline lets the real transition fire on the next
+    // observed tick.
+    const diffCurrent: LiveTimerState = { ...current };
+    if (previous !== null) {
+      if (current.travelObserved === false) {
+        diffCurrent.travelLandsAt = previous.travelLandsAt ?? null;
+        diffCurrent.travelDestination = previous.travelDestination ?? null;
+      }
+      if (current.cooldownsObserved === false) {
+        diffCurrent.cooldownDrugEndsAt = previous.cooldownDrugEndsAt ?? null;
+        diffCurrent.cooldownMedicalEndsAt = previous.cooldownMedicalEndsAt ?? null;
+        diffCurrent.cooldownBoosterEndsAt = previous.cooldownBoosterEndsAt ?? null;
+      }
+      if (current.educationObserved === false) diffCurrent.educationEndsAt = previous.educationEndsAt ?? null;
+      if (current.bankObserved === false) diffCurrent.bankMaturesAt = previous.bankMaturesAt ?? null;
+      if (current.barsObserved === false) {
+        diffCurrent.nerveFullAt = previous.nerveFullAt ?? null;
+        diffCurrent.energyFullAt = previous.energyFullAt ?? null;
+      }
+      if (current.basicObserved === false) {
+        diffCurrent.hospitalizedUntil = previous.hospitalizedUntil ?? null;
+        diffCurrent.jailedUntil = previous.jailedUntil ?? null;
+      }
+    }
     const { events: rawEvents, nextEligibleAt } = diffTimerTransitions(previous, diffCurrent, nowSec, TIMER_GRACE_SECONDS, occurrences);
     // F13: drop a fabricated landing when travel was not observable.
     const events = travelUsable ? rawEvents : rawEvents.filter((e) => e.type !== "travel_landed");
@@ -921,10 +946,11 @@ export async function evaluateTimerAndDeadlines(
     await db.notificationState.update({
       where: { userId },
       data: {
-        // F13: never persist an UNOBSERVED travel value as `null` — it would
-        // look like a landing on the next full observation. Carry the last
-        // known travel state forward instead.
-        previousState: (travelUsable ? current : diffCurrent) as never,
+        // F13 (generalized 2.13.3): never persist an UNOBSERVED selection's
+        // nulls as the baseline — carry last known ends forward (see
+        // diffCurrent construction), so a transition completing during a
+        // partial-response window still fires on the next observed tick.
+        previousState: diffCurrent as never,
         nextEligibleAt: new Date(wakeAt * 1000),
         systemState: {
           ...(freshSystemState as Record<string, unknown>),
@@ -1156,6 +1182,34 @@ export async function evaluateAlertDeliveriesForPush(userId: string, ctx: Ingest
       // wedge the cursor behind a deferred row forever.
       processedThroughSec = Math.floor(row.createdAt.getTime() / 1000);
       continue;
+    }
+    // 2.13.3 final audit — shared cross-engine dedupe: if the canonical
+    // engine already delivered (or quiet-deferred) this same fact, skip
+    // the second push. A canonical ledger row only exists when the user
+    // had that toggle ON (toggle-off creates no row), so independent
+    // preferences are preserved exactly: canonical-off ⇒ alert pushes;
+    // canonical-on ⇒ one push total. The alert's inbox row and channel
+    // deliveries already happened in the alerts engine and are untouched.
+    const counterpart = alertCanonicalCounterpart(row.triggerType, row.payload);
+    if (counterpart !== null) {
+      const factSec = Math.floor(row.occurredAt.getTime() / 1000);
+      const canonicalHit = counterpart.dedupeKey
+        ? await db.notificationEvent.findFirst({
+            where: { userId, type: counterpart.type, dedupeKey: counterpart.dedupeKey, status: { in: ["delivered", "pending", "deferred"] } },
+            select: { id: true },
+          })
+        : await db.notificationEvent.findFirst({
+            where: {
+              userId, type: counterpart.type, status: { in: ["delivered", "pending", "deferred"] },
+              occurredAt: { gte: new Date((factSec - counterpart.windowSeconds) * 1000), lte: new Date((factSec + counterpart.windowSeconds) * 1000) },
+            },
+            select: { id: true },
+          });
+      if (canonicalHit !== null) {
+        await bumpDiagnostics(userId, { suppressed: 1 });
+        processedThroughSec = Math.floor(row.createdAt.getTime() / 1000);
+        continue;
+      }
     }
     const composed = perKind !== null ? composeNotification(type.replace("alert_cooldown_ready_", "") + "_cooldown") : null;
     await ingest(userId, {

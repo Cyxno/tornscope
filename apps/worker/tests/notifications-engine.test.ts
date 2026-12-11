@@ -940,6 +940,75 @@ suite("2.10.0 proactive alerts → Web Push", () => {
     expect(webpushMock.state.calls.length).toBe(1);
   });
 
+  // 2.13.3 final audit — shared cross-engine dedupe: when the canonical
+  // engine already delivered the same fact, the alert bridge must not
+  // push it again; when it has not (toggle off ⇒ no canonical row, other
+  // kind, or a far-away fact time), the alert push proceeds untouched.
+  it("canonical-delivered facts suppress the duplicate alert push; independent facts still push", async () => {
+    const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
+    const mkAlert = async (userId: string, key: string): Promise<void> => {
+      const rule = await db.alertRule.upsert({
+        where: { userId_triggerType: { userId, triggerType: "cooldown_ready" } },
+        create: { userId, triggerType: "cooldown_ready" },
+        update: {},
+      });
+      await db.alertDelivery.create({
+        data: {
+          userId, ruleId: rule.id, triggerType: "cooldown_ready", dedupeKey: key,
+          occurredAt: new Date(nowSec * 1000), title: "Drug cooldown ready",
+          message: "Your drug cooldown has finished. You can use drugs again.",
+          payload: { cooldownKind: "drug" }, status: "sent",
+        },
+      });
+    };
+    const mkCanonical = async (userId: string, type: string, occurredAtSec: number): Promise<void> => {
+      await db.notificationEvent.create({
+        data: {
+          userId, type, dedupeKey: `test-canonical:${type}:${occurredAtSec}`,
+          occurredAt: new Date(occurredAtSec * 1000), title: "canonical", body: "canonical",
+          status: "delivered",
+        },
+      });
+    };
+
+    // A: canonical drug_cooldown delivered 30s before the alert fact → suppressed.
+    const a = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true, drug_cooldown: true } });
+    await seedAlertPushCursor(a, nowSec - 10);
+    await mkCanonical(a, "drug_cooldown", nowSec - 30);
+    await mkAlert(a, "xengine:a:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(a, await ctxFor(a));
+    expect(await db.notificationEvent.count({ where: { userId: a, type: "alert_cooldown_ready_drug" } })).toBe(0);
+    expect(webpushMock.state.calls.length).toBe(0);
+
+    // B: no canonical row (toggle was off) → alert pushes (preferences preserved).
+    const b = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true, drug_cooldown: false } });
+    await seedAlertPushCursor(b, nowSec - 10);
+    await mkAlert(b, "xengine:b:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(b, await ctxFor(b));
+    expect(await db.notificationEvent.count({ where: { userId: b, type: "alert_cooldown_ready_drug" } })).toBe(1);
+    expect(webpushMock.state.calls.length).toBe(1);
+
+    // C: canonical delivered a DIFFERENT kind (medical) → drug alert still pushes.
+    const c = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true } });
+    await seedAlertPushCursor(c, nowSec - 10);
+    await mkCanonical(c, "medical_cooldown", nowSec - 30);
+    await mkAlert(c, "xengine:c:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(c, await ctxFor(c));
+    expect(await db.notificationEvent.count({ where: { userId: c, type: "alert_cooldown_ready_drug" } })).toBe(1);
+
+    // D: canonical fact far outside the window (2h ago) → alert pushes.
+    const d = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready_drug: true } });
+    await seedAlertPushCursor(d, nowSec - 10);
+    await mkCanonical(d, "drug_cooldown", nowSec - 7200);
+    await mkAlert(d, "xengine:d:1");
+    webpushMock.state.calls.length = 0;
+    await evaluateAlertDeliveriesForPush(d, await ctxFor(d));
+    expect(await db.notificationEvent.count({ where: { userId: d, type: "alert_cooldown_ready_drug" } })).toBe(1);
+  });
+
   it("first run after 2.10.1 seeds the cursor at now() and replays NO history (no deploy spam)", async () => {
     const { evaluateAlertDeliveriesForPush } = await import("../src/notifications/engine.js");
     const userId = await makeProfile({ devices: 1, toggles: { alert_cooldown_ready: true } });

@@ -321,3 +321,33 @@ suite("evaluateTimerAndDeadlines — API failure fabricates nothing", () => {
     expect(after.pending).toHaveLength(1);
   });
 });
+
+suite("evaluateTimerAndDeadlines — unobserved selection carry-forward (2.13.3 final audit)", () => {
+  it("a cooldown ending during a partial response fires exactly once on the next observed tick", async () => {
+    const userId = await makeProfile();
+    const END = NOW + 300;
+    let phase: LiveTimerState = { cooldownDrugEndsAt: END, cooldownsObserved: true };
+    const fetcher = async (): Promise<LiveTimerState | null> => phase;
+
+    // Tick 1: cooldown active.
+    await evaluateTimerAndDeadlines(userId, ctxFor(userId), await stateOf(userId), { nowSec: NOW, fetcher });
+    expect(await db.notificationEvent.count({ where: { userId } })).toBe(0);
+
+    // Tick 2: partial response — cooldowns unobserved, end reads null.
+    // Nothing may fire, and the active baseline must be CARRIED forward.
+    phase = { cooldownDrugEndsAt: null, cooldownsObserved: false };
+    await evaluateTimerAndDeadlines(userId, ctxFor(userId), await stateOf(userId), { nowSec: NOW + 360, fetcher });
+    expect(await db.notificationEvent.count({ where: { userId } })).toBe(0);
+    const carried = (await db.notificationState.findUnique({ where: { userId }, select: { previousState: true } }))?.previousState as { cooldownDrugEndsAt?: number | null } | null;
+    expect(carried?.cooldownDrugEndsAt).toBe(END);
+
+    // Tick 3: selection observable again, cooldown ready → exactly one event,
+    // stamped with the TRUE fact time (the carried end), not tick-3 time.
+    phase = { cooldownDrugEndsAt: null, cooldownsObserved: true };
+    await evaluateTimerAndDeadlines(userId, ctxFor(userId), await stateOf(userId), { nowSec: NOW + 1000, fetcher });
+    const events = await db.notificationEvent.findMany({ where: { userId, type: "drug_cooldown" } });
+    expect(events).toHaveLength(1);
+    expect(Math.floor(events[0]!.occurredAt.getTime() / 1000)).toBe(END);
+    expect(events[0]!.body).toContain("drug cooldown has finished");
+  });
+});

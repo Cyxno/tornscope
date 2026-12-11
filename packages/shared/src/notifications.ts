@@ -488,6 +488,76 @@ export const TEST_PUSH_OPTIONS: PushDeliveryOptions = {
  * TTL 0 and is never retained for later delivery. Without a deadline the
  * registry policy applies unchanged.
  */
+/* -------------------------------------------------------------------------- */
+/* Cross-engine duplicate suppression (2.13.3 final audit)                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Several facts have BOTH a canonical notification type and a Proactive
+ * Alert trigger (cooldowns, landing, bank, education, goal milestones,
+ * sync incidents). Both engines default-on meant the same fact could push
+ * twice — once per engine — with identical copy. The alert→push bridge
+ * now suppresses its push when the canonical engine already delivered
+ * (or deferred) the same fact, while preserving independent preferences:
+ * suppression only triggers when a canonical ledger row EXISTS, which
+ * requires the canonical toggle to have been ON at fact time (toggle-off
+ * ingests create no row, so the alert push proceeds untouched; likewise
+ * canonical capability/stale drops create no delivered row, leaving the
+ * alert as the user's remaining path). The alert's own in-app inbox row
+ * and channel deliveries are unaffected — this only prevents the second
+ * *push* for one fact.
+ *
+ * Timer-family counterparts match on fact time within this window: both
+ * engines reconstruct the same timer end from independent live fetches,
+ * so their fact timestamps can drift by fetch latency (seconds), never by
+ * minutes; 15 min is generous headroom that still cannot swallow a
+ * genuinely distinct next episode (cooldowns/bank/education/flights all
+ * run far longer). Goal milestones match on their exact canonical dedupe
+ * identity instead (goal id + percentage from the alert payload).
+ * Families whose alert and canonical triggers measure *different*
+ * moments (OC almost-ready vs ready, bank-maturity-soon vs matured,
+ * bar-capped duration vs bar-full crossing) deliberately do NOT map:
+ * their thresholds are independently configured facts, not duplicates.
+ */
+export const ALERT_CANONICAL_WINDOW_SECONDS = 900;
+
+export interface AlertCanonicalCounterpart {
+  /** Canonical NotificationEvent type for the same fact. */
+  type: string;
+  /** Fact-time tolerance window (epoch sec) for timer/sync families. */
+  windowSeconds: number;
+  /** Exact canonical dedupeKey when identity is precise (goal milestones). */
+  dedupeKey?: string;
+}
+
+export function alertCanonicalCounterpart(triggerType: string, payload: unknown): AlertCanonicalCounterpart | null {
+  const p = (payload ?? {}) as { cooldownKind?: unknown; goalId?: unknown; fraction?: unknown };
+  switch (triggerType) {
+    case "cooldown_ready": {
+      const kind = p.cooldownKind;
+      if (kind !== "drug" && kind !== "medical" && kind !== "booster") return null; // legacy rows: kind unknown, never guess
+      return { type: `${kind}_cooldown`, windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    }
+    case "travel_landed":
+      return { type: "travel_landed", windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    case "bank_matured":
+      return { type: "bank_matured", windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    case "education_done":
+      return { type: "education_complete", windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    case "sync_failure":
+      return { type: "sync_degraded", windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    case "sync_recovery":
+      return { type: "sync_recovered", windowSeconds: ALERT_CANONICAL_WINDOW_SECONDS };
+    case "goal_milestone": {
+      if (typeof p.goalId !== "string" || p.goalId === "" || typeof p.fraction !== "number" || !Number.isFinite(p.fraction)) return null;
+      const pct = Math.round(p.fraction * 100);
+      return { type: "goal_milestone", windowSeconds: 0, dedupeKey: `goal:milestone:${p.goalId}:${pct}` };
+    }
+    default:
+      return null;
+  }
+}
+
 export function pushOptionsForExpiry(typeId: string, expiresAtSec: number | null | undefined, nowSec: number): PushDeliveryOptions {
   const base = pushDeliveryOptions(typeId);
   if (expiresAtSec === null || expiresAtSec === undefined || !Number.isFinite(expiresAtSec)) return base;
@@ -1158,6 +1228,11 @@ export function trackTimerOccurrences(
 ): Record<string, number> {
   const next: Record<string, number> = { ...(previous ?? {}) };
   for (const rule of TIMER_RULES) {
+    // 2.13.3 final audit: an unobserved selection carries no evidence the
+    // episode closed — keep its stable occurrence id instead of deleting
+    // it (deleting would mint a fresh identity when the selection returns,
+    // risking a second transition identity for one episode).
+    if (rule.observedKey !== undefined && current[rule.observedKey] === false) continue;
     const end = current[rule.key] ?? null;
     const active = typeof end === "number" && end > nowSec;
     if (active) {
