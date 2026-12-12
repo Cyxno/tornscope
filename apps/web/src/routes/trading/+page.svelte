@@ -32,6 +32,7 @@
   import {
     TX_TYPE_LABELS,
     availabilityLabel,
+    localInputToUnix,
     moneyInputValue,
     parseItemId,
     parseTradingTab,
@@ -73,6 +74,8 @@
   let deleteTx = $state<TradingTransactionView | null>(null);
   let txTypeFilter = $state("");
   let txItemFilter = $state<TradingCatalogItem | null>(null);
+  let txFromDate = $state("");
+  let txToDate = $state("");
 
   // Watchlist add/edit state.
   let watchPick = $state<TradingCatalogItem | null>(null);
@@ -147,7 +150,13 @@
         endpoints.tradingOverview(),
         endpoints.tradingWatchlist(),
         endpoints.tradingPortfolio(),
-        endpoints.tradingTransactions({ limit: 100, type: txTypeFilter || undefined, itemId: txItemFilter?.itemId }),
+        endpoints.tradingTransactions({
+          limit: 100,
+          type: txTypeFilter || undefined,
+          itemId: txItemFilter?.itemId,
+          from: txFromDate ? localInputToUnix(`${txFromDate}T00:00`) ?? undefined : undefined,
+          to: txToDate ? (localInputToUnix(`${txToDate}T00:00`) ?? 0) + 86_399 : undefined,
+        }),
       ]);
       if (seq !== loadSeq) return;
       overview = ov;
@@ -588,6 +597,8 @@
               {#each Object.entries(TX_TYPE_LABELS) as [value, label] (value)}<option {value}>{label}</option>{/each}
             </select>
             <ItemPicker label="Item filter" value={txItemFilter} onchange={(v) => { txItemFilter = v; void loadAll(); }} placeholder="All items…" />
+            <input class="input" type="date" bind:value={txFromDate} onchange={() => void loadAll()} aria-label="Transactions from date" />
+            <input class="input" type="date" bind:value={txToDate} onchange={() => void loadAll()} aria-label="Transactions to date" />
             <button class="btn btn-sm btn-accent" onclick={() => { editingTx = null; showTxForm = true; }}>Add transaction</button>
           </div>
         {/snippet}
