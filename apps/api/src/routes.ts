@@ -42,6 +42,34 @@ import { deleteEmptyProfile } from "@tornscope/database";
 import { getSyncStatus, getSyncHealth, requestManualSync, retryFailedSyncs, retrySyncNow, restartBackfill } from "./services/syncStatus.js";
 import { listGoals, createGoal, updateGoal, deleteGoal } from "./services/goals.js";
 import {
+  searchTradingCatalog,
+  getTradingOverview,
+  listWatchlist,
+  createWatchlistItem,
+  updateWatchlistItem,
+  deleteWatchlistItem,
+  listPriceTargets,
+  createPriceTarget,
+  updatePriceTarget,
+  deletePriceTarget,
+  listPortfolio,
+  updatePositionNote,
+  listTransactions,
+  createTransaction,
+  updateTransaction,
+  deleteTransaction,
+  getItemIntelligence,
+} from "./services/trading.js";
+import {
+  TradingTransactionCreateInputSchema,
+  TradingTransactionTypeSchema,
+  TradingWatchlistCreateInputSchema,
+  TradingWatchlistUpdateInputSchema,
+  TradingPriceTargetCreateInputSchema,
+  TradingPriceTargetUpdateInputSchema,
+  TradingPositionUpdateInputSchema,
+} from "@tornscope/shared";
+import {
   listAlertRules,
   createAlertRule,
   updateAlertRule,
@@ -547,6 +575,127 @@ export function registerRoutes(app: FastifyInstance): void {
     const params = z.object({ id: z.string().min(1).max(64) }).safeParse(req.params);
     if (!params.success) throw errors.validation(params.error.flatten());
     return deleteGoal(currentUser(req).id, params.data.id);
+  });
+
+  /* --------------------- 2.14.0: Trading Foundation ---------------------- */
+
+  // All trading routes scope to the session profile; writes are rate-limited
+  // like goals. Money math lives server-side (analytics replay) — clients
+  // only send intended transactions and render the computed figures.
+  const tradingWrite = (req: FastifyRequest) => {
+    const limit = checkRateLimit("trading-write", currentUser(req).id, 60, 10 * 60_000);
+    if (!limit.ok) throw errors.rateLimited("Too many trading changes — try again later.", limit.retryAfterSeconds);
+  };
+  const idParam = z.object({ id: z.string().min(1).max(64) });
+  const itemIdParam = z.object({ itemId: z.coerce.number().int().positive().max(2_147_483_647) });
+
+  app.get("/api/trading/overview", async (req) => getTradingOverview(currentUser(req).id));
+
+  app.get("/api/trading/catalog", async (req) => {
+    const query = z
+      .object({ q: z.string().max(80).optional(), limit: z.coerce.number().int().min(1).max(50).optional() })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return searchTradingCatalog(currentUser(req).id, query.data.q ?? "", query.data.limit ?? 20);
+  });
+
+  app.get("/api/trading/watchlist", async (req) => listWatchlist(currentUser(req).id));
+  app.post("/api/trading/watchlist", async (req) => {
+    tradingWrite(req);
+    const body = TradingWatchlistCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return createWatchlistItem(currentUser(req).id, body.data);
+  });
+  app.patch("/api/trading/watchlist/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const body = TradingWatchlistUpdateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return updateWatchlistItem(currentUser(req).id, params.data.id, body.data);
+  });
+  app.delete("/api/trading/watchlist/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return deleteWatchlistItem(currentUser(req).id, params.data.id);
+  });
+
+  app.get("/api/trading/targets", async (req) => {
+    const query = z.object({ itemId: z.coerce.number().int().positive().max(2_147_483_647).optional() }).safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return listPriceTargets(currentUser(req).id, query.data.itemId);
+  });
+  app.post("/api/trading/targets", async (req) => {
+    tradingWrite(req);
+    const body = TradingPriceTargetCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return createPriceTarget(currentUser(req).id, body.data);
+  });
+  app.patch("/api/trading/targets/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const body = TradingPriceTargetUpdateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return updatePriceTarget(currentUser(req).id, params.data.id, body.data);
+  });
+  app.delete("/api/trading/targets/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return deletePriceTarget(currentUser(req).id, params.data.id);
+  });
+
+  app.get("/api/trading/portfolio", async (req) => listPortfolio(currentUser(req).id));
+  app.patch("/api/trading/portfolio/:itemId", async (req) => {
+    tradingWrite(req);
+    const params = itemIdParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const body = TradingPositionUpdateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return updatePositionNote(currentUser(req).id, params.data.itemId, body.data.note ?? null);
+  });
+
+  app.get("/api/trading/transactions", async (req) => {
+    const query = z
+      .object({
+        itemId: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+        type: TradingTransactionTypeSchema.optional(),
+        from: z.coerce.number().int().positive().optional(),
+        to: z.coerce.number().int().positive().optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+        cursor: z.string().max(256).optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return listTransactions(currentUser(req).id, { ...query.data, limit: query.data.limit ?? 50 });
+  });
+  app.post("/api/trading/transactions", async (req) => {
+    tradingWrite(req);
+    const body = TradingTransactionCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return createTransaction(currentUser(req).id, body.data);
+  });
+  app.patch("/api/trading/transactions/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const body = TradingTransactionCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return updateTransaction(currentUser(req).id, params.data.id, body.data);
+  });
+  app.delete("/api/trading/transactions/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return deleteTransaction(currentUser(req).id, params.data.id);
+  });
+
+  app.get("/api/trading/items/:itemId", async (req) => {
+    const params = itemIdParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return getItemIntelligence(currentUser(req).id, params.data.itemId);
   });
 
   // Casino Analytics (2.4.0): retrospective P/L over normalized casino
