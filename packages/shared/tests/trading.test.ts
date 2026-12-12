@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  TradingPriceHistoryRangeSchema,
   TradingTransactionCreateInputSchema,
   TradingWatchlistCreateInputSchema,
 } from "../src/trading.js";
@@ -56,5 +57,16 @@ describe("TradingWatchlistCreateInputSchema", () => {
   it("accepts planning prices and rejects unknown fields", () => {
     expect(TradingWatchlistCreateInputSchema.safeParse({ itemId: 42, desiredBuyPrice: 100 }).success).toBe(true);
     expect(TradingWatchlistCreateInputSchema.safeParse({ itemId: 42, userId: "x" }).success).toBe(false);
+  });
+});
+
+describe("TradingPriceHistoryRangeSchema (2.14.1)", () => {
+  it("accepts the five documented windows only", () => {
+    for (const range of ["24h", "7d", "30d", "90d", "all"]) {
+      expect(TradingPriceHistoryRangeSchema.safeParse(range).success).toBe(true);
+    }
+    for (const bad of ["1y", "week", "", "ALL", 30, null]) {
+      expect(TradingPriceHistoryRangeSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });

@@ -30,8 +30,19 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.14.0",
+    version: "2.14.1",
     current: true,
+    summary:
+      "Market Intelligence — the second release of the Trading Series. Item Intelligence gains real price history: TornScope records a daily observation of Torn's reported market price for every catalog item (collected inside the existing catalog sync — no extra Torn API calls), and charts it over 24h / 7d / 30d / 90d / all with minimum, maximum, average and change. History builds forward from the first collection and is never reconstructed: days without an observation stay absent, never drawn as $0, and a single observation honestly reports that a change needs at least two. Trading Overview gains watchlist movers once enough observations exist. One additive migration; no new dependencies or environment variables. Deal Finder (2.14.2) builds on this series next.",
+    changes: [
+      { kind: "Added", text: "Price history in Item Intelligence: an ECharts line chart of observed market prices with a period selector (24h, 7d, 30d, 90d, all), last observed price with its age, minimum, maximum, average, absolute and percentage change, and the observation coverage behind every figure. Each point is a day TornScope actually observed Torn's reported market price — the chart never invents, carries forward or zero-fills missing days, and says plainly when a window holds fewer than two observations." },
+      { kind: "Added", text: "Watchlist movers on the Trading Overview: your active watchlist items ranked by their largest absolute observed price movement over the last 7 days, each linked to its Item Intelligence page. Items need at least two observations to appear — on a fresh deployment the panel simply stays empty until collection has gathered history, rather than showing invented movement." },
+      { kind: "Technical", text: "Data collection: one new global table (TornItemPriceSnapshot, migration 20261212150000_market_price_snapshots, 38 total) stores forward-only observations written by the existing catalog sync from the same payload that refreshes item prices — at most one observation per item per UTC day (the first sync of the day wins), positive reported prices only, idempotent under retries and multi-user syncs. Every row carries its source and quality (observed Torn market price): an observation is not a transaction, a listing or a holding, and the series is labelled as such everywhere it appears. No backfill is performed — history starts at first collection. Window statistics (first/last/min/max/average/change) are computed server-side by a pure analytics module and covered by unit, engine-idempotency and DB-backed API tests, including explicit unavailable/incomplete coverage states." },
+    ],
+  },
+  {
+    version: "2.14.0",
+    current: false,
     summary:
       "Trading Foundation — the first release of the Trading Series (all trading work now ships under 2.14.x). A new Trading section turns your item trading into one honest ledger: record buys, sells, adjustments, deposits and withdrawals; every position's cost basis, realized P&L and unrealized valuation is recomputed from that journal server-side, with unknown prices shown as unknown — never as $0 or today's market price. Includes a watchlist with planning prices and alert-ready price targets, plus per-item intelligence. Market-price history (2.14.1), Deal Finder (2.14.2), the browser companion (2.14.3) and Trading Intelligence (2.14.4) follow in this series; none of that is in 2.14.0. One additive database migration; no new dependencies or environment variables.",
     changes: [

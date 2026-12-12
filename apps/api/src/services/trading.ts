@@ -1,16 +1,22 @@
 import {
   buildTradingMarketView,
   evaluatePriceTarget,
+  priceHistoryWindowStart,
   replayItemTransactions,
+  summarizePriceHistory,
   type TradingTxLite,
 } from "@tornscope/analytics";
 import { getPrismaClient, Prisma } from "@tornscope/database";
 import {
   type TradingCatalogItem,
   type TradingItemIntelligence,
+  type TradingItemPriceHistory,
+  type TradingMover,
   type TradingOverview,
   type TradingPortfolioResponse,
   type TradingPositionView,
+  type TradingPriceHistoryRange,
+  type TradingPricePoint,
   type TradingPriceTargetDirection,
   type TradingPriceTargetView,
   type TradingQuantitySource,
@@ -556,12 +562,13 @@ export async function updatePositionNote(userId: string, itemId: number, note: s
 
 export async function getTradingOverview(userId: string): Promise<TradingOverview> {
   const db = getPrismaClient();
-  const [positionsRes, watchCount, targets, recent] = await Promise.all([
+  const [positionsRes, targets, recent, watchRows] = await Promise.all([
     listPortfolio(userId),
-    db.tradingWatchlistItem.count({ where: { userId, active: true } }),
     db.tradingPriceTarget.findMany({ where: { userId, enabled: true }, select: { itemId: true, direction: true, thresholdPrice: true } }),
     db.tradingTransaction.findMany({ where: { userId }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], take: 10 }),
+    db.tradingWatchlistItem.findMany({ where: { userId, active: true }, select: { itemId: true } }),
   ]);
+  const watchCount = watchRows.length;
   const positions = positionsRes.positions;
   const held = positions.filter((p) => p.quantity !== 0);
 
@@ -621,13 +628,14 @@ export async function getTradingOverview(userId: string): Promise<TradingOvervie
     coverage: positionsRes.coverage,
     bestPerformers: withUnrealized.slice(0, 3),
     worstPerformers: [...withUnrealized].reverse().slice(0, 3),
+    watchlistMovers: await loadWatchlistMovers(db, watchRows.map((w) => w.itemId)),
     recentTransactions: recent.map((r) => txToView(r, recentCatalog)),
   };
 }
 
 export async function getItemIntelligence(userId: string, itemId: number): Promise<TradingItemIntelligence> {
   const db = getPrismaClient();
-  const [catRows, posRow, watchRow, targetRows, txRows] = await Promise.all([
+  const [catRows, posRow, watchRow, targetRows, txRows, anySnapshot] = await Promise.all([
     loadCatalog(db, [itemId]),
     db.tradingPosition.findFirst({ where: { userId, itemId } }),
     db.tradingWatchlistItem.findFirst({ where: { userId, itemId } }),
@@ -637,6 +645,9 @@ export async function getItemIntelligence(userId: string, itemId: number): Promi
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
       take: 10,
     }),
+    // Global reference data (not user-scoped): does any collected price
+    // history exist for this item at all? (2.14.1)
+    db.tornItemPriceSnapshot.findFirst({ where: { itemId }, select: { id: true } }),
   ]);
   const cat = catRows.get(itemId);
   const catalog = catRows;
@@ -667,10 +678,114 @@ export async function getItemIntelligence(userId: string, itemId: number): Promi
     type: cat?.type ?? null,
     marketPrice: cat?.marketPrice ?? null,
     priceUpdatedAt: cat?.priceUpdatedAt ?? null,
-    priceHistoryAvailable: false,
+    priceHistoryAvailable: anySnapshot != null,
     position: posRow ? positionToView(posRow, catalog) : null,
     watchlist,
     targets,
     recentTransactions: txRows.map((r) => txToView(r, catalog)),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Market Intelligence (2.14.1): historical price series                        */
+/* -------------------------------------------------------------------------- */
+
+/** Hard payload cap. At the engine's ≤1 observation/day/item cadence this
+ *  is ~2.7 years of daily points; bounded ranges never approach it. */
+const PRICE_HISTORY_POINT_CAP = 1000;
+
+function snapshotToPoint(row: { price: bigint; observedAt: Date }): TradingPricePoint {
+  return { t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) };
+}
+
+/**
+ * Historical observations for one item in a trailing window (or all
+ * collected history). Global reference data like the catalog — the userId
+ * is accepted for signature consistency and future limiting, not scoping:
+ * snapshots contain no user data. Unknown items and items without
+ * observations return an explicit `unavailable` payload, never fabricated
+ * points. Statistics come from the pure analytics summarizer over exactly
+ * the points returned.
+ */
+export async function getItemPriceHistory(
+  userId: string,
+  itemId: number,
+  range: TradingPriceHistoryRange
+): Promise<TradingItemPriceHistory> {
+  void userId;
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const startSec = priceHistoryWindowStart(range, nowSec);
+  const [rowsDesc, lastRow] = await Promise.all([
+    db.tornItemPriceSnapshot.findMany({
+      where: { itemId, ...(startSec != null ? { observedAt: { gte: new Date(startSec * 1000) } } : {}) },
+      orderBy: { observedAt: "desc" },
+      // One extra row detects truncation without a separate count query.
+      take: PRICE_HISTORY_POINT_CAP + 1,
+      select: { price: true, observedAt: true },
+    }),
+    db.tornItemPriceSnapshot.findFirst({
+      where: { itemId },
+      orderBy: { observedAt: "desc" },
+      select: { observedAt: true },
+    }),
+  ]);
+  const truncated = rowsDesc.length > PRICE_HISTORY_POINT_CAP;
+  const bounded = truncated ? rowsDesc.slice(0, PRICE_HISTORY_POINT_CAP) : rowsDesc;
+  // Stats, coverage AND the returned series all derive from the
+  // summarizer's cleaned points — chart and statistics cannot disagree.
+  const summary = summarizePriceHistory(bounded.map(snapshotToPoint).reverse());
+  return {
+    itemId,
+    range,
+    availability: summary.availability,
+    points: summary.points,
+    coverage: summary.coverage,
+    stats: summary.stats,
+    lastObservedAt: sec(lastRow?.observedAt),
+    truncated,
+  };
+}
+
+/**
+ * Active-watchlist items with the largest absolute observed price movement
+ * over the trailing 7 days. One batched snapshot query for all watchlist
+ * items (never per-item queries); items with <2 observations in the
+ * window have no movement to report and are omitted — the list is empty
+ * until the collection engine has gathered history, by design.
+ */
+async function loadWatchlistMovers(db: Db, itemIds: readonly number[]): Promise<TradingMover[]> {
+  const ids = [...new Set(itemIds)];
+  if (ids.length === 0) return [];
+  const startSec = priceHistoryWindowStart("7d", Math.floor(Date.now() / 1000))!;
+  const rows = await db.tornItemPriceSnapshot.findMany({
+    where: { itemId: { in: ids }, observedAt: { gte: new Date(startSec * 1000) } },
+    orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+    select: { itemId: true, price: true, observedAt: true },
+  });
+  if (rows.length === 0) return [];
+
+  const byItem = new Map<number, TradingPricePoint[]>();
+  for (const row of rows) {
+    const list = byItem.get(row.itemId) ?? [];
+    list.push(snapshotToPoint(row));
+    byItem.set(row.itemId, list);
+  }
+  const catalog = await loadCatalog(db, ids);
+  const movers: TradingMover[] = [];
+  for (const [itemId, points] of byItem) {
+    const summary = summarizePriceHistory(points);
+    const { last, changeAbs, changePct } = summary.stats;
+    if (last == null || changeAbs == null || changePct == null) continue;
+    movers.push({
+      itemId,
+      name: catalog.get(itemId)?.name ?? null,
+      lastPrice: last,
+      changeAbs,
+      changePct,
+      points: summary.coverage.points,
+    });
+  }
+  movers.sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct));
+  return movers.slice(0, 5);
 }

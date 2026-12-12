@@ -59,6 +59,7 @@ import {
   updateTransaction,
   deleteTransaction,
   getItemIntelligence,
+  getItemPriceHistory,
 } from "./services/trading.js";
 import {
   TradingTransactionCreateInputSchema,
@@ -68,6 +69,8 @@ import {
   TradingPriceTargetCreateInputSchema,
   TradingPriceTargetUpdateInputSchema,
   TradingPositionUpdateInputSchema,
+  TradingPriceHistoryRangeSchema,
+  DEFAULT_TRADING_PRICE_HISTORY_RANGE,
 } from "@tornscope/shared";
 import {
   listAlertRules,
@@ -696,6 +699,23 @@ export function registerRoutes(app: FastifyInstance): void {
     const params = itemIdParam.safeParse(req.params);
     if (!params.success) throw errors.validation(params.error.flatten());
     return getItemIntelligence(currentUser(req).id, params.data.itemId);
+  });
+
+  // Market Intelligence (2.14.1): forward-only daily observations of
+  // Torn's reported market price. Global reference data; the range query
+  // is validated, unknown ranges answer 400 — never a guessed window.
+  app.get("/api/trading/items/:itemId/price-history", async (req) => {
+    const params = itemIdParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const query = z
+      .object({ range: TradingPriceHistoryRangeSchema.optional() })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return getItemPriceHistory(
+      currentUser(req).id,
+      params.data.itemId,
+      query.data.range ?? DEFAULT_TRADING_PRICE_HISTORY_RANGE
+    );
   });
 
   // Casino Analytics (2.4.0): retrospective P/L over normalized casino

@@ -9,6 +9,7 @@ import {
   deleteTransaction,
   deleteWatchlistItem,
   getItemIntelligence,
+  getItemPriceHistory,
   getTradingOverview,
   listPortfolio,
   listTransactions,
@@ -55,6 +56,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!dbUrl) return;
   for (const u of [userA, userB]) if (u) await db.user.delete({ where: { id: u } }).catch(() => undefined);
+  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { in: [ITEM_A, ITEM_B] } } }).catch(() => undefined);
   await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [ITEM_A, ITEM_B] } } }).catch(() => undefined);
   await db.$disconnect();
 });
@@ -208,5 +210,100 @@ suite("trading service", () => {
 
     await deletePriceTarget(userA, aTarget.id);
     await deleteWatchlistItem(userA, aWatch.id);
+  });
+
+  /* Market Intelligence (2.14.1): snapshots are global reference data. */
+
+  const dayMs = 86_400_000;
+  const seedSnapshots = async (itemId: number, series: { daysAgo: number; price: bigint }[]) => {
+    const now = Date.now();
+    await db.tornItemPriceSnapshot.createMany({
+      data: series.map((s) => {
+        const observedAt = new Date(now - s.daysAgo * dayMs);
+        return {
+          itemId,
+          price: s.price,
+          observedAt,
+          observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+          source: "torn_items_market_price",
+          quality: "observed",
+        };
+      }),
+    });
+  };
+  const clearSnapshots = async (itemId: number) => {
+    await db.tornItemPriceSnapshot.deleteMany({ where: { itemId } });
+  };
+
+  it("price history: unavailable is explicit when nothing was ever observed", async () => {
+    await clearSnapshots(ITEM_B);
+    const history = await getItemPriceHistory(userA, ITEM_B, "30d");
+    expect(history.availability).toBe("unavailable");
+    expect(history.points).toEqual([]);
+    expect(history.stats).toEqual({ first: null, last: null, min: null, max: null, average: null, changeAbs: null, changePct: null });
+    expect(history.lastObservedAt).toBeNull();
+    expect((await getItemIntelligence(userA, ITEM_B)).priceHistoryAvailable).toBe(false);
+  });
+
+  it("price history: windows, stats and single-point incompleteness", async () => {
+    await clearSnapshots(ITEM_A);
+    await seedSnapshots(ITEM_A, [
+      { daysAgo: 10, price: 10_000n },
+      { daysAgo: 3, price: 12_000n },
+      { daysAgo: 2, price: 9_000n },
+      { daysAgo: 0, price: 11_000n },
+    ]);
+    try {
+      expect((await getItemIntelligence(userA, ITEM_A)).priceHistoryAvailable).toBe(true);
+
+      const month = await getItemPriceHistory(userA, ITEM_A, "30d");
+      expect(month.availability).toBe("ok");
+      expect(month.points).toHaveLength(4);
+      expect(month.stats).toEqual({ first: 10_000, last: 11_000, min: 9_000, max: 12_000, average: 10_500, changeAbs: 1_000, changePct: 10 });
+      expect(month.lastObservedAt).not.toBeNull();
+
+      const week = await getItemPriceHistory(userA, ITEM_A, "7d");
+      expect(week.points).toHaveLength(3);
+      expect(week.stats.first).toBe(12_000);
+      expect(week.stats.changeAbs).toBe(-1_000);
+      expect(week.stats.changePct).toBe(-8.33);
+
+      const day = await getItemPriceHistory(userA, ITEM_A, "24h");
+      expect(day.points).toHaveLength(1);
+      expect(day.availability).toBe("incomplete");
+      expect(day.stats.changeAbs).toBeNull();
+      expect(day.stats.changePct).toBeNull();
+      // staleness stays visible even though the window is thin:
+      expect(day.lastObservedAt).toBe(month.lastObservedAt);
+
+      const all = await getItemPriceHistory(userB, ITEM_A, "all");
+      expect(all.points).toHaveLength(4); // global data: same series for every user
+    } finally {
+      await clearSnapshots(ITEM_A);
+    }
+  });
+
+  it("overview watchlist movers rank by absolute 7d movement; unobserved items omitted", async () => {
+    await clearSnapshots(ITEM_B);
+    const w = await createWatchlistItem(userB, { itemId: ITEM_B });
+    try {
+      await seedSnapshots(ITEM_B, [
+        { daysAgo: 6, price: 1_000n },
+        { daysAgo: 1, price: 2_000n },
+      ]);
+      const overview = await getTradingOverview(userB);
+      const mover = overview.watchlistMovers.find((m) => m.itemId === ITEM_B);
+      expect(mover).toBeTruthy();
+      expect(mover!.name).toBe("Test Flower B");
+      expect(mover!.lastPrice).toBe(2_000);
+      expect(mover!.changeAbs).toBe(1_000);
+      expect(mover!.changePct).toBe(100);
+      expect(mover!.points).toBe(2);
+    } finally {
+      await clearSnapshots(ITEM_B);
+      await deleteWatchlistItem(userB, w.id);
+    }
+    // No snapshots ⇒ no movers, by design (never invented movement):
+    expect((await getTradingOverview(userB)).watchlistMovers).toEqual([]);
   });
 });

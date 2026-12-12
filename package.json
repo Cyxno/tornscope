@@ -1,6 +1,6 @@
 {
   "name": "tornscope",
-  "version": "2.14.0",
+  "version": "2.14.1",
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "description": "TornScope - self-hostable Torn.com analytics and history portal",

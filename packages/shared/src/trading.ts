@@ -1,9 +1,11 @@
 /**
- * Trading Foundation domain (2.14.0).
+ * Trading Foundation domain (2.14.0) + Market Intelligence (2.14.1).
  *
  * A user-entered trade ledger (buy/sell/adjustment/deposit/withdrawal), a
  * derived per-item position projection, watchlists with planning prices and
- * alert-ready price targets. See docs/TRADING.md for the full model and the
+ * alert-ready price targets. Market Intelligence adds forward-only daily
+ * observations of Torn's reported item market prices (global reference
+ * data, never user trades). See docs/TRADING.md for the full model and the
  * financial rules this module encodes.
  *
  * Honesty contract (house rule, finance.ts): a buy is a conversion, never an
@@ -32,6 +34,17 @@ export type TradingPriceTargetDirection = (typeof TRADING_PRICE_TARGET_DIRECTION
 
 export const TradingTransactionTypeSchema = z.enum(TRADING_TRANSACTION_TYPES);
 export const TradingPriceTargetDirectionSchema = z.enum(TRADING_PRICE_TARGET_DIRECTIONS);
+
+/**
+ * Market Intelligence (2.14.1) history windows. `all` = every observation
+ * collected so far; the rest are trailing windows ending "now". Snapshot
+ * cadence is at most one observation per item per UTC day (see
+ * docs/TRADING.md §7), so short windows honestly report thin coverage.
+ */
+export const TRADING_PRICE_HISTORY_RANGES = ["24h", "7d", "30d", "90d", "all"] as const;
+export type TradingPriceHistoryRange = (typeof TRADING_PRICE_HISTORY_RANGES)[number];
+export const TradingPriceHistoryRangeSchema = z.enum(TRADING_PRICE_HISTORY_RANGES);
+export const DEFAULT_TRADING_PRICE_HISTORY_RANGE: TradingPriceHistoryRange = "30d";
 
 const moneyInput = z.number().int().nonnegative().max(1_000_000_000_000_000);
 const itemIdInput = z.number().int().positive().max(2_147_483_647);
@@ -263,6 +276,70 @@ export interface TradingPerformer {
   unrealizedPct: number | null;
 }
 
+/**
+ * One watchlist item's observed price movement over the trailing 7 days
+ * (2.14.1). Computed only from ≥2 daily observations; movement of Torn's
+ * reported market price, never a trade the user made.
+ */
+export interface TradingMover {
+  itemId: number;
+  name: string | null;
+  /** Last observed price in the window. */
+  lastPrice: number;
+  changeAbs: number;
+  changePct: number;
+  /** Observations backing the movement (≥2). */
+  points: number;
+}
+
+/** One historical observation: when Torn's price was observed (unix s) and
+ *  the integer-dollar price Torn reported then. Gaps are absent points,
+ *  never zeros. */
+export interface TradingPricePoint {
+  t: number;
+  price: number;
+}
+
+/**
+ * Historical price series + window statistics for one item (2.14.1).
+ * Statistics describe the OBSERVATIONS inside the window only: with fewer
+ * than two points there is no change to report (nulls, availability says
+ * so) — values are never fabricated or carried over from the catalog.
+ */
+export interface TradingItemPriceHistory {
+  itemId: number;
+  range: TradingPriceHistoryRange;
+  availability: TradingAvailability;
+  points: TradingPricePoint[];
+  coverage: {
+    /** Observations inside the window. */
+    points: number;
+    /** First observation in the window (unix s); null when none. */
+    from: number | null;
+    /** Last observation in the window (unix s); null when none. */
+    to: number | null;
+  };
+  stats: {
+    first: number | null;
+    last: number | null;
+    min: number | null;
+    max: number | null;
+    /** Mean of the window's observations, rounded to whole dollars. */
+    average: number | null;
+    /** last − first; null with fewer than 2 points. */
+    changeAbs: number | null;
+    /** (last − first) / first × 100, 2dp; null with fewer than 2 points. */
+    changePct: number | null;
+  };
+  /** Most recent observation overall (unix s) — window-independent, so a
+   *  stale series is visible even when the window itself is empty. */
+  lastObservedAt: number | null;
+  /** True when the series was capped (newest 1000 observations returned);
+   *  statistics then describe the returned points only. Only reachable
+   *  after ~2.7 years of daily collection at the current cadence. */
+  truncated: boolean;
+}
+
 export interface TradingOverview {
   /** Sum of market values over priced positions; null when holdings exist
    *  but none is priced. */
@@ -286,6 +363,9 @@ export interface TradingOverview {
   };
   bestPerformers: TradingPerformer[];
   worstPerformers: TradingPerformer[];
+  /** Active watchlist items with the largest absolute 7d observed price
+   *  movement (2.14.1); empty until ≥2 observations exist per item. */
+  watchlistMovers: TradingMover[];
   recentTransactions: TradingTransactionView[];
 }
 
@@ -295,9 +375,11 @@ export interface TradingItemIntelligence {
   type: string | null;
   marketPrice: number | null;
   priceUpdatedAt: number | null;
-  /** 2.14.0 honesty: the catalog stores one current price, overwritten in
-   *  place. Historical prices do not exist yet (planned 2.14.1). */
-  priceHistoryAvailable: false;
+  /** True once at least one historical price observation exists for the
+   *  item (2.14.1 snapshots; the catalog itself still stores only the
+   *  current price, overwritten in place). Sparse coverage is reported
+   *  honestly by the price-history endpoint, never padded. */
+  priceHistoryAvailable: boolean;
   position: TradingPositionView | null;
   watchlist: TradingWatchlistItemView | null;
   targets: TradingPriceTargetView[];

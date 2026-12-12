@@ -1,0 +1,159 @@
+import { describe, expect, it } from "vitest";
+import type { CatalogEntry } from "@tornscope/database";
+import {
+  PRICE_SNAPSHOT_QUALITY_OBSERVED,
+  PRICE_SNAPSHOT_SOURCE,
+  recordCatalogPriceSnapshots,
+  selectPriceSnapshotRows,
+  utcDayStart,
+  type PriceSnapshotDb,
+  type PriceSnapshotRow,
+} from "../src/sync/priceSnapshots.js";
+
+/**
+ * Market Intelligence (2.14.1) collection-engine tests: pure row selection
+ * (no DB) + the recording executor against an in-memory fake that honors
+ * the same day-window + unique semantics as the real table.
+ */
+const entry = (itemId: number, marketPrice: bigint | null): CatalogEntry => ({
+  itemId,
+  name: `Item ${itemId}`,
+  type: "Type",
+  marketPrice,
+});
+
+const AT = new Date("2026-12-12T13:45:30.000Z");
+
+describe("utcDayStart", () => {
+  it("truncates to UTC midnight", () => {
+    expect(utcDayStart(AT).toISOString()).toBe("2026-12-12T00:00:00.000Z");
+    expect(utcDayStart(new Date("2026-12-12T00:00:00.000Z")).toISOString()).toBe("2026-12-12T00:00:00.000Z");
+  });
+});
+
+describe("selectPriceSnapshotRows", () => {
+  it("keeps only positive prices not already observed today", () => {
+    const rows = selectPriceSnapshotRows(
+      [entry(1, 500n), entry(2, null), entry(3, 0n), entry(4, -9n), entry(5, 700n)],
+      AT,
+      new Set([5])
+    );
+    expect(rows).toEqual([
+      {
+        itemId: 1,
+        price: 500n,
+        observedAt: AT,
+        observedDay: new Date("2026-12-12T00:00:00.000Z"),
+        source: PRICE_SNAPSHOT_SOURCE,
+        quality: PRICE_SNAPSHOT_QUALITY_OBSERVED,
+      },
+    ]);
+  });
+
+  it("duplicate itemIds keep the first positive price once", () => {
+    const rows = selectPriceSnapshotRows([entry(1, 100n), entry(1, 200n)], AT, new Set());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.price).toBe(100n);
+  });
+
+  it("a leading non-positive duplicate never suppresses a later positive price", () => {
+    const rows = selectPriceSnapshotRows([entry(1, 0n), entry(1, null), entry(1, 500n)], AT, new Set());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.price).toBe(500n);
+  });
+
+  it("empty payload selects nothing", () => {
+    expect(selectPriceSnapshotRows([], AT, new Set())).toEqual([]);
+  });
+});
+
+/**
+ * In-memory fake honoring the real table's day-window read + DB-level
+ * (itemId, observedDay) uniqueness — including under "concurrent" writers
+ * (two calls whose day-reads both miss still converge on one row).
+ */
+function fakeDb(seed: PriceSnapshotRow[] = []): { db: PriceSnapshotDb; rows: PriceSnapshotRow[]; chunkSizes: number[] } {
+  const rows: PriceSnapshotRow[] = [...seed];
+  const chunkSizes: number[] = [];
+  return {
+    rows,
+    chunkSizes,
+    db: {
+      tornItemPriceSnapshot: {
+        async findMany({ where, select }) {
+          void select;
+          return rows
+            .filter((r) => r.observedAt >= where.observedAt.gte && where.itemId.in.includes(r.itemId))
+            .map((r) => ({ itemId: r.itemId }));
+        },
+        async createMany({ data, skipDuplicates }) {
+          chunkSizes.push(data.length);
+          let count = 0;
+          for (const row of data) {
+            const dup = rows.some((r) => r.itemId === row.itemId && r.observedDay.getTime() === row.observedDay.getTime());
+            if (dup && skipDuplicates) continue;
+            rows.push(row);
+            count += 1;
+          }
+          return { count };
+        },
+      },
+    },
+  };
+}
+
+describe("recordCatalogPriceSnapshots", () => {
+  it("inserts one row per positive-priced item and counts the rest", async () => {
+    const { db, rows } = fakeDb();
+    const result = await recordCatalogPriceSnapshots(db, [entry(1, 500n), entry(2, null), entry(3, 0n)], AT);
+    expect(result).toEqual({ inserted: 1, skippedAlreadyObservedToday: 0, skippedNoPositivePrice: 2 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ itemId: 1, price: 500n, source: PRICE_SNAPSHOT_SOURCE });
+  });
+
+  it("is idempotent within the day: a second sync (other user) inserts nothing", async () => {
+    const { db, rows } = fakeDb();
+    await recordCatalogPriceSnapshots(db, [entry(1, 500n)], AT);
+    const later = new Date("2026-12-12T23:59:00.000Z");
+    const again = await recordCatalogPriceSnapshots(db, [entry(1, 999n)], later);
+    expect(again.inserted).toBe(0);
+    expect(again.skippedAlreadyObservedToday).toBe(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.price).toBe(500n); // first observation of the day wins
+  });
+
+  it("a row from yesterday does not block today", async () => {
+    const yesterday = new Date("2026-12-11T10:00:00.000Z");
+    const { db, rows } = fakeDb([
+      { itemId: 1, price: 400n, observedAt: yesterday, observedDay: utcDayStart(yesterday), source: PRICE_SNAPSHOT_SOURCE, quality: "observed" },
+    ]);
+    const result = await recordCatalogPriceSnapshots(db, [entry(1, 500n)], AT);
+    expect(result.inserted).toBe(1);
+    expect(rows).toHaveLength(2);
+  });
+
+  it("DB day-uniqueness converges even when both writers miss the day-read", async () => {
+    const { db, rows } = fakeDb();
+    const [a, b] = await Promise.all([
+      recordCatalogPriceSnapshots(db, [entry(1, 500n)], new Date("2026-12-12T01:00:00.000Z")),
+      recordCatalogPriceSnapshots(db, [entry(1, 600n)], new Date("2026-12-12T02:00:00.000Z")),
+    ]);
+    expect(a.inserted + b.inserted).toBe(1);
+    expect(rows).toHaveLength(1);
+  });
+
+  it("writes in 400-row chunks", async () => {
+    const { db, chunkSizes } = fakeDb();
+    const many = Array.from({ length: 401 }, (_, i) => entry(i + 1, 100n));
+    const result = await recordCatalogPriceSnapshots(db, many, AT);
+    expect(result.inserted).toBe(401);
+    expect(chunkSizes).toEqual([400, 1]);
+  });
+
+  it("empty payload touches nothing (no day query)", async () => {
+    const { db, rows } = fakeDb();
+    const result = await recordCatalogPriceSnapshots(db, [], AT);
+    expect(result).toEqual({ inserted: 0, skippedAlreadyObservedToday: 0, skippedNoPositivePrice: 0 });
+    expect(rows).toHaveLength(0);
+  });
+});

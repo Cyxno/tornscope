@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  PRICE_HISTORY_RANGE_OPTIONS,
+  formatChangePct,
   localInputToUnix,
   moneyInputValue,
   parseItemId,
@@ -124,5 +126,19 @@ describe("targetState labels", () => {
     expect(targetState({ direction: "below", satisfiedNow: true, currentPrice: 90 })).toMatch(/below target now/);
     expect(targetState({ direction: "above", satisfiedNow: false, currentPrice: 90 })).toMatch(/below target/);
     expect(targetState({ direction: "below", satisfiedNow: null, currentPrice: null })).toMatch(/no current price/);
+  });
+});
+
+describe("market intelligence display helpers (2.14.1)", () => {
+  it("offers the five documented periods in order", () => {
+    expect(PRICE_HISTORY_RANGE_OPTIONS.map((o) => o.value)).toEqual(["24h", "7d", "30d", "90d", "all"]);
+  });
+
+  it("formatChangePct formats already-percent values and null as a dash", () => {
+    expect(formatChangePct(12.5)).toBe("+12.5%");
+    expect(formatChangePct(-8.33)).toBe("-8.33%");
+    expect(formatChangePct(0)).toBe("0%");
+    expect(formatChangePct(null)).toBe("—");
+    expect(formatChangePct(Number.NaN)).toBe("—");
   });
 });

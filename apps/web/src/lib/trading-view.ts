@@ -10,6 +10,7 @@
 import type {
   TradingFigure,
   TradingPositionView,
+  TradingPriceHistoryRange,
   TradingPriceTargetView,
   TradingTransactionType,
 } from "@tornscope/shared";
@@ -183,4 +184,28 @@ export function targetState(t: Pick<TradingPriceTargetView, "direction" | "satis
 export function targetTone(t: Pick<TradingPriceTargetView, "satisfiedNow">): "positive" | "neutral" | "warning" {
   if (t.satisfiedNow == null) return "warning";
   return t.satisfiedNow ? "positive" : "neutral";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Market Intelligence (2.14.1) display helpers                               */
+/* -------------------------------------------------------------------------- */
+
+/** Period choices for the price-history chart, in display order. */
+export const PRICE_HISTORY_RANGE_OPTIONS: { value: TradingPriceHistoryRange; label: string }[] = [
+  { value: "24h", label: "24h" },
+  { value: "7d", label: "7d" },
+  { value: "30d", label: "30d" },
+  { value: "90d", label: "90d" },
+  { value: "all", label: "All" },
+];
+
+/**
+ * Format an ALREADY-in-percent change (e.g. 12.5 → "+12.5%"). Distinct
+ * from the page's pctLabel, which takes a fraction for unrealized P&L.
+ * Null (too few observations) renders "—", never a fabricated 0%.
+ */
+export function formatChangePct(pct: number | null): string {
+  if (pct == null || !Number.isFinite(pct)) return "—";
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct}%`;
 }

@@ -375,3 +375,18 @@ user-entered transactions). Production baseline after this release:
 `20261212140000_trading_foundation` (37 migrations). Rollback before any
 user data exists is drop-table; after data exists, roll forward only.
 Details: `docs/TRADING.md` §2–3.
+
+## 2.14.1 migration delta (Market Intelligence)
+
+One additive migration: `20261212150000_market_price_snapshots` (38th).
+Creates one new table only — `TornItemPriceSnapshot` (global, no userId,
+no foreign keys) with a unique `(itemId, observedDay)` constraint (the
+≤1-observation-per-item-per-UTC-day guarantee, enforced by the database)
+plus `(itemId, observedAt)` and `(observedAt)` indexes. No existing table,
+column or index is altered, dropped or renamed; **no backfill** — the
+table starts empty and the worker's catalog sync begins recording
+one observation per item per UTC day from the first post-deploy sync.
+Production baseline after this release: `20261212150000_market_price_snapshots`
+(38 migrations). Rollback is application-only before first collection;
+after snapshots exist, roll forward only (history is irreplaceable).
+Details: `docs/TRADING.md` §7–8.
