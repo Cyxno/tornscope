@@ -122,12 +122,9 @@ export class FakeEl implements DomNodeLike {
 
   closest(selector: string): FakeEl | null {
     const groups = parseSelector(selector);
-    let cur: FakeEl | null = this;
-    while (cur) {
-      if (groups.some((g) => matchesSimple(cur!, g[g.length - 1]!))) return cur;
-      cur = cur.parentElement;
-    }
-    return null;
+    const walk = (el: FakeEl | null): FakeEl | null =>
+      el === null ? null : groups.some((g) => matchesSimple(el, g[g.length - 1]!)) ? el : walk(el.parentElement);
+    return walk(this);
   }
 }
 

@@ -22,11 +22,6 @@ export class CompanionApiError extends Error {
   }
 }
 
-interface ApiEnvelope<T> {
-  ok: true;
-  data: T;
-}
-
 function postJson<T>(settings: CompanionSettings, path: string, body: unknown): Promise<T> {
   const apiBase = normalizeApiBase(settings.apiBase);
   if (!apiBase) {

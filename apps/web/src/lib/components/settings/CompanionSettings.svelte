@@ -18,6 +18,7 @@
   let disabled = $state(false);
   let error = $state<string | null>(null);
   let label = $state("");
+  let expiresDays = $state("");
   let creating = $state(false);
   let fresh = $state<CompanionTokenCreatedView | null>(null);
   let copied = $state(false);
@@ -46,7 +47,10 @@
     error = null;
     copied = false;
     try {
-      fresh = await endpoints.createCompanionToken(label.trim() ? label.trim() : undefined);
+      fresh = await endpoints.createCompanionToken(
+        label.trim() ? label.trim() : undefined,
+        expiresDays ? Number(expiresDays) : undefined
+      );
       label = "";
       await load();
     } catch (err) {
@@ -104,7 +108,18 @@
         autocomplete="off"
         class="input min-w-0 flex-1"
       />
-      <button class="btn btn-primary" disabled={creating || tokens.filter((t) => t.revokedAt === null).length >= 10} onclick={() => void create()}>
+      <select bind:value={expiresDays} class="input" aria-label="Token expiry">
+        <option value="">Never expires</option>
+        <option value="30">Expires in 30 days</option>
+        <option value="90">Expires in 90 days</option>
+        <option value="365">Expires in 365 days</option>
+      </select>
+      <button
+        class="btn btn-primary"
+        disabled={creating ||
+          tokens.filter((t) => t.revokedAt === null && (t.expiresAt === null || t.expiresAt * 1000 > Date.now())).length >= 10}
+        onclick={() => void create()}
+      >
         {creating ? "Creating…" : "Create pairing token"}
       </button>
     </div>

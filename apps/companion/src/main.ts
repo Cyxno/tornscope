@@ -21,6 +21,7 @@ let panel: CompanionPanel | null = null;
 let lastSignature = "";
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = false;
+let dirtyDuringFlight = false;
 
 function resolveTheme(setting: string): "graphite" | "paper" | "ink" {
   if (setting === "paper" || setting === "ink" || setting === "graphite") return setting;
@@ -88,10 +89,19 @@ async function refresh(force = false): Promise<void> {
     panel.showError(describeError(err));
   } finally {
     inFlight = false;
+    // Mutations that arrived mid-flight must not be dropped (review minor).
+    if (dirtyDuringFlight) {
+      dirtyDuringFlight = false;
+      scheduleRefresh();
+    }
   }
 }
 
 function scheduleRefresh(): void {
+  if (inFlight) {
+    dirtyDuringFlight = true;
+    return;
+  }
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => void refresh(), 400);
 }

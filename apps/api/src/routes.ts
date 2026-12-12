@@ -204,6 +204,10 @@ export function registerRoutes(app: FastifyInstance): void {
     }
     if (isCompanionTokenPath(url)) {
       assertCompanionEnabled();
+      // Throttle unauthenticated probing per IP BEFORE any token lookup
+      // (the per-token bucket below only applies to valid tokens).
+      const ipRl = checkRateLimit("companion-auth", clientIp(req), 60, 60_000);
+      if (!ipRl.ok) throw errors.rateLimited("Too many Companion authentication attempts — slow down and retry.", ipRl.retryAfterSeconds);
       const auth = req.headers.authorization;
       const raw = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
       const resolved = await resolveCompanionToken(raw);

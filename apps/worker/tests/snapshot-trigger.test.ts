@@ -75,6 +75,18 @@ describe("maybeEnsureDailyCatalogSnapshot", () => {
     expect(deps.markAttempted).not.toHaveBeenCalled();
   });
 
+  it("a failing markAttempted after a successful enqueue still reports enqueued (no per-tick re-enqueue loop)", async () => {
+    const deps = fakeDeps({
+      markAttempted: vi.fn(async () => {
+        throw new Error("db write failed");
+      }),
+    });
+    const queue = fakeQueue();
+    const res = await maybeEnsureDailyCatalogSnapshot(queue as never, deps);
+    expect(res).toEqual({ enqueued: true, userId: "user-1", reason: "enqueued" });
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
   it("enqueue failure does not mark the day attempted (next tick may retry)", async () => {
     const deps = fakeDeps();
     const queue = { add: vi.fn(async () => { throw new Error("redis down"); }) };

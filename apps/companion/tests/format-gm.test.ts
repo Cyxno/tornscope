@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fmtAge, fmtGateReason, fmtMoney, fmtPct, fmtSignedMoney } from "../src/format.js";
 import { loadSettings, normalizeApiBase, saveSettings } from "../src/gm.js";
-import { parseMoneyText, parseQuantityText } from "../src/dom.js";
+import { parseQuantityText } from "../src/dom.js";
 
 describe("display formatting (no computation)", () => {
   it("renders null as unavailable — never as $0", () => {
@@ -23,9 +23,7 @@ describe("display formatting (no computation)", () => {
 });
 
 describe("page number parsing", () => {
-  it("parses Torn money/quantity strings and rejects junk", () => {
-    expect(parseMoneyText("$1,234,567")).toBe(1234567);
-    expect(parseMoneyText("no price")).toBeNull();
+  it("parses Torn quantity strings and rejects junk", () => {
     expect(parseQuantityText("x1,234")).toBe(1234);
     expect(parseQuantityText("0")).toBeNull();
     expect(parseQuantityText("")).toBeNull();

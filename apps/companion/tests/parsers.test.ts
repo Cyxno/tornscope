@@ -73,7 +73,7 @@ function bazaarFixture(): FakeEl {
         h("td", {}, "x12")),
       h("tr", { class: "row" },
         h("td", {}, h("a", { href: "bazaar.php?item=321" }, "Donator Pack")),
-        h("td", {}, h("input", { value: "3" }))),
+        h("td", {}, h("input", { value: "3", name: "quantity" }))),
       // No quantity anywhere → must be skipped, never guessed as 1.
       h("tr", { class: "row" },
         h("td", {}, h("a", { href: "bazaar.php?item=999" }, "Mystery")))));
@@ -102,6 +102,27 @@ function tradeFixture(withHeadings: boolean): FakeEl {
       line(321, "Donator Pack", "x1")));
 }
 
+describe("quantity honesty (review M1)", () => {
+  it("ignores unlabelled inputs (bazaar price editors) instead of reading price as quantity", () => {
+    const root = h("div", {},
+      h("tr", { class: "row" },
+        h("td", {}, h("a", { href: "bazaar.php?item=206" }, "Xanax")),
+        h("td", {}, h("input", { value: "900000" }))));
+    const parsed = parsePage("bazaar", root, LOC);
+    expect(parsed.bazaarLines).toEqual([]);
+    expect(parsed.skippedLines).toBe(1);
+  });
+
+  it("counts a row's quantity once when both a link and a data-item-id exist", () => {
+    const root = h("div", {},
+      h("tr", { class: "row" },
+        h("td", {}, h("a", { href: "bazaar.php?item=206" }, "Xanax")),
+        h("td", { "data-item-id": "206" }, "x7")));
+    const parsed = parsePage("bazaar", root, LOC);
+    expect(parsed.bazaarLines).toEqual([{ itemId: 206, quantity: 7, name: "Xanax" }]);
+  });
+});
+
 describe("trade parsing", () => {
   it("attributes lines to sides when headings identify them", () => {
     const parsed = parsePage("trade", tradeFixture(true), LOC);
@@ -115,6 +136,34 @@ describe("trade parsing", () => {
     expect(parsed.tradeOwn).toBeNull();
     expect(parsed.tradeCounterparty).toBeNull();
     expect(parsed.tradeUnlabeled?.map((l) => l.itemId)).toEqual([206, 321]);
+  });
+
+  it("shared heading container attributes overlap items to NEITHER side (review M2)", () => {
+    const line = (id: number, name: string, qty: string) =>
+      h("li", { class: "row" }, h("a", { href: `trade.php?item=${id}` }, name), h("span", {}, qty));
+    // Both headings and all items under ONE shared parent: sideLines for
+    // either regex sees the same container; overlap must go unlabeled.
+    const root = h("div", { class: "wrap" },
+      h("h3", {}, "Your items"), h("h3", {}, "Their items"),
+      line(206, "Xanax", "x2"), line(321, "Donator Pack", "x1"));
+    const parsed = parsePage("trade", root, LOC);
+    const ownIds = (parsed.tradeOwn ?? []).map((l) => l.itemId);
+    const counterIds = (parsed.tradeCounterparty ?? []).map((l) => l.itemId);
+    const overlap = ownIds.filter((id) => counterIds.includes(id));
+    expect(overlap).toEqual([]);
+    expect((parsed.tradeUnlabeled ?? []).map((l) => l.itemId).sort()).toEqual([206, 321]);
+  });
+
+  it("partial attribution: recognised side keeps its items, the rest go unlabeled", () => {
+    const line = (id: number, name: string, qty: string) =>
+      h("li", { class: "row" }, h("a", { href: `trade.php?item=${id}` }, name), h("span", {}, qty));
+    const root = h("div", {},
+      h("div", { class: "side" }, h("h3", {}, "Your items"), line(206, "Xanax", "x2")),
+      h("div", { class: "side" }, line(321, "Donator Pack", "x1")));
+    const parsed = parsePage("trade", root, LOC);
+    expect(parsed.tradeOwn?.map((l) => l.itemId)).toEqual([206]);
+    expect(parsed.tradeCounterparty).toBeNull();
+    expect(parsed.tradeUnlabeled?.map((l) => l.itemId)).toEqual([321]);
   });
 
   it("empty page parses to empty everything (panel shows its empty state)", () => {

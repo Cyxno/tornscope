@@ -39,7 +39,9 @@ release).
    (or the ⚙ button in the Companion panel).
 3. Enter:
    - **TornScope URL**: your instance origin, e.g.
-     `https://tornscope.example.com` (no trailing path needed).
+     `https://tornscope.example.com` (no trailing path needed). Use
+     `https://` — with `http://` the pairing token would travel
+     unencrypted (only acceptable on a fully trusted LAN).
    - **Pairing token**: the token from step 3.
 4. Click **Save**, then **Test connection**.
 

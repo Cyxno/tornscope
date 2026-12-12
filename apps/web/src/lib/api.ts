@@ -264,7 +264,11 @@ export const endpoints = {
 
   // ---- Trading Companion pairing (2.14.3) ----
   companionTokens: () => api.get<{ items: CompanionTokenView[] }>("/companion/tokens"),
-  createCompanionToken: (label?: string) => api.post<CompanionTokenCreatedView>("/companion/tokens", { ...(label ? { label } : {}) }),
+  createCompanionToken: (label?: string, expiresInDays?: number) =>
+    api.post<CompanionTokenCreatedView>("/companion/tokens", {
+      ...(label ? { label } : {}),
+      ...(expiresInDays ? { expiresInDays } : {}),
+    }),
   revokeCompanionToken: (id: string) => api.del<{ revoked: boolean }>(`/companion/tokens/${id}`),
 
   // ---- Push notifications ----

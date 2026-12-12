@@ -78,10 +78,18 @@ function toTokenView(row: {
 
 export async function createCompanionToken(
   userId: string,
-  input: { label?: string }
+  input: { label?: string; expiresInDays?: number }
 ): Promise<CompanionTokenCreatedView> {
   const db = getPrismaClient();
-  const active = await db.companionToken.count({ where: { userId, revokedAt: null } });
+  // Defense in depth (the session route already blocks demo mutations):
+  // the synthetic demo identity never holds Companion tokens.
+  const owner = await db.user.findUnique({ where: { id: userId }, select: { isDemo: true } });
+  if (!owner) throw errors.notFound("User");
+  if (owner.isDemo) throw errors.accessDenied("Companion tokens cannot be created for the demo profile.");
+  const now = new Date();
+  const active = await db.companionToken.count({
+    where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+  });
   if (active >= MAX_ACTIVE_TOKENS_PER_USER) {
     throw errors.conflict(
       `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active Companion tokens. Revoke one before creating another.`
@@ -94,6 +102,7 @@ export async function createCompanionToken(
       label: input.label?.trim() ? input.label.trim() : null,
       tokenHash: hashToken(token),
       scopes: [...COMPANION_DEFAULT_SCOPES],
+      expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000) : null,
     },
   });
   return { ...toTokenView(row), token };
@@ -142,6 +151,7 @@ export async function resolveCompanionToken(raw: string | undefined): Promise<Re
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return null;
   // Throttled last-used touch: at most ~1 write/minute/token in-process;
   // a failed touch never fails the request (auth already succeeded).
+  if (lastUsedTouchAt.size > 10_000) lastUsedTouchAt.clear();
   const lastTouch = lastUsedTouchAt.get(row.id) ?? 0;
   if (!row.lastUsedAt || Date.now() - lastTouch > 60_000) {
     lastUsedTouchAt.set(row.id, Date.now());
@@ -303,9 +313,16 @@ function mulToSafeNumber(unitPrice: number, quantity: number): number | null {
   return v >= 0n && v <= MAX_SAFE_BIG ? Number(v) : null;
 }
 
-/** Known cost basis for `quantity` units; null unless basis is known. */
+/**
+ * Known cost basis for `quantity` units; null unless basis is known.
+ * Capped at the journal-recorded position quantity: units beyond what
+ * the ledger recorded have no known basis (review M3 — extrapolated
+ * cost must never wear the "known" label), so an over-quantity line is
+ * unknown, and totals over such lines are partial.
+ */
 function knownCostFor(pos: PositionFacts | undefined, quantity: number): number | null {
   if (!pos || !pos.costBasisKnown || pos.quantity <= 0) return null;
+  if (quantity > pos.quantity) return null;
   const v = (pos.totalCostBasis * BigInt(quantity)) / BigInt(pos.quantity);
   return v >= 0n && v <= MAX_SAFE_BIG ? Number(v) : null;
 }
@@ -349,10 +366,9 @@ function sumNullable(values: Array<number | null>): { total: number | null; comp
   if (present.length === 0 || values.length === 0) return { total: null, complete: false };
   let sum = 0n;
   for (const v of present) sum += BigInt(v);
-  return {
-    total: sum <= MAX_SAFE_BIG ? Number(sum) : null,
-    complete: present.length === values.length,
-  };
+  const total = sum <= MAX_SAFE_BIG ? Number(sum) : null;
+  // Overflow makes the total unusable → not "complete" either (review minor).
+  return { total, complete: total !== null && present.length === values.length };
 }
 
 function toSideView(lines: CompanionValuedLine[]): CompanionTradeSideView {

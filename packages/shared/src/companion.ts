@@ -38,6 +38,8 @@ export const CompanionTokenCreateInputSchema = z
   .object({
     /** Display label only (e.g. "Desktop Chrome"); never secret material. */
     label: z.string().trim().min(1).max(60).optional(),
+    /** Optional lifetime in days (1–365); omitted = never expires (revoke to end it). */
+    expiresInDays: z.number().int().min(1).max(365).optional(),
   })
   .strict();
 export type CompanionTokenCreateInput = z.infer<typeof CompanionTokenCreateInputSchema>;

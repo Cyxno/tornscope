@@ -2,6 +2,7 @@ import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { hashToken } from "../src/auth.js";
+import { env } from "../src/env.js";
 import { buildServer } from "../src/server.js";
 import {
   addCompanionWatchlistItem,
@@ -112,6 +113,14 @@ suite("companion token lifecycle (service)", () => {
     expect(resolved?.userId).toBe(userA);
   });
 
+  it("expiry: expiresInDays stamps expiresAt; an elapsed token resolves null", async () => {
+    const created = await createCompanionToken(userA, { expiresInDays: 30 });
+    expect(created.expiresAt).not.toBeNull();
+    expect(created.expiresAt! - created.createdAt).toBeGreaterThan(29 * 86_400);
+    await db.companionToken.update({ where: { id: created.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect(await resolveCompanionToken(created.token)).toBeNull();
+  });
+
   it("revocation is immediate and idempotent; foreign revoke answers 404", async () => {
     const created = await createCompanionToken(userA, {});
     expect(await revokeCompanionToken(userA, created.id)).toEqual({ revoked: true });
@@ -198,22 +207,28 @@ suite("companion contexts (service)", () => {
     expect(unlabeled.marketValueComplete).toBe(false);
   });
 
-  it("bazaar: known cost basis scales by stock qty; unpriced/unbasised lines stay null", async () => {
+  it("bazaar: known cost basis is capped at the recorded position qty; excess stays unknown (review M3)", async () => {
     const res = await getCompanionBazaarContext(userA, [
-      { itemId: STRONG, quantity: 3 },
+      { itemId: STRONG, quantity: 2 },
       { itemId: ZERO, quantity: 5 },
     ]);
     expect(res.feeBps).toBe(0); // bazaar channel preset
     const strongLine = res.lines.find((l) => l.itemId === STRONG)!;
-    expect(strongLine.knownCostBasis).toBe(2700); // avg 900 × 3 (position qty 2 scales)
-    expect(strongLine.marketValue).toBe(2400); // 800 × 3
+    expect(strongLine.knownCostBasis).toBe(1800); // avg 900 × 2 = recorded position
+    expect(strongLine.marketValue).toBe(1600); // 800 × 2
     const zeroLine = res.lines.find((l) => l.itemId === ZERO)!;
     expect(zeroLine.knownCostBasis).toBeNull();
     expect(zeroLine.marketValue).toBeNull();
     expect(zeroLine.estimatedNetProceeds).toBeNull();
-    expect(res.knownCostBasisTotal).toBe(2700);
+    expect(res.knownCostBasisTotal).toBe(1800);
     expect(res.knownCostBasisComplete).toBe(false);
     expect(res.stockMarketValueComplete).toBe(false);
+
+    // Beyond the journal-recorded quantity (position = 2): no known basis.
+    const over = await getCompanionBazaarContext(userA, [{ itemId: STRONG, quantity: 3 }]);
+    expect(over.lines[0]!.knownCostBasis).toBeNull();
+    expect(over.knownCostBasisTotal).toBeNull();
+    expect(over.stockMarketValueTotal).toBe(2400); // market value is unaffected
   });
 
   it("watchlist add: creates once, conflicts when active, reactivates when inactive", async () => {
@@ -288,6 +303,52 @@ suite("companion HTTP surface (token-only context, session token management)", (
       });
       expect(afterRevoke.statusCode).toBe(403);
     } finally {
+      await app.close();
+    }
+  });
+
+  it("a Bearer token never authenticates non-companion routes or token management", async () => {
+    const app = await buildServer();
+    try {
+      const created = await createCompanionToken(userA, { label: "route-scope probe" });
+      const me = await app.inject({
+        method: "GET",
+        url: "/api/me",
+        headers: { authorization: `Bearer ${created.token}`, "x-forwarded-for": `10.7.3.${(randomBytes(1)[0]! % 200) + 2}` },
+      });
+      expect(me.statusCode).toBe(200);
+      expect(me.json().id).not.toBe(userA); // session branch ignored the Bearer entirely
+
+      const mgmt = await app.inject({
+        method: "GET",
+        url: "/api/companion/tokens",
+        headers: { authorization: `Bearer ${created.token}`, "x-forwarded-for": `10.7.4.${(randomBytes(1)[0]! % 200) + 2}` },
+      });
+      expect(mgmt.statusCode).toBe(200);
+      expect(mgmt.json().items).toEqual([]); // the anonymous session's (empty) list, not userA's
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("COMPANION_ENABLED=false answers 404 on both surfaces", async () => {
+    const app = await buildServer();
+    const mutable = env.companion as { enabled: boolean };
+    const previous = mutable.enabled;
+    mutable.enabled = false;
+    try {
+      const created = await createCompanionToken(userA, {});
+      const ctx = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { authorization: `Bearer ${created.token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ itemIds: [STRONG] }),
+      });
+      expect(ctx.statusCode).toBe(404);
+      const mgmt = await app.inject({ method: "GET", url: "/api/companion/tokens", headers: { cookie: cookieA } });
+      expect(mgmt.statusCode).toBe(404);
+    } finally {
+      mutable.enabled = previous;
       await app.close();
     }
   });

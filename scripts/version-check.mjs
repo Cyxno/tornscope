@@ -45,7 +45,7 @@ const mismatched = workspacePaths.filter((p) => read(`${p}/package.json`).versio
 if (mismatched.length > 0) {
   problems.push(`version mismatch with root ${rootPkg.version}: ${mismatched.join(", ")}`);
 } else {
-  info.push(`all 9 package versions == ${rootPkg.version}`);
+  info.push(`all ${workspacePaths.length + 1} package versions == ${rootPkg.version}`);
 }
 
 // ---- 2. Package-manager coherence ------------------------------------------

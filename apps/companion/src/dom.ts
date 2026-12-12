@@ -63,15 +63,6 @@ export function rowOf(node: DomNodeLike): DomNodeLike {
   return cur ?? node;
 }
 
-/** Parse a Torn money string ("$1,234,567") to integer dollars, or null. */
-export function parseMoneyText(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const m = raw.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
-  if (!m) return null;
-  const n = Number(m[0]);
-  return Number.isFinite(n) ? Math.round(Math.abs(n)) : null;
-}
-
 /** Parse a quantity cell ("x1,234", "1,234 in stock", input value). */
 export function parseQuantityText(raw: string | null | undefined): number | null {
   if (!raw) return null;

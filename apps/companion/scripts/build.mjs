@@ -7,6 +7,7 @@
  */
 import { build } from "esbuild";
 import { mkdirSync, readFileSync } from "node:fs";
+import { stdout } from "node:process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,4 +46,4 @@ await build({
   logLevel: "warning",
 });
 
-console.log(`companion userscript ${version} built -> apps/web/static/companion/tornscope-companion.user.js`);
+stdout.write(`companion userscript ${version} built -> apps/web/static/companion/tornscope-companion.user.js\n`);

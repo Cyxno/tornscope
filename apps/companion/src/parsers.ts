@@ -88,9 +88,23 @@ function nameOf(row: DomNodeLike, el: DomNodeLike): string | null {
   return t ? t.slice(0, 120) : null;
 }
 
+const QTY_LABEL = /qty|quantity|amount|count|stock/i;
+
 function quantityOf(row: DomNodeLike, el: DomNodeLike): number | null {
-  // Numeric inputs in the row (bazaar stock editors, trade quantity fields).
+  // Inputs count ONLY when labelled as quantity fields (name/id/
+  // placeholder/aria-label). Review M1: an unlabelled first input in a
+  // bazaar row is usually the PRICE editor — reading it as quantity
+  // would silently fabricate wrong valuations, so it is ignored.
   for (const input of qsa(row, "input")) {
+    const labelText = [
+      attrOf(input, "name"),
+      attrOf(input, "id"),
+      attrOf(input, "placeholder"),
+      attrOf(input, "aria-label"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (!QTY_LABEL.test(labelText)) continue;
     const q = parseQuantityText(attrOf(input, "value"));
     if (q !== null) return q;
   }
@@ -113,11 +127,19 @@ function quantityOf(row: DomNodeLike, el: DomNodeLike): number | null {
 
 function collectCandidates(root: DomNodeLike): Candidate[] {
   const out: Candidate[] = [];
-  const seen = new Set<DomNodeLike>();
+  const seenEl = new Set<DomNodeLike>();
+  // Dedupe per (row, itemId): a Torn row often contains BOTH a link and a
+  // data-item-id icon for the same item — counting both would double the
+  // quantity downstream (review M1). First element per row+item wins.
+  const seenRowItem = new Map<DomNodeLike, Set<number>>();
   const consider = (el: DomNodeLike, itemId: number | null) => {
-    if (itemId === null || seen.has(el)) return;
-    seen.add(el);
+    if (itemId === null || seenEl.has(el)) return;
+    seenEl.add(el);
     const row = rowOf(el);
+    const forRow = seenRowItem.get(row) ?? new Set<number>();
+    if (forRow.has(itemId)) return;
+    forRow.add(itemId);
+    seenRowItem.set(row, forRow);
     out.push({ itemId, name: nameOf(row, el), row, el });
   };
   for (const a of qsa(root, "a[href]")) {
@@ -214,9 +236,17 @@ export function parsePage(
     const own = sideLines(root, candidates, OWN_HEADING);
     const counter = sideLines(root, candidates, COUNTER_HEADING);
     if (own || counter) {
-      base.tradeOwn = own;
-      base.tradeCounterparty = counter;
-      const attributed = new Set([...(own ?? []), ...(counter ?? [])].map((l) => l.itemId));
+      // Disjointness (review M2): if both headings resolve to a shared
+      // container, the same items match both sides. Overlapping items are
+      // attributed to NEITHER side — they fall through to unlabeled.
+      const ownIds = new Set((own ?? []).map((l) => l.itemId));
+      const counterIds = new Set((counter ?? []).map((l) => l.itemId));
+      const overlap = new Set([...ownIds].filter((id) => counterIds.has(id)));
+      base.tradeOwn = own ? own.filter((l) => !overlap.has(l.itemId)) : null;
+      base.tradeCounterparty = counter ? counter.filter((l) => !overlap.has(l.itemId)) : null;
+      const attributed = new Set(
+        [...(base.tradeOwn ?? []), ...(base.tradeCounterparty ?? [])].map((l) => l.itemId)
+      );
       const rest = candidates.filter((c) => !attributed.has(c.itemId));
       if (rest.length > 0) base.tradeUnlabeled = toLines(rest).lines;
     } else if (candidates.length > 0) {

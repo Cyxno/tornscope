@@ -144,7 +144,6 @@ export class CompanionPanel {
     panel.style.pointerEvents = "auto";
     this.head = el("div", "ts-head");
     const title = el("span", "ts-title");
-    title.innerHTML = "";
     const t1 = document.createElement("span");
     t1.textContent = "TornScope ";
     const t2 = document.createElement("em");

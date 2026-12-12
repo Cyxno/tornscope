@@ -20,10 +20,16 @@ anchor fires minutes later.
 
 ## Safety analysis (why this fits the existing architecture)
 
-- **Bounded cost:** at most one extra Torn catalog call per day
-  (flag-guarded; normally zero — the first user's natural anchor
-  usually produces today's snapshot before/around the first tick
-  anyway, after which the check short-circuits).
+- **Bounded cost:** the trigger fires on the first tick of a UTC day
+  that has no snapshot yet — in practice shortly after 00:00 UTC on an
+  unobserved day, i.e. it advances that day's catalog sync to just
+  after midnight rather than adding a second one: the enqueued sync's
+  success resets the user's anchor by +24h (runner), and once any
+  snapshot exists the check short-circuits for the rest of the day.
+  Net effect ≤1 catalog call/day for the chosen user (the flag also
+  bounds the enqueue itself to once/day). If that sync *fails*, the
+  day's attempt is consumed, but BullMQ's built-in retry (2 attempts,
+  60s backoff) rescues most transient failures without another trigger.
 - **No new writer:** reuses `syncQueue.add(SYNC_JOB_NAME, …)` with the
   shared `buildSyncJobId` helper and the runner's claim/deadline
   machinery; the snapshot write path is untouched.

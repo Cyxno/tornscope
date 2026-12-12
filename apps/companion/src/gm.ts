@@ -45,14 +45,18 @@ export function gmGetValue<T>(key: string, fallback: T): T {
 }
 
 export function gmSetValue(key: string, value: unknown): void {
-  memoryStore.set(key, value);
+  // Script-manager storage ONLY when available: the in-memory fallback
+  // exists solely for environments without a userscript manager (tests),
+  // so in real use the token never sits in a JS-side map (review minor).
   try {
     if (gmAvailable(typeof GM_setValue !== "undefined" ? GM_setValue : undefined)) {
       GM_setValue(key, value);
+      return;
     }
   } catch {
-    /* memory copy already stored */
+    /* fall through to memory store */
   }
+  memoryStore.set(key, value);
 }
 
 export function gmDeleteValue(key: string): void {

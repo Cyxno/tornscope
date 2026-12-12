@@ -70,6 +70,16 @@ export interface EnsureSnapshotResult {
   reason: "disabled" | "already-attempted" | "already-observed" | "no-credential" | "enqueued" | "error";
 }
 
+async function markSafe(deps: SnapshotTriggerDeps, dayKey: string): Promise<void> {
+  try {
+    await deps.markAttempted(dayKey);
+  } catch (err) {
+    // A failed flag write must not re-enqueue every tick: the next tick
+    // will short-circuit on snapshotsToday > 0 once the catalog lands.
+    logger.warn({ err: (err as Error).message }, "snapshot trigger: could not persist daily attempt flag");
+  }
+}
+
 export async function maybeEnsureDailyCatalogSnapshot(
   syncQueue: Queue<SyncJobData>,
   deps: SnapshotTriggerDeps = defaultDeps()
@@ -77,10 +87,11 @@ export async function maybeEnsureDailyCatalogSnapshot(
   if (!env.snapshotEarlyTrigger.enabled) return { enqueued: false, reason: "disabled" };
   try {
     const dayKey = `snapshot_ensure:${utcDayStart(new Date()).toISOString().slice(0, 10)}`;
-    if (await deps.alreadyAttempted(dayKey)) return { enqueued: false, reason: "already-attempted" };
-    if ((await deps.snapshotsToday()) > 0) {
-      await deps.markAttempted(dayKey);
-      return { enqueued: false, reason: "already-observed" };
+    const attemptedToday = await deps.alreadyAttempted(dayKey);
+    const snapshotsToday = attemptedToday ? 1 : await deps.snapshotsToday();
+    if (!shouldEnsureDailyCatalogSnapshot({ enabled: true, snapshotsToday, attemptedToday })) {
+      if (!attemptedToday && snapshotsToday > 0) await markSafe(deps, dayKey);
+      return { enqueued: false, reason: attemptedToday ? "already-attempted" : "already-observed" };
     }
     const userId = await deps.firstCredentialUserId();
     if (!userId) return { enqueued: false, reason: "no-credential" };
@@ -89,7 +100,7 @@ export async function maybeEnsureDailyCatalogSnapshot(
       { userId, resource: "torn_catalog", manual: true },
       { jobId: buildSyncJobId(userId, "torn_catalog", Date.now()) }
     );
-    await deps.markAttempted(dayKey);
+    await markSafe(deps, dayKey);
     logger.info(
       { userId, resource: "torn_catalog" },
       "early daily catalog snapshot sync enqueued (no snapshot observed yet today)"

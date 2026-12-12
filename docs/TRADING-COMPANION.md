@@ -48,10 +48,11 @@ come from the server; parsers extract **identity + quantity only**.
   so. The script never clicks Torn controls: it cannot accept, send or
   modify a trade.
 - **Bazaar** (`bazaar.php`): own stock valued at market price, against
-  **known historical cost basis** (per-unit from the journal;
-  unknown stays `unknown` — today's price is never substituted), plus
-  estimated net under the bazaar-channel fee preset, targets, and
-  score/confidence where available.
+  **known historical cost basis** (per-unit from the journal, capped at
+  the journal-recorded quantity — stock beyond the recorded position
+  has no known basis and renders `unknown`; today's price is never
+  substituted), plus estimated net under the bazaar-channel fee preset,
+  targets, and score/confidence where available.
 
 ## 3. Pairing & security model
 
@@ -62,9 +63,15 @@ the userscript), and not a browser session credential.
 - **Issuance:** session-authenticated, same-origin-guarded POST creates
   a token: `tsc_` + 32 random bytes (base64url). Only the SHA-256 hash
   (`hashToken`, same construction as browser sessions) is stored;
-  plaintext is returned exactly once. Max 10 active tokens per user;
-  creation rate-limited (10/10 min/user); demo profiles cannot mutate
-  (existing demo guard).
+  plaintext is returned exactly once. Max 10 active (non-expired,
+  non-revoked) tokens per user; creation rate-limited (10/10 min/user);
+  optional `expiresInDays` (1–365) at creation. Token *creation* is
+  blocked for demo profiles (existing demo guard on the session
+  surface, plus a service-level check). Note the asymmetry by design:
+  once issued, a token acts on its owner's real profile even while that
+  user's browser session happens to be in demo view — the token is
+  bound to the profile, not to a browsing session. The synthetic demo
+  identity itself can never hold tokens.
 - **Authentication:** context/watchlist endpoints accept **only**
   `Authorization: Bearer …`. Session cookies are rejected there by
   design, and no anonymous profile is ever created for a token request.
@@ -86,11 +93,16 @@ the userscript), and not a browser session credential.
   styles cannot leak into Torn.
 - **Transport/storage:** requests go via `GM_xmlhttpRequest` directly
   from the userscript to the configured TornScope origin (no Torn.com
-  network involvement, no page localStorage/cookies). The token is
-  never logged (server logger redacts `authorization`; client logs
-  nothing sensitive). `@connect *` is required because self-hosted
-  instances have arbitrary origins; the script's only outbound calls go
-  to the user-configured TornScope URL.
+  network involvement, no page localStorage/cookies). In a real
+  userscript manager the token lives only in manager storage
+  (`GM_setValue`); an in-memory copy exists solely as a fallback in
+  manager-less environments (tests/dev). The token is never logged
+  (server logger redacts `authorization`; client logs nothing
+  sensitive). `@connect *` is required because self-hosted instances
+  have arbitrary origins; the script's only outbound calls go to the
+  user-configured TornScope URL. Configuring an `http://` instance URL
+  would send the token unencrypted — use https (the UI and install
+  guide say so; http is accepted for trusted LAN/dev setups only).
 - **Kill switches:** per-token revoke (Settings), per-instance
   `COMPANION_ENABLED=false` (all `/api/companion/*` → 404), per-user
   profile deletion (FK cascade), optional `expiresAt`.
