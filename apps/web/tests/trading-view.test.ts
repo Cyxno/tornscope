@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   PRICE_HISTORY_RANGE_OPTIONS,
+  dealConfidenceLabel,
+  dealGateReasonLabel,
+  dealSignalLabel,
   formatChangePct,
+  liquidityTierLabel,
   localInputToUnix,
   moneyInputValue,
   parseItemId,
@@ -126,6 +130,31 @@ describe("targetState labels", () => {
     expect(targetState({ direction: "below", satisfiedNow: true, currentPrice: 90 })).toMatch(/below target now/);
     expect(targetState({ direction: "above", satisfiedNow: false, currentPrice: 90 })).toMatch(/below target/);
     expect(targetState({ direction: "below", satisfiedNow: null, currentPrice: null })).toMatch(/no current price/);
+  });
+});
+
+describe("deal finder display helpers (2.14.2)", () => {
+  it("deals is a first-class trading tab", () => {
+    expect(parseTradingTab("?tab=deals")).toBe("deals");
+    expect(tradingHref("deals")).toBe("/trading?tab=deals");
+  });
+
+  it("liquidity tiers are evidence wording, never volume claims", () => {
+    expect(liquidityTierLabel("strong")).toBe("Strong evidence");
+    expect(liquidityTierLabel("moderate")).toBe("Moderate evidence");
+    expect(liquidityTierLabel("limited")).toBe("Limited evidence");
+    expect(liquidityTierLabel("unknown")).toBe("Unknown");
+  });
+
+  it("confidence and gate labels are plain language", () => {
+    expect(dealConfidenceLabel("complete")).toBe("Complete");
+    expect(dealConfidenceLabel("partial")).toBe("Partial");
+    expect(dealConfidenceLabel("unavailable")).toBe("Unavailable");
+    expect(dealGateReasonLabel("insufficient_observations")).toContain("7 daily observations");
+    expect(dealGateReasonLabel("stale_observation")).toContain("48 hours");
+    expect(dealGateReasonLabel("no_current_price")).toContain("unpriced");
+    expect(dealSignalLabel("sharp_7d_drop")).toBe("Sharp 7d drop");
+    expect(dealSignalLabel("something_new")).toBe("something_new");
   });
 });
 

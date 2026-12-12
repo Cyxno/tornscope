@@ -8,6 +8,9 @@
  * the same split the goals/money pages use.
  */
 import type {
+  DealDataConfidence,
+  DealGateReason,
+  DealLiquidityTier,
   TradingFigure,
   TradingPositionView,
   TradingPriceHistoryRange,
@@ -15,7 +18,7 @@ import type {
   TradingTransactionType,
 } from "@tornscope/shared";
 
-export const TRADING_TABS = ["overview", "watchlist", "portfolio", "transactions", "item"] as const;
+export const TRADING_TABS = ["overview", "watchlist", "portfolio", "transactions", "item", "deals"] as const;
 export type TradingTab = (typeof TRADING_TABS)[number];
 
 export function parseTradingTab(search: string): TradingTab {
@@ -208,4 +211,70 @@ export function formatChangePct(pct: number | null): string {
   if (pct == null || !Number.isFinite(pct)) return "—";
   const sign = pct > 0 ? "+" : "";
   return `${sign}${pct}%`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deal Finder (2.14.2) display helpers                                         */
+/* -------------------------------------------------------------------------- */
+
+export const DEAL_SEGMENTS = ["opportunities", "analysis", "calculator", "saved"] as const;
+export type DealSegment = (typeof DEAL_SEGMENTS)[number];
+
+export const DEAL_SORT_OPTIONS: { value: string; label: string }[] = [
+  { value: "score", label: "Score" },
+  { value: "margin", label: "Margin %" },
+  { value: "deviation", label: "Biggest dip" },
+  { value: "freshness", label: "Freshest" },
+];
+
+/** Human label for a liquidity-evidence tier. Always evidence wording —
+ *  these tiers describe observation density, never proven sales volume. */
+export function liquidityTierLabel(tier: DealLiquidityTier): string {
+  switch (tier) {
+    case "strong":
+      return "Strong evidence";
+    case "moderate":
+      return "Moderate evidence";
+    case "limited":
+      return "Limited evidence";
+    case "unknown":
+      return "Unknown";
+  }
+}
+
+/** Human label for the Data Confidence axis (separate from score/liquidity). */
+export function dealConfidenceLabel(c: DealDataConfidence): string {
+  switch (c) {
+    case "complete":
+      return "Complete";
+    case "partial":
+      return "Partial";
+    case "unavailable":
+      return "Unavailable";
+  }
+}
+
+/** Why an item is NOT an opportunity (hard gates), in plain language. */
+export function dealGateReasonLabel(reason: DealGateReason): string {
+  switch (reason) {
+    case "insufficient_observations":
+      return "Fewer than 7 daily observations in 30 days";
+    case "stale_observation":
+      return "Last observation over 48 hours old";
+    case "no_current_price":
+      return "No current catalog price (unpriced)";
+    case "no_reference_price":
+      return "No 30-day reference price yet";
+  }
+}
+
+export const DEAL_SIGNAL_LABELS: Record<string, string> = {
+  sharp_7d_drop: "Sharp 7d drop",
+  sharp_7d_rise: "Sharp 7d rise",
+  below_30d_range: "Below 30d range",
+  above_30d_range: "Above 30d range",
+};
+
+export function dealSignalLabel(signal: string): string {
+  return DEAL_SIGNAL_LABELS[signal] ?? signal;
 }

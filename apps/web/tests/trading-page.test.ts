@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const page = read("../src/routes/trading/+page.svelte");
 const form = read("../src/lib/components/trading/TransactionForm.svelte");
+const calculator = read("../src/lib/components/trading/DealCalculator.svelte");
+const savedPanel = read("../src/lib/components/trading/SavedDealsPanel.svelte");
 
 describe("trading page honesty contracts", () => {
   it("market intelligence: history is observed data — never reconstructed, never zero-filled (2.14.1)", () => {
@@ -47,5 +49,29 @@ describe("trading page honesty contracts", () => {
     for (const label of ["Overview", "Watchlist", "Portfolio", "Transactions", "Item intelligence"]) {
       expect(page).toContain(`label: "${label}"`);
     }
+  });
+
+  it("deal finder: opportunities are gated, theoretical and never a probability (2.14.2)", () => {
+    expect(page).toContain('label: "Deal Finder"');
+    expect(page).toContain("tradingOpportunities");
+    expect(page).toContain("not a profit probability");
+    expect(page).toContain("No opportunities right now");
+    expect(page).toContain("scoreFactors");
+    expect(page).toContain("liquidityTierLabel");
+    expect(page).toContain("dealGateReasonLabel");
+  });
+
+  it("deal calculator: shared math, labelled fee assumptions, overridable fees", () => {
+    expect(calculator).toContain("calculateDeal");
+    expect(calculator).toContain("preset.assumptionNote");
+    expect(calculator).toContain("Theoretical calculation at your prices");
+    expect(calculator).toContain("not market forecasts");
+  });
+
+  it("saved deals: plans are labels only, never journal entries", () => {
+    expect(savedPanel).toContain("Purchased (label only)");
+    expect(savedPanel).toContain("never creates journal");
+    expect(page).toContain("SavedDealsPanel");
+    expect(page).toContain("never creates a transaction, position or profit");
   });
 });
