@@ -102,6 +102,10 @@ model User {
   notificationEvents   NotificationEvent[]
   todayLastKnown       TodayLastKnown?
   goals                Goal[]
+  tradingWatchlistItems TradingWatchlistItem[]
+  tradingPriceTargets   TradingPriceTarget[]
+  tradingPositions      TradingPosition[]
+  tradingTransactions   TradingTransaction[]
   activityEvents       ActivityEvent[]
   alertRules           AlertRule[]
   alertChannels        AlertChannel[]
@@ -1202,6 +1206,115 @@ model Goal {
 
   @@index([userId, status])
   @@index([userId, metric])
+}
+
+/* -------------------------------------------------------------------------- */
+/* Trading Foundation (2.14.0)                                                 */
+/* -------------------------------------------------------------------------- */
+
+/// One watched Torn item per user. desiredBuy/Sell and min/max are planning
+/// prices (user intent); evaluable alert thresholds live in
+/// TradingPriceTarget so the alerts engine can evaluate many targets under
+/// one rule later (goal_milestone precedent). itemId is a loose Torn item id
+/// (TravelItemEvent precedent): catalog rows may be absent, which reads as
+/// "unpriced", never as price 0.
+model TradingWatchlistItem {
+  id               String   @id @default(cuid())
+  userId           String
+  itemId           Int
+  note             String?
+  desiredBuyPrice  BigInt?
+  desiredSellPrice BigInt?
+  minPrice         BigInt?
+  maxPrice         BigInt?
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([userId, active])
+}
+
+/// Alert-ready price threshold for one item. direction: "below" | "above".
+/// 2.14.0 stores and manages targets and reports whether the current catalog
+/// price satisfies them; firing through the alerts engine is a later 2.14.x
+/// step (one trading_price_target rule evaluating many target rows).
+model TradingPriceTarget {
+  id             String   @id @default(cuid())
+  userId         String
+  itemId         Int
+  direction      String
+  thresholdPrice BigInt
+  note           String?
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, itemId])
+  @@index([userId, enabled])
+}
+
+/// Stored projection of one item's TradingTransaction ledger, recomputed by
+/// replay inside the same DB transaction as every ledger mutation, so it can
+/// never drift or double-process. totalCostBasis is meaningful only while
+/// costBasisKnown; realizedPnlComplete is false when any sale consumed
+/// unknown-basis units (the excluded part is never guessed at market price).
+model TradingPosition {
+  id                    String   @id @default(cuid())
+  userId                String
+  itemId                Int
+  quantity              Int      @default(0)
+  totalCostBasis        BigInt   @default(0)
+  costBasisKnown        Boolean  @default(false)
+  realizedPnl           BigInt   @default(0)
+  realizedPnlComplete   Boolean  @default(true)
+  /// manual | imported | mixed — how the recorded quantity came to exist.
+  /// Torn-derived holdings are never fabricated; see docs/TRADING.md.
+  quantitySource        String   @default("manual")
+  note                  String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([userId, quantity])
+}
+
+/// User-entered trade ledger and the source of truth for positions.
+/// type: buy | sell | adjustment | deposit | withdrawal. quantity is signed
+/// for adjustments, positive otherwise (0 for item-less cash movements).
+/// totalValue is computed server-side (quantity × unitPrice, or the cash
+/// amount for item-less deposit/withdrawal) and never client-supplied.
+/// externalRef is an optional idempotency key (unique per user; Postgres
+/// permits many NULLs), mirroring MoneyEvent's (userId, source, sourceRef).
+model TradingTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  itemId      Int?
+  type        String
+  quantity    Int      @default(0)
+  unitPrice   BigInt?
+  fee         BigInt   @default(0)
+  totalValue  BigInt?
+  occurredAt  DateTime
+  /// manual | imported | system
+  source      String   @default("manual")
+  externalRef String?
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, externalRef])
+  @@index([userId, occurredAt])
+  @@index([userId, itemId, occurredAt])
+  @@index([userId, type, occurredAt])
 }
 
 /* -------------------------------------------------------------------------- */

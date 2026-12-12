@@ -362,3 +362,16 @@ are recreated (`docker compose up -d --no-deps web api worker`), leaving
 PostgreSQL and Redis untouched. Rollback is application-only (restore the
 previous version pin and image pins); because the schema is unchanged, no
 database restore is ever needed for this release.
+
+## 2.14.0 migration delta (Trading Foundation)
+
+One additive migration: `20261212140000_trading_foundation` (37th). Creates
+four new tables only — `TradingWatchlistItem`, `TradingPriceTarget`,
+`TradingPosition`, `TradingTransaction` — each user-scoped with an
+`ON DELETE CASCADE` foreign key to `User`, plus their indexes/uniques. No
+existing table, column or index is altered, dropped or renamed; no backfill
+is required (new tables start empty, positions are built by replaying
+user-entered transactions). Production baseline after this release:
+`20261212140000_trading_foundation` (37 migrations). Rollback before any
+user data exists is drop-table; after data exists, roll forward only.
+Details: `docs/TRADING.md` §2–3.
