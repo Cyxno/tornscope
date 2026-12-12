@@ -156,9 +156,14 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
             timeout: 60_000,
             env: { ...process.env, SMOKE_EVENTS: eventsFile },
           }).then((r) => {
-            // Child stdout carries pino log lines; our JSON is the last line.
-            const lastLine = String(r.stdout).trim().split("\n").filter(Boolean).pop() ?? "{}";
-            return JSON.parse(lastLine) as { enqueued: boolean; reason: string };
+            // Child stdout interleaves pino log lines with our result JSON.
+            for (const line of String(r.stdout).trim().split("\n").reverse()) {
+              try {
+                const parsed = JSON.parse(line) as { enqueued?: boolean; reason?: string };
+                if (typeof parsed.enqueued === "boolean") return parsed as { enqueued: boolean; reason: string };
+              } catch { /* keep scanning */ }
+            }
+            throw new Error(`child produced no result JSON: ${String(r.stdout).slice(0, 200)}`);
           })
         )
       );
