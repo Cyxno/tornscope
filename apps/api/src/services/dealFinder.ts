@@ -1,0 +1,475 @@
+/**
+ * Deal Finder service (2.14.2). Scanner + item analysis compute ON READ
+ * from TornItemPriceSnapshot observations (no persisted evaluations — the
+ * result set is bounded by the priced catalog and aggregation is one
+ * batched query; see perf test). SavedDeal plans are the only persisted
+ * Deal Finder data and are strictly user-scoped: foreign ids answer 404.
+ * A saved deal never creates a TradingTransaction or moves a position.
+ */
+import { buildTradingMarketView, evaluatePriceTarget, summarizeDealObservations, type DealObservationSummary } from "@tornscope/analytics";
+import { getPrismaClient, Prisma } from "@tornscope/database";
+import {
+  calculateDeal,
+  dealFeePreset,
+  type DealChannel,
+  type DealEvaluationView,
+  type DealItemAnalysis,
+  type SavedDealCreateInput,
+  type SavedDealUpdateInput,
+  type SavedDealView,
+  type TradingOpportunitiesResponse,
+  type TradingPricePoint,
+} from "@tornscope/shared";
+import { errors } from "../errors.js";
+
+type Db = ReturnType<typeof getPrismaClient>;
+
+const sec = (d: Date | null | undefined): number | null => (d ? Math.floor(d.getTime() / 1000) : null);
+const num = (b: bigint | null | undefined): number | null => (b == null ? null : Number(b));
+
+interface CatalogRow {
+  itemId: number;
+  name: string;
+  type: string;
+  marketPrice: bigint | null;
+}
+
+async function loadCatalogByIds(db: Db, ids: readonly number[]): Promise<Map<number, CatalogRow>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db.tornItemCatalog.findMany({
+    where: { itemId: { in: unique } },
+    select: { itemId: true, name: true, type: true, marketPrice: true },
+  });
+  return new Map(rows.map((r) => [r.itemId, r]));
+}
+
+function toEvaluationView(
+  itemId: number,
+  catalog: CatalogRow | undefined,
+  summary: DealObservationSummary,
+  flags: { onWatchlist: boolean; inPortfolio: boolean; targetMatches: boolean }
+): DealEvaluationView {
+  return {
+    itemId,
+    name: catalog?.name ?? null,
+    type: catalog?.type ?? null,
+    currentPrice: summary.currentPrice,
+    referencePrice: summary.referencePrice,
+    deviationPct: summary.deviationPct,
+    theoreticalNetPerUnit: summary.theoreticalNetPerUnit,
+    theoreticalNetPct: summary.theoreticalNetPct,
+    capitalRequiredPerUnit: summary.capitalRequiredPerUnit,
+    gatesPassed: summary.gatesPassed,
+    gateReasons: summary.gateReasons,
+    opportunityScore: summary.opportunityScore,
+    scoreFactors: summary.scoreFactors,
+    dataConfidence: summary.dataConfidence,
+    confidenceReasons: summary.confidenceReasons,
+    liquidityTier: summary.liquidityTier,
+    signals: summary.signals,
+    points30d: summary.points30d,
+    lastObservedAt: summary.lastObservedAt,
+    median30d: summary.median30d,
+    average30d: summary.average30d,
+    min30d: summary.min30d,
+    max30d: summary.max30d,
+    volatilityCv30d: summary.volatilityCv30d,
+    onWatchlist: flags.onWatchlist,
+    inPortfolio: flags.inPortfolio,
+    targetMatches: flags.targetMatches,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Opportunity scanner                                                          */
+/* -------------------------------------------------------------------------- */
+
+export type OpportunitySort = "score" | "margin" | "deviation" | "freshness";
+
+export interface OpportunityFilters {
+  q?: string;
+  minMarginPct?: number;
+  minScore?: number;
+  maxBuyPrice?: number;
+  minConfidence?: "complete" | "partial";
+  watchlistOnly?: boolean;
+  portfolioOnly?: boolean;
+  sort?: OpportunitySort;
+  limit: number;
+  cursor?: string;
+}
+
+function sortValue(item: DealEvaluationView, sort: OpportunitySort): number {
+  switch (sort) {
+    case "margin":
+      return item.theoreticalNetPct ?? Number.NEGATIVE_INFINITY;
+    case "deviation":
+      return item.deviationPct ?? Number.POSITIVE_INFINITY;
+    case "freshness":
+      return item.lastObservedAt ?? 0;
+    default:
+      return item.opportunityScore ?? Number.NEGATIVE_INFINITY;
+  }
+}
+
+function encodeOpportunityCursor(value: number, itemId: number): string {
+  return Buffer.from(JSON.stringify({ v: value, id: itemId }), "utf8").toString("base64url");
+}
+
+function decodeOpportunityCursor(cursor: string | undefined): { v: number; id: number } | null {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { v?: unknown; id?: unknown };
+    if (typeof parsed.v !== "number" || !Number.isFinite(parsed.v) || typeof parsed.id !== "number") return null;
+    return { v: parsed.v, id: parsed.id };
+  } catch {
+    return null;
+  }
+}
+
+export async function getOpportunities(
+  userId: string,
+  filters: OpportunityFilters
+): Promise<TradingOpportunitiesResponse> {
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const sort: OpportunitySort = filters.sort ?? "score";
+  const ascending = sort === "deviation"; // most negative deviation first
+
+  const term = filters.q?.trim();
+  const catalogRows = await db.tornItemCatalog.findMany({
+    where: {
+      marketPrice: { not: null, gt: 0 },
+      ...(term ? { name: { contains: term, mode: "insensitive" as const } } : {}),
+    },
+    select: { itemId: true, name: true, type: true, marketPrice: true },
+  });
+  if (catalogRows.length === 0) return { items: [], nextCursor: null };
+  const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+
+  const [watchRows, positionRows, targetRows] = await Promise.all([
+    db.tradingWatchlistItem.findMany({ where: { userId, active: true }, select: { itemId: true } }),
+    db.tradingPosition.findMany({ where: { userId, quantity: { not: 0 } }, select: { itemId: true } }),
+    db.tradingPriceTarget.findMany({
+      where: { userId, enabled: true },
+      select: { itemId: true, direction: true, thresholdPrice: true },
+    }),
+  ]);
+  const watchlistIds = new Set(watchRows.map((r) => r.itemId));
+  const portfolioIds = new Set(positionRows.map((r) => r.itemId));
+  const targetsByItem = new Map<number, Array<{ direction: string; thresholdPrice: bigint }>>();
+  for (const t of targetRows) {
+    const list = targetsByItem.get(t.itemId) ?? [];
+    list.push(t);
+    targetsByItem.set(t.itemId, list);
+  }
+
+  let candidateIds = catalogRows.map((r) => r.itemId);
+  if (filters.watchlistOnly) candidateIds = candidateIds.filter((id) => watchlistIds.has(id));
+  if (filters.portfolioOnly) candidateIds = candidateIds.filter((id) => portfolioIds.has(id));
+  if (candidateIds.length === 0) return { items: [], nextCursor: null };
+
+  const since30 = new Date((nowSec - 30 * 86_400) * 1000);
+  const [snapRows, lastGroups] = await Promise.all([
+    db.tornItemPriceSnapshot.findMany({
+      where: { itemId: { in: candidateIds }, observedAt: { gte: since30 } },
+      orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+      select: { itemId: true, price: true, observedAt: true },
+    }),
+    db.tornItemPriceSnapshot.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: candidateIds } },
+      _max: { observedAt: true },
+    }),
+  ]);
+  const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+  const pointsByItem = new Map<number, TradingPricePoint[]>();
+  for (const row of snapRows) {
+    const list = pointsByItem.get(row.itemId) ?? [];
+    list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
+    pointsByItem.set(row.itemId, list);
+  }
+
+  const items: DealEvaluationView[] = [];
+  for (const itemId of candidateIds) {
+    const cat = catalog.get(itemId)!;
+    const currentPrice = num(cat.marketPrice);
+    const summary = summarizeDealObservations({
+      points: pointsByItem.get(itemId) ?? [],
+      currentPrice,
+      nowSec,
+      lastObservedAt: sec(lastByItem.get(itemId) ?? null),
+    });
+    // Hard gates first: non-passing items NEVER become opportunities.
+    if (!summary.gatesPassed || summary.opportunityScore == null) continue;
+    if (filters.minScore != null && summary.opportunityScore < filters.minScore) continue;
+    if (filters.minMarginPct != null && (summary.theoreticalNetPct == null || summary.theoreticalNetPct < filters.minMarginPct)) continue;
+    if (filters.maxBuyPrice != null && (summary.currentPrice == null || summary.currentPrice > filters.maxBuyPrice)) continue;
+    if (filters.minConfidence === "complete" && summary.dataConfidence !== "complete") continue;
+    const targets = targetsByItem.get(itemId) ?? [];
+    const targetMatches = targets.some(
+      (t) => evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice) === true
+    );
+    items.push(
+      toEvaluationView(itemId, cat, summary, {
+        onWatchlist: watchlistIds.has(itemId),
+        inPortfolio: portfolioIds.has(itemId),
+        targetMatches,
+      })
+    );
+  }
+
+  items.sort((a, b) => {
+    const av = sortValue(a, sort);
+    const bv = sortValue(b, sort);
+    if (av !== bv) return ascending ? av - bv : bv - av;
+    return a.itemId - b.itemId;
+  });
+
+  const cursor = decodeOpportunityCursor(filters.cursor);
+  if (filters.cursor && !cursor) throw errors.validation({ cursor: ["invalid cursor"] });
+  const afterCursor = cursor
+    ? items.filter((item) => {
+        const v = sortValue(item, sort);
+        if (v !== cursor.v) return ascending ? v > cursor.v : v < cursor.v;
+        return item.itemId > cursor.id;
+      })
+    : items;
+  const page = afterCursor.slice(0, filters.limit);
+  const nextCursor =
+    afterCursor.length > filters.limit && page.length > 0
+      ? encodeOpportunityCursor(sortValue(page[page.length - 1]!, sort), page[page.length - 1]!.itemId)
+      : null;
+  return { items: page, nextCursor };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Item analysis                                                                */
+/* -------------------------------------------------------------------------- */
+
+export async function getItemAnalysis(userId: string, itemId: number): Promise<DealItemAnalysis> {
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const [catRow, snapDesc, posRow, targetRows, watchRow] = await Promise.all([
+    db.tornItemCatalog.findUnique({ where: { itemId }, select: { itemId: true, name: true, type: true, marketPrice: true } }),
+    db.tornItemPriceSnapshot.findMany({
+      where: { itemId },
+      orderBy: { observedAt: "desc" },
+      take: 1000,
+      select: { price: true, observedAt: true },
+    }),
+    db.tradingPosition.findFirst({ where: { userId, itemId } }),
+    db.tradingPriceTarget.findMany({ where: { userId, itemId }, orderBy: [{ createdAt: "asc" }] }),
+    db.tradingWatchlistItem.findFirst({ where: { userId, itemId, active: true }, select: { itemId: true } }),
+  ]);
+
+  const points: TradingPricePoint[] = snapDesc
+    .map((r) => ({ t: Math.floor(r.observedAt.getTime() / 1000), price: Number(r.price) }))
+    .reverse();
+  const currentPrice = num(catRow?.marketPrice);
+  const summary = summarizeDealObservations({
+    points,
+    currentPrice,
+    nowSec,
+    lastObservedAt: points.length ? points[points.length - 1]!.t : null,
+  });
+
+  const since7 = nowSec - 7 * 86_400;
+  const p7 = points.filter((p) => p.t >= since7);
+
+  const position = posRow
+    ? {
+        quantity: posRow.quantity,
+        averageCost: buildTradingMarketView(
+          {
+            quantity: posRow.quantity,
+            totalCostBasis: Number(posRow.totalCostBasis),
+            costBasisKnown: posRow.costBasisKnown,
+            realizedPnl: Number(posRow.realizedPnl),
+            realizedPnlComplete: posRow.realizedPnlComplete,
+          },
+          currentPrice
+        ).averageCost,
+        totalCostBasis: posRow.costBasisKnown ? Number(posRow.totalCostBasis) : null,
+        costBasisKnown: posRow.costBasisKnown,
+      }
+    : null;
+
+  const targets = targetRows.map((t) => ({
+    id: t.id,
+    direction: t.direction as "below" | "above",
+    thresholdPrice: Number(t.thresholdPrice),
+    enabled: t.enabled,
+    satisfiedNow: evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice),
+  }));
+
+  const window7 = summarizeWindow7(p7);
+  const base = toEvaluationView(itemId, catRow ?? undefined, summary, {
+    onWatchlist: watchRow != null,
+    inPortfolio: posRow != null && posRow.quantity !== 0,
+    targetMatches: targets.some((t) => t.enabled && t.satisfiedNow === true),
+  });
+
+  return { ...base, window7d: window7, position, targets };
+}
+
+function summarizeWindow7(points: TradingPricePoint[]): DealItemAnalysis["window7d"] {
+  if (points.length === 0) {
+    return { points: 0, first: null, last: null, min: null, max: null, average: null, changeAbs: null, changePct: null };
+  }
+  const prices = points.map((p) => p.price);
+  const first = prices[0]!;
+  const last = prices[prices.length - 1]!;
+  return {
+    points: points.length,
+    first,
+    last,
+    min: Math.min(...prices),
+    max: Math.max(...prices),
+    average: Math.round(prices.reduce((s, p) => s + p, 0) / prices.length),
+    changeAbs: points.length >= 2 ? last - first : null,
+    changePct: points.length >= 2 && first > 0 ? Math.round(((last - first) / first) * 10000) / 100 : null,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Saved deals (personal plans — never portfolio mutations)                    */
+/* -------------------------------------------------------------------------- */
+
+type SavedDealRow = Prisma.SavedDealGetPayload<object>;
+
+function toSavedDealView(row: SavedDealRow, name: string | null): SavedDealView {
+  return {
+    id: row.id,
+    itemId: row.itemId,
+    name,
+    buyPrice: Number(row.buyPrice),
+    sellPrice: Number(row.sellPrice),
+    quantity: row.quantity,
+    channel: row.channel as DealChannel,
+    feeBps: row.feeBps,
+    otherCosts: Number(row.otherCosts),
+    expectedNet: Number(row.expectedNet),
+    expectedNetPct: row.expectedNetPct,
+    note: row.note,
+    status: row.status as SavedDealView["status"],
+    createdAt: Math.floor(row.createdAt.getTime() / 1000),
+    updatedAt: Math.floor(row.updatedAt.getTime() / 1000),
+  };
+}
+
+async function loadSavedDealOr404(db: Db, userId: string, id: string): Promise<SavedDealRow> {
+  const row = await db.savedDeal.findFirst({ where: { id, userId } });
+  if (!row) throw errors.notFound("Saved deal");
+  return row;
+}
+
+/** Calculator RangeErrors are client input problems (schema-valid fields
+ *  whose products overflow safe-integer money math) → 400, never 500. */
+function calcOr400(input: Parameters<typeof calculateDeal>[0]): ReturnType<typeof calculateDeal> {
+  try {
+    return calculateDeal(input);
+  } catch (err) {
+    if (err instanceof RangeError) throw errors.validation({ message: err.message });
+    throw err;
+  }
+}
+
+export async function createSavedDeal(userId: string, input: SavedDealCreateInput): Promise<SavedDealView> {
+  const db = getPrismaClient();
+  const channel = input.channel ?? "item_market";
+  const feeBps = input.feeBps ?? dealFeePreset(channel).defaultFeeBps;
+  const otherCosts = input.otherCosts ?? 0;
+  const calc = calcOr400({ buyPrice: input.buyPrice, sellPrice: input.sellPrice, quantity: input.quantity, feeBps, otherCosts });
+  const row = await db.savedDeal.create({
+    data: {
+      userId,
+      itemId: input.itemId,
+      buyPrice: BigInt(input.buyPrice),
+      sellPrice: BigInt(input.sellPrice),
+      quantity: input.quantity,
+      channel,
+      feeBps,
+      otherCosts: BigInt(otherCosts),
+      expectedNet: BigInt(calc.net),
+      expectedNetPct: calc.netPct,
+      note: input.note ?? null,
+      status: input.status ?? "watching",
+    },
+  });
+  const catalog = await loadCatalogByIds(db, [row.itemId]);
+  return toSavedDealView(row, catalog.get(row.itemId)?.name ?? null);
+}
+
+export async function listSavedDeals(
+  userId: string,
+  opts: { status?: string; limit: number; cursor?: string }
+): Promise<{ items: SavedDealView[]; nextCursor: string | null }> {
+  const db = getPrismaClient();
+  const where: Prisma.SavedDealWhereInput = { userId, ...(opts.status ? { status: opts.status } : {}) };
+  let cursorWhere: Prisma.SavedDealWhereInput = {};
+  if (opts.cursor) {
+    // Cursor carries FULL millisecond precision (createdAt is TIMESTAMP(3));
+    // second-truncation would skip same-second rows across pages.
+    const raw = Buffer.from(opts.cursor, "base64url").toString("utf8");
+    const idx = raw.indexOf(":");
+    const atMs = Number(raw.slice(0, idx));
+    const id = raw.slice(idx + 1);
+    if (!Number.isFinite(atMs) || Math.abs(atMs) > 8_640_000_000_000_000 || !id) throw errors.validation({ cursor: ["invalid cursor"] });
+    const at = new Date(atMs);
+    cursorWhere = { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: id } }] };
+  }
+  const rows = await db.savedDeal.findMany({
+    where: { ...where, ...cursorWhere },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: opts.limit + 1,
+  });
+  const page = rows.slice(0, opts.limit);
+  const catalog = await loadCatalogByIds(db, page.map((r) => r.itemId));
+  const last = page[page.length - 1];
+  const nextCursor =
+    rows.length > opts.limit && last
+      ? Buffer.from(`${last.createdAt.getTime()}:${last.id}`, "utf8").toString("base64url")
+      : null;
+  return { items: page.map((r) => toSavedDealView(r, catalog.get(r.itemId)?.name ?? null)), nextCursor };
+}
+
+export async function updateSavedDeal(userId: string, id: string, input: SavedDealUpdateInput): Promise<SavedDealView> {
+  const db = getPrismaClient();
+  const existing = await loadSavedDealOr404(db, userId, id);
+  const channel = input.channel ?? (existing.channel as DealChannel);
+  // Channel CHANGE without an explicit fee re-derives the preset default;
+  // resending the same channel preserves a stored custom fee, and an
+  // explicit feeBps always wins and is stored as-is.
+  const feeBps = input.feeBps ?? (input.channel && input.channel !== existing.channel ? dealFeePreset(channel).defaultFeeBps : existing.feeBps);
+  const buyPrice = input.buyPrice ?? Number(existing.buyPrice);
+  const sellPrice = input.sellPrice ?? Number(existing.sellPrice);
+  const quantity = input.quantity ?? existing.quantity;
+  const otherCosts = input.otherCosts ?? Number(existing.otherCosts);
+  const calc = calcOr400({ buyPrice, sellPrice, quantity, feeBps, otherCosts });
+  const row = await db.savedDeal.update({
+    where: { id: existing.id },
+    data: {
+      buyPrice: BigInt(buyPrice),
+      sellPrice: BigInt(sellPrice),
+      quantity,
+      channel,
+      feeBps,
+      otherCosts: BigInt(otherCosts),
+      expectedNet: BigInt(calc.net),
+      expectedNetPct: calc.netPct,
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+    },
+  });
+  const catalog = await loadCatalogByIds(db, [row.itemId]);
+  return toSavedDealView(row, catalog.get(row.itemId)?.name ?? null);
+}
+
+export async function deleteSavedDeal(userId: string, id: string): Promise<{ deleted: boolean }> {
+  const db = getPrismaClient();
+  const existing = await loadSavedDealOr404(db, userId, id);
+  await db.savedDeal.delete({ where: { id: existing.id } });
+  return { deleted: true };
+}

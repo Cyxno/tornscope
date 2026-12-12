@@ -63,6 +63,12 @@ import type {
   TradingItemIntelligence,
   TradingItemPriceHistory,
   TradingPriceHistoryRange,
+  TradingOpportunitiesResponse,
+  DealItemAnalysis,
+  SavedDealView,
+  SavedDealCreateInput,
+  SavedDealUpdateInput,
+  DealStatus,
 } from "@tornscope/shared";
 
 /**
@@ -317,6 +323,43 @@ export const endpoints = {
   tradingItem: (itemId: number) => api.get<TradingItemIntelligence>(`/trading/items/${itemId}`),
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
+  // ---- 2.14.2 Deal Finder ----
+  tradingOpportunities: (opts: {
+    q?: string;
+    minMarginPct?: number;
+    minScore?: number;
+    maxBuyPrice?: number;
+    minConfidence?: string;
+    watchlistOnly?: boolean;
+    portfolioOnly?: boolean;
+    sort?: string;
+    limit?: number;
+    cursor?: string;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.q) params.set("q", opts.q);
+    if (opts.minMarginPct != null) params.set("minMarginPct", String(opts.minMarginPct));
+    if (opts.minScore != null) params.set("minScore", String(opts.minScore));
+    if (opts.maxBuyPrice != null) params.set("maxBuyPrice", String(opts.maxBuyPrice));
+    if (opts.minConfidence) params.set("minConfidence", opts.minConfidence);
+    if (opts.watchlistOnly) params.set("watchlistOnly", "true");
+    if (opts.portfolioOnly) params.set("portfolioOnly", "true");
+    if (opts.sort) params.set("sort", opts.sort);
+    params.set("limit", String(opts.limit ?? 25));
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    return api.get<TradingOpportunitiesResponse>(`/trading/deals/opportunities?${params.toString()}`);
+  },
+  tradingItemAnalysis: (itemId: number) => api.get<DealItemAnalysis>(`/trading/items/${itemId}/analysis`),
+  tradingDeals: (opts: { status?: DealStatus; limit?: number; cursor?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.status) params.set("status", opts.status);
+    params.set("limit", String(opts.limit ?? 50));
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    return api.get<{ items: SavedDealView[]; nextCursor: string | null }>(`/trading/deals?${params.toString()}`);
+  },
+  tradingCreateDeal: (input: SavedDealCreateInput) => api.post<SavedDealView>("/trading/deals", input),
+  tradingUpdateDeal: (id: string, input: SavedDealUpdateInput) => api.patch<SavedDealView>(`/trading/deals/${id}`, input),
+  tradingDeleteDeal: (id: string) => api.del<{ deleted: boolean }>(`/trading/deals/${id}`),
   insights: () => api.get<InsightsResponse>("/insights"),
   records: (range: QueryRange) => api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`),
   systemHealth: () => api.get<SystemHealthResponse>("/system/health"),

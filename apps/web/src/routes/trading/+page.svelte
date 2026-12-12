@@ -9,6 +9,11 @@
     formatNumberCompact,
     formatSignedMoneyCompact,
     sentimentFor,
+    type DealEvaluationView,
+    type DealItemAnalysis,
+    type SavedDealCreateInput,
+    type SavedDealUpdateInput,
+    type SavedDealView,
     type TradingCatalogItem,
     type TradingItemIntelligence,
     type TradingItemPriceHistory,
@@ -32,11 +37,20 @@
   import ItemPicker from "$lib/components/trading/ItemPicker.svelte";
   import TransactionForm from "$lib/components/trading/TransactionForm.svelte";
   import PriceHistoryChart from "$lib/components/trading/PriceHistoryChart.svelte";
+  import DealCalculator from "$lib/components/trading/DealCalculator.svelte";
+  import SavedDealsPanel from "$lib/components/trading/SavedDealsPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
+    DEAL_SORT_OPTIONS,
     availabilityLabel,
+    dealConfidenceLabel,
+    dealGateReasonLabel,
+    dealSignalLabel,
     formatChangePct,
+    liquidityTierLabel,
+    intInputValue,
+    type DealSegment,
     localInputToUnix,
     moneyInputValue,
     parseItemId,
@@ -120,12 +134,48 @@
   let priceHistoryLoading = $state(false);
   let priceHistorySeq = 0;
 
+  // Deal Finder (2.14.2) state.
+  let dealSegment = $state<DealSegment>("opportunities");
+  let opps = $state<DealEvaluationView[]>([]);
+  let oppsCursor = $state<string | null>(null);
+  let oppsLoading = $state(false);
+  let oppQ = $state("");
+  let oppMinScoreText = $state("");
+  let oppMinMarginText = $state("");
+  let oppMaxBuyText = $state("");
+  let oppMinConfidence = $state("");
+  let oppWatchOnly = $state(false);
+  let oppPortOnly = $state(false);
+  let oppSort = $state("score");
+  let oppSeq = 0;
+  let analysisPick = $state<TradingCatalogItem | null>(null);
+  let analysis = $state<DealItemAnalysis | null>(null);
+  let analysisLoading = $state(false);
+  let analysisSeq = 0;
+  let savedDeals = $state<SavedDealView[]>([]);
+  let savedCursor = $state<string | null>(null);
+  let savedLoading = $state(false);
+  let savedSeq = 0;
+  let calcPreset = $state<{ item: TradingCatalogItem | null; buy: number | null; sell: number | null }>({
+    item: null,
+    buy: null,
+    sell: null,
+  });
+
   const TABS = [
     { value: "overview", label: "Overview" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
     { value: "transactions", label: "Transactions" },
     { value: "item", label: "Item intelligence" },
+    { value: "deals", label: "Deal Finder" },
+  ];
+
+  const DEAL_SEGMENT_OPTIONS = [
+    { value: "opportunities", label: "Opportunities" },
+    { value: "analysis", label: "Item Analysis" },
+    { value: "calculator", label: "Calculator" },
+    { value: "saved", label: "Saved Deals" },
   ];
 
   const isEmpty = $derived(
@@ -219,16 +269,143 @@
     if (itemId != null) void loadPriceHistory(itemId, priceRange);
   }
 
+  /* Deal Finder (2.14.2) loaders — same seq-guard pattern as loadIntel. */
+
+  const oppNum = (text: string): number | undefined => {
+    const t = text.trim();
+    if (t === "") return undefined;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : undefined;
+  };
+
+  async function loadOpportunities(reset: boolean) {
+    const seq = ++oppSeq;
+    oppsLoading = true;
+    try {
+      const minScoreRaw = oppMinScoreText.trim() === "" ? null : intInputValue(oppMinScoreText);
+      const maxBuyRaw = oppMaxBuyText.trim() === "" ? null : moneyInputValue(oppMaxBuyText);
+      const res = await endpoints.tradingOpportunities({
+        q: oppQ.trim() || undefined,
+        minMarginPct: oppNum(oppMinMarginText),
+        minScore: minScoreRaw != null && !Number.isNaN(minScoreRaw) ? minScoreRaw : undefined,
+        maxBuyPrice: maxBuyRaw != null && !Number.isNaN(maxBuyRaw) ? maxBuyRaw : undefined,
+        minConfidence: oppMinConfidence || undefined,
+        watchlistOnly: oppWatchOnly,
+        portfolioOnly: oppPortOnly,
+        sort: oppSort,
+        limit: 25,
+        cursor: reset ? undefined : (oppsCursor ?? undefined),
+      });
+      if (seq !== oppSeq) return;
+      opps = reset ? res.items : [...opps, ...res.items];
+      oppsCursor = res.nextCursor;
+    } catch (err) {
+      if (seq !== oppSeq) return;
+      actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === oppSeq) oppsLoading = false;
+    }
+  }
+
+  async function loadAnalysis(id: number) {
+    const seq = ++analysisSeq;
+    analysisLoading = true;
+    try {
+      const res = await endpoints.tradingItemAnalysis(id);
+      if (seq !== analysisSeq) return;
+      analysis = res;
+    } catch (err) {
+      if (seq !== analysisSeq) return;
+      analysis = null;
+      actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === analysisSeq) analysisLoading = false;
+    }
+  }
+
+  function openDealAnalysis(pick: TradingCatalogItem) {
+    analysisPick = pick;
+    analysis = null;
+    dealSegment = "analysis";
+    void loadAnalysis(pick.itemId);
+  }
+
+  function openOppAnalysis(o: DealEvaluationView) {
+    openDealAnalysis({
+      itemId: o.itemId,
+      name: o.name ?? `Item #${o.itemId}`,
+      type: o.type ?? "",
+      marketPrice: o.currentPrice,
+      // Last OBSERVED time is not a catalog-update time — leave unknown
+      // rather than dressing observation time up as price-update time.
+      priceUpdatedAt: null,
+    });
+  }
+
+  function setDealSegment(next: string) {
+    dealSegment = next as DealSegment;
+    // Leaving the calculator clears any one-shot preset so a later remount
+    // cannot snap the pick back to a stale "calculate with this item".
+    if (dealSegment !== "calculator") calcPreset = { item: null, buy: null, sell: null };
+    if (dealSegment === "saved") void loadSavedDeals(true);
+    if (dealSegment === "opportunities" && opps.length === 0) void loadOpportunities(true);
+  }
+
+  async function loadSavedDeals(reset: boolean) {
+    const seq = ++savedSeq;
+    savedLoading = true;
+    try {
+      const res = await endpoints.tradingDeals({ limit: 50, cursor: reset ? undefined : (savedCursor ?? undefined) });
+      if (seq !== savedSeq) return;
+      savedDeals = reset ? res.items : [...savedDeals, ...res.items];
+      savedCursor = res.nextCursor;
+    } catch (err) {
+      if (seq !== savedSeq) return;
+      actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === savedSeq) savedLoading = false;
+    }
+  }
+
+  async function saveDealFromCalc(input: SavedDealCreateInput) {
+    busy = true;
+    actionError = null;
+    try {
+      await endpoints.tradingCreateDeal(input);
+      calcPreset = { item: null, buy: null, sell: null };
+      dealSegment = "saved";
+      await loadSavedDeals(true);
+    } catch (err) {
+      actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function updateSavedDeal(id: string, patch: SavedDealUpdateInput) {
+    void act(async () => {
+      await endpoints.tradingUpdateDeal(id, patch);
+    }).then(() => void loadSavedDeals(true));
+  }
+
+  function deleteSavedDeal(id: string) {
+    void act(async () => {
+      await endpoints.tradingDeleteDeal(id);
+    }).then(() => void loadSavedDeals(true));
+  }
+
   onMount(() => {
     tab = parseTradingTab(window.location.search);
     itemId = parseItemId(window.location.search);
     void loadAll();
+    if (tab === "deals") void loadOpportunities(true);
   });
 
   function setTab(next: TradingTab, item?: number) {
     tab = next;
     if (item != null) itemId = item;
     if (next === "item" && itemId != null) void loadIntel(itemId);
+    if (next === "deals" && opps.length === 0) void loadOpportunities(true);
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -871,6 +1048,221 @@
                 </tbody>
               </table>
             </div>
+          {/if}
+        </Panel>
+      {/if}
+    </div>
+  {/if}
+
+  {#if tab === "deals"}
+    <div class="mt-6 space-y-4">
+      <SegmentedControl options={DEAL_SEGMENT_OPTIONS} value={dealSegment} onchange={(v) => setDealSegment(v)} ariaLabel="Deal Finder sections" />
+
+      {#if dealSegment === "opportunities"}
+        <Panel title="Opportunities" caption="Only items passing every data gate appear — at least 7 daily observations in 30 days and one from the last 48 hours. The score is an explainable 0–100 ranking of theoretical candidates, not a profit probability.">
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label class="section-label" for="opp-q">Search</label>
+              <input id="opp-q" class="input w-full" type="text" placeholder="Item name…" bind:value={oppQ} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-minscore">Minimum score</label>
+              <input id="opp-minscore" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMinScoreText} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-minmargin">Minimum margin %</label>
+              <input id="opp-minmargin" class="input tnum w-full" type="text" inputmode="decimal" placeholder="any" bind:value={oppMinMarginText} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-maxbuy">Maximum buy $</label>
+              <input id="opp-maxbuy" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMaxBuyText} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-conf">Data confidence</label>
+              <select id="opp-conf" class="input w-full" bind:value={oppMinConfidence}>
+                <option value="">Any passing gates</option>
+                <option value="complete">Complete only</option>
+              </select>
+            </div>
+            <div>
+              <label class="section-label" for="opp-sort">Sort by</label>
+              <select id="opp-sort" class="input w-full" bind:value={oppSort} onchange={() => void loadOpportunities(true)}>
+                {#each DEAL_SORT_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+              </select>
+            </div>
+            <label class="flex items-end gap-2 pb-1 text-sm">
+              <input type="checkbox" bind:checked={oppWatchOnly} onchange={() => void loadOpportunities(true)} /> Watchlist only
+            </label>
+            <label class="flex items-end gap-2 pb-1 text-sm">
+              <input type="checkbox" bind:checked={oppPortOnly} onchange={() => void loadOpportunities(true)} /> In portfolio only
+            </label>
+          </div>
+          <div class="mt-3">
+            <button class="btn btn-sm btn-accent" disabled={oppsLoading} onclick={() => void loadOpportunities(true)}>Scan</button>
+          </div>
+
+          {#if oppsLoading && opps.length === 0}
+            <div class="mt-4"><StateMessage state="loading" compact title="Scanning observed prices" /></div>
+          {:else if opps.length === 0}
+            <div class="mt-4">
+              <StateMessage
+                state="empty"
+                compact
+                title="No opportunities right now"
+                hint="An opportunity needs at least 7 daily observations in 30 days and a fresh one from the last 48 hours. Price history collects forward from first sync — an empty list is the honest result while coverage builds, thin data is never dressed up as a deal, and widening the filters above may reveal more."
+              />
+            </div>
+          {:else}
+            <div class="mt-4 overflow-x-auto">
+              <table class="tsv-table w-full">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th class="text-right">Current ~</th>
+                    <th class="text-right">Median 30d</th>
+                    <th class="text-right">Deviation</th>
+                    <th class="text-right">Theoretical net*</th>
+                    <th class="text-right">Score</th>
+                    <th>Data conf.</th>
+                    <th>Liquidity</th>
+                    <th>Last obs.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each opps as o (o.itemId)}
+                    <tr>
+                      <td>
+                        <button class="font-medium hover:underline" onclick={() => openOppAnalysis(o)}>{o.name ?? `Item #${o.itemId}`}</button>
+                        <span class="block text-xs text-fg-faint">
+                          {o.type ?? ""}{o.onWatchlist ? " · Watchlist" : ""}{o.inPortfolio ? " · Portfolio" : ""}{o.targetMatches ? " · Target met" : ""}
+                          {#each o.signals as s (s)} · {dealSignalLabel(s)}{/each}
+                        </span>
+                      </td>
+                      <td class="tnum text-right">{o.currentPrice != null ? `~${formatMoneyFull(o.currentPrice)}` : "—"}</td>
+                      <td class="tnum text-right">{o.referencePrice != null ? formatMoneyFull(o.referencePrice) : "—"}</td>
+                      <td class="tnum text-right {o.deviationPct != null && o.deviationPct < 0 ? 'text-positive' : o.deviationPct != null && o.deviationPct > 0 ? 'text-negative' : ''}">{formatChangePct(o.deviationPct)}</td>
+                      <td class="tnum text-right">{o.theoreticalNetPerUnit != null ? `${formatSignedMoneyCompact(o.theoreticalNetPerUnit)} (${formatChangePct(o.theoreticalNetPct)})` : "—"}</td>
+                      <td class="tnum text-right font-medium" title={o.scoreFactors.map((f) => `${f.label}: ${f.points}/${f.max}`).join(" · ")}>{o.opportunityScore ?? "—"}</td>
+                      <td>{dealConfidenceLabel(o.dataConfidence)}</td>
+                      <td>{liquidityTierLabel(o.liquidityTier)}</td>
+                      <td class="whitespace-nowrap">{o.lastObservedAt ? formatRelative(o.lastObservedAt) : "—"}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            <p class="mt-2 text-xs text-fg-faint">*Theoretical per-unit margin if bought at the current catalog price and sold at the 30-day median observation, after the standard 5% sale-fee assumption. Selling at that price is not guaranteed. Hover the score for its factor breakdown.</p>
+            {#if oppsCursor}
+              <button class="btn btn-sm mt-3" disabled={oppsLoading} onclick={() => void loadOpportunities(false)}>Load more</button>
+            {/if}
+          {/if}
+        </Panel>
+      {:else if dealSegment === "analysis"}
+        <Panel title="Item analysis" caption="Deep dive from observed daily prices — gates, confidence and liquidity stay separate from the score">
+          <ItemPicker value={analysisPick} onchange={(v) => { analysisPick = v; analysis = null; if (v) void loadAnalysis(v.itemId); }} />
+          {#if !analysisPick}
+            <div class="mt-4"><StateMessage state="empty" compact title="Pick an item" hint="Analysis works from TornScope's own daily observations of Torn's reported market price." /></div>
+          {:else if analysisLoading && !analysis}
+            <div class="mt-4"><StateMessage state="loading" compact title="Loading analysis" /></div>
+          {:else if analysis}
+            {@const a = analysis}
+            <div class="mt-4 space-y-4">
+              <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+                <div><dt class="text-fg-faint">Current ~</dt><dd class="tnum font-medium">{a.currentPrice != null ? `~${formatMoneyFull(a.currentPrice)}` : "unpriced"}</dd><dd class="text-xs text-fg-faint">{a.lastObservedAt ? `observed ${formatRelative(a.lastObservedAt)}` : "never observed"}</dd></div>
+                <div><dt class="text-fg-faint">Median 30d</dt><dd class="tnum font-medium">{a.median30d != null ? formatMoneyFull(a.median30d) : "—"}</dd></div>
+                <div><dt class="text-fg-faint">Average 30d</dt><dd class="tnum font-medium">{a.average30d != null ? formatMoneyFull(a.average30d) : "—"}</dd></div>
+                <div><dt class="text-fg-faint">Min – Max 30d</dt><dd class="tnum font-medium">{a.min30d != null && a.max30d != null ? `${formatMoneyFull(a.min30d)} – ${formatMoneyFull(a.max30d)}` : "—"}</dd></div>
+                <div><dt class="text-fg-faint">Deviation vs median</dt><dd class="tnum font-medium">{formatChangePct(a.deviationPct)}</dd></div>
+                <div><dt class="text-fg-faint">Volatility (CV)</dt><dd class="tnum font-medium">{a.volatilityCv30d != null ? `${Math.round(a.volatilityCv30d * 100)}%` : "—"}</dd><dd class="text-xs text-fg-faint">{a.points30d} obs. in 30d</dd></div>
+              </dl>
+
+              {#if a.gatesPassed}
+                <Notice tone="success">All data gates passed — this item can appear as an opportunity.</Notice>
+              {:else}
+                <Notice tone="warning">
+                  Not an opportunity yet: {a.gateReasons.map(dealGateReasonLabel).join("; ")}. The item stays visible here with its evidence, but no score is manufactured from thin data.
+                </Notice>
+              {/if}
+
+              <div class="grid gap-4 lg:grid-cols-2">
+                <div>
+                  <SectionHeader title="Opportunity score" />
+                  {#if a.opportunityScore != null}
+                    <p class="text-sm"><span class="tnum text-xl font-semibold">{a.opportunityScore}</span> / 100 — ranking only, not a profit probability.</p>
+                    <ul class="mt-2 divide-y divide-border text-sm">
+                      {#each a.scoreFactors as f (f.key)}
+                        <li class="flex items-center justify-between py-1.5">
+                          <span>{f.label}</span>
+                          <span class="tnum text-fg-muted">{f.points}/{f.max}</span>
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="text-sm text-fg-muted">No score while gates fail. Component evidence: {a.scoreFactors.map((f) => `${f.label} ${f.points}/${f.max}`).join(" · ")}</p>
+                  {/if}
+                  <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <div><dt class="text-fg-faint">Data confidence</dt><dd class="font-medium">{dealConfidenceLabel(a.dataConfidence)}</dd></div>
+                    <div><dt class="text-fg-faint">Liquidity confidence</dt><dd class="font-medium">{liquidityTierLabel(a.liquidityTier)}</dd><dd class="text-xs text-fg-faint">From observation density/freshness — not proven sales volume</dd></div>
+                  </dl>
+                </div>
+                <div>
+                  <SectionHeader title="Your position & targets" />
+                  {#if a.position}
+                    <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                      <div><dt class="text-fg-faint">Quantity held</dt><dd class="tnum font-medium">{formatNumberCompact(a.position.quantity)}</dd></div>
+                      <div><dt class="text-fg-faint">Your average cost</dt><dd class="tnum font-medium">{a.position.averageCost != null ? formatMoneyFull(Math.round(a.position.averageCost)) : "unknown basis"}</dd></div>
+                    </dl>
+                  {:else}
+                    <p class="text-sm text-fg-muted">No recorded holdings in this item.</p>
+                  {/if}
+                  {#if a.targets.length > 0}
+                    <ul class="mt-2 divide-y divide-border text-sm">
+                      {#each a.targets as t (t.id)}
+                        <li class="flex items-center justify-between py-1.5">
+                          <span>{t.direction === "below" ? "≤" : "≥"} <span class="tnum font-medium">{formatMoneyFull(t.thresholdPrice)}</span>{t.enabled ? "" : " · disabled"}</span>
+                          <span class="text-fg-faint">{t.satisfiedNow == null ? "no current price" : t.satisfiedNow ? "met now" : "not met"}</span>
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="mt-2 text-sm text-fg-muted">No price targets for this item.</p>
+                  {/if}
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <button class="btn btn-sm" onclick={() => openItem(a.itemId)}>Open in Item Intelligence</button>
+                    <button
+                      class="btn btn-sm btn-accent"
+                      onclick={() => {
+                        calcPreset = {
+                          item: { itemId: a.itemId, name: a.name ?? `Item #${a.itemId}`, type: a.type ?? "", marketPrice: a.currentPrice, priceUpdatedAt: null },
+                          buy: a.currentPrice,
+                          sell: a.median30d,
+                        };
+                        dealSegment = "calculator";
+                      }}
+                    >
+                      Calculate with this item
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          {/if}
+        </Panel>
+      {:else if dealSegment === "calculator"}
+        <Panel title="Profit calculator" caption="Theoretical outcome at your prices — identical math on screen and on the server. Fees are labelled assumptions (Torn publishes no fee schedule in its API) and can be overridden.">
+          <DealCalculator presetItem={calcPreset.item} presetBuy={calcPreset.buy} presetSell={calcPreset.sell} onSave={(input) => void saveDealFromCalc(input)} />
+        </Panel>
+      {:else if dealSegment === "saved"}
+        <Panel title="Saved deals" caption="Personal plans and notes. Saving a deal never creates a transaction, position or profit — record real trades in your journal as usual.">
+          {#if savedLoading && savedDeals.length === 0}
+            <StateMessage state="loading" compact title="Loading saved deals" />
+          {:else if savedDeals.length === 0}
+            <StateMessage state="empty" compact title="No saved deals yet" hint="Save a calculation from the Calculator to track a plan here. Purchased/Sold are labels only until you record a real journal transaction." />
+          {:else}
+            <SavedDealsPanel deals={savedDeals} busy={busy} onUpdate={updateSavedDeal} onDelete={deleteSavedDeal} />
+            {#if savedCursor}
+              <button class="btn btn-sm mt-3" disabled={savedLoading} onclick={() => void loadSavedDeals(false)}>Load more</button>
+            {/if}
           {/if}
         </Panel>
       {/if}

@@ -246,3 +246,89 @@ captured: the `torn/items` payload used here carries no sales-volume field
 items in pre-2.14.1 displays; the snapshot engine and all 2.14.1 statistics
 treat ≤0 as "no price", and aligning the legacy rendering is left to a
 later 2.14.x change to avoid disturbing valuation semantics.
+
+## 9. Deal Finder (2.14.2)
+
+**Principle.** Reliability over deal count: an empty opportunity list is a
+correct result while observation history is thin. The scanner computes on
+read from `TornItemPriceSnapshot` (no persisted evaluations, no extra Torn
+calls): batched reads (priced catalog, the user's watchlist/positions/
+targets, a 30-day snapshot window plus a last-observed groupBy) with
+JS-side aggregation, pure
+summarization in `packages/analytics/src/deal-finder.ts`, keyset paging.
+
+**Hard gates (all must pass, checked before any scoring):** ≥7 observations
+in 30 days; last observation ≤48h old; current catalog price present
+(>0); 30-day median exists. Gate failures are returned as machine reasons
+(`insufficient_observations`, `stale_observation`, `no_current_price`,
+`no_reference_price`) and shown verbatim in Item Analysis. Failing items
+never appear in Opportunities.
+
+**Reference & margin.** Reference price = 30-day median of observations.
+Deviation = (current − median)/median ×100 (2dp). Theoretical margin =
+`calculateDeal(buy=current, sell=median, qty=1, fee=Item Market preset)`
+per unit — an assumption-labelled what-if; selling at the median is never
+promised. Signals (`sharp_7d_drop|rise`, `below|above_30d_range`) are
+labels, not score points.
+
+**Opportunity Score (0–100, always itemised).** deviation ≤30 (dip vs
+median, capped at −25%), theoretical margin ≤25 (≥20% ≙ max), data
+confidence ≤15 (complete 15 / partial 8 / unavailable 0), freshness ≤10
+(≤24h 10, ≤48h 5), liquidity ≤10 (strong 10 / moderate 6 / limited 2 /
+unknown 0), stability ≤10 (CV bands ≤0.1/≤0.3/≤0.5/>0.5 → 10/7/4/1).
+Score is null when gates fail. It is a ranking aid — **never a profit
+probability** — and the three axes (Score / Data Confidence / Liquidity
+Confidence) are never merged into one another.
+
+**Liquidity Confidence** classifies observation evidence only (Torn
+exposes no per-item sales volume on any endpoint — verified against the
+full OpenAPI v6.24.1 path inventory), exactly as `classifyLiquidity`
+implements it: Unknown (<3 obs/30d or >7d stale), Limited (<50% distinct
+observation days in 30d or >48h old), Strong (≥14 obs **and** ≥80%
+distinct-day coverage — i.e. ≥24 days at the daily cadence — ≤24h old,
+CV <30%); Moderate is the remaining fallthrough (in practice ≥15 distinct
+days for the ≥50% coverage leg). Missing evidence scores low by
+construction; unknown liquidity never counts as good liquidity.
+
+**Profit Calculator** (`calculateDeal`, `@tornscope/shared` — one
+implementation for browser and server). Integer dollars;
+`fee = floor(grossSell × feeBps / 10000)` (Torn's rounding is
+undocumented; floor is the stated convention); net = grossSell − grossBuy
+− fee − otherCosts; break-evens solved exactly against the same rule
+(100% fee has no sell break-even and surfaces the buy price). Fee presets
+are **dated assumptions**, never API facts (Torn publishes no fee schedule;
+the 5% Item Market fee arrived via a 2025 announcement ramp): Item Market
+500 bps, anonymous listing 1500 bps (5% + 10% surcharge; combined total =
+corroborated inference), Own Bazaar 0 bps, direct trade 0 bps (secondary
+sources). All fees are user-overridable per calculation; no trade-window
+tax is modelled (no official evidence found). Scenarios
+(conservative/realistic/optimistic vs the 30-day median) are user
+assumptions, labelled as such.
+
+**Saved Deals** (`SavedDeal`, migration 39). Personal plans with inputs +
+calculator expectation computed at save and recomputed on any
+price/fee/quantity edit (status/note edits leave it untouched); status
+labels only (watching/interested/purchased/sold/rejected). A saved deal NEVER creates
+a `TradingTransaction`, position movement, or realized/unrealized change —
+the journal remains the only path into positions.
+
+**Alerts.** `watchlist_opportunity` trigger (per-episode dedupe, default
+minScore 70): the worker evaluator scores only the user's active watchlist
+(≤200 items, batched stored-data reads, zero Torn calls), fires once per
+episode via the existing quiet-hours/cooldown/dedupe commit path, and
+re-arms when the score drops below threshold or data goes stale/thin.
+Insufficient data never fires. It is a level trigger (like the imminent
+family): enabling it may fire immediately for already-qualifying items —
+documented exception to the first-observation-baseline contract, not a
+transition detector. Inherited engine semantics, documented:
+rule state advances even when a draft is blocked by the rule cooldown
+(the shared commit path drops cooldown-blocked drafts without a trace),
+so a crossing during cooldown does not re-fire for that episode.
+
+**Known limitations.** (1) History starts 2026-12-13 — early on, gates
+legitimately empty Opportunities. (2) No live `itemmarket` listings view
+(deferred: needs a torn-api client addition; scanner/analysis use
+observations only). (3) `itemhistory` (Unstable) is not called; its
+null-price-day illiquidity signal remains a documented future candidate.
+(4) Fee presets carry inference risk (§9 calculator paragraph).
+(5) Alert scanning is watchlist-scoped by design.

@@ -38,6 +38,7 @@
     cooldowns: { drug: boolean; booster: boolean; medical: boolean };
     pct: number;
     windowHours: number;
+    minScore: number;
     quietEnabled: boolean;
     quietStart: string;
     quietEnd: string;
@@ -50,6 +51,7 @@
       cooldowns: { drug: true, booster: true, medical: true },
       pct: 5,
       windowHours: 24,
+      minScore: 70,
       quietEnabled: false,
       quietStart: "23:00",
       quietEnd: "07:00",
@@ -73,6 +75,9 @@
     if (meta.id === "net_worth_drop") {
       if (typeof config.pct === "number") base.pct = config.pct;
       if (typeof config.window_hours === "number") base.windowHours = config.window_hours;
+    }
+    if (meta.id === "watchlist_opportunity") {
+      if (typeof config.minScore === "number") base.minScore = config.minScore;
     }
     if (rule.quietHours) {
       base.quietEnabled = true;
@@ -100,6 +105,9 @@
     if (meta.id === "net_worth_drop") {
       return { pct: draft.pct, window_hours: draft.windowHours };
     }
+    if (meta.id === "watchlist_opportunity") {
+      return { minScore: draft.minScore };
+    }
     return undefined;
   }
 
@@ -107,6 +115,9 @@
     if (meta.id === "net_worth_drop") {
       if (!Number.isFinite(draft.pct) || draft.pct < 0.5 || draft.pct > 95) return "Drop threshold must be between 0.5% and 95%.";
       if (!Number.isInteger(draft.windowHours) || draft.windowHours < 1 || draft.windowHours > 720) return "Observation window must be 1–720 hours.";
+    }
+    if (meta.id === "watchlist_opportunity") {
+      if (!Number.isInteger(draft.minScore) || draft.minScore < 1 || draft.minScore > 100) return "Minimum score must be a whole number between 1 and 100.";
     }
     if (draft.quietEnabled) {
       const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -208,7 +219,7 @@
     void load();
   });
 
-  const GAMEPLAY_ORDER = ["cooldown_ready", "oc_ready", "education_done", "bank_matured", "travel_landed", "net_worth_drop"];
+  const GAMEPLAY_ORDER = ["cooldown_ready", "oc_ready", "education_done", "bank_matured", "travel_landed", "net_worth_drop", "watchlist_opportunity"];
   const OPERATIONAL_ORDER = ["sync_failure", "sync_recovery"];
   function ordered(metas: AlertTriggerMeta[], ids: string[]): AlertTriggerMeta[] {
     return ids.map((id) => metas.find((m) => m.id === id)).filter((m): m is AlertTriggerMeta => m !== undefined);
@@ -286,6 +297,13 @@
           <label class="block">
             <span class="mb-1 block text-[12px] font-medium text-fg-muted">Window (hours)</span>
             <input type="number" class="input tnum" min="1" max="720" step="1" bind:value={draft.windowHours} />
+          </label>
+        </div>
+      {:else if meta.id === "watchlist_opportunity"}
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block">
+            <span class="mb-1 block text-[12px] font-medium text-fg-muted">Minimum opportunity score (1–100)</span>
+            <input type="number" class="input tnum" min="1" max="100" step="1" bind:value={draft.minScore} />
           </label>
         </div>
       {/if}

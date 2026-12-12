@@ -18,6 +18,12 @@
  *   untouched (a failed fetch never advances or invents state).
  * - Threshold episodes (net_worth_drop) fire once per baseline crossing and
  *   re-arm only when the condition has genuinely reset.
+ * - LEVEL exceptions (the imminent family: bank_maturity_soon,
+ *   oc_almost_ready, and watchlist_opportunity since 2.14.2): these assert
+ *   a CURRENT condition, not a transition, so the first evaluation may fire
+ *   immediately when the condition already holds — there is no baseline to
+ *   protect. Watchlist opportunities additionally never fire on gated-out
+ *   (null-score) data.
  */
 import { z } from "zod";
 import { isValidTimeZone, localMinutesInZone, nextWallClockOccurrence } from "./day.js";
@@ -110,6 +116,7 @@ export const ALERT_TRIGGER_IDS = [
   "rehab_advice",
   "drug_overdose_spike",
   "training_stagnation",
+  "watchlist_opportunity",
 ] as const;
 export type AlertTriggerId = (typeof ALERT_TRIGGER_IDS)[number];
 
@@ -202,6 +209,14 @@ export const TrainingStagnationConfigSchema = z
     window_days: z.number().int().min(1).max(90).optional(),
   })
   .strict();
+/** Deal Finder (2.14.2): fire when a watchlist item's transparent
+ *  Opportunity Score first reaches the threshold (per-episode dedupe).
+ *  Score is 0–100 from observed prices only — never a profit probability. */
+export const WatchlistOpportunityConfigSchema = z
+  .object({
+    minScore: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
 export const EmptyConfigSchema = z.object({}).strict();
 
 export type CooldownReadyConfig = z.infer<typeof CooldownReadyConfigSchema>;
@@ -211,6 +226,7 @@ export type WithinHoursConfig = z.infer<typeof WithinHoursConfigSchema>;
 export type DrugWindowConfig = z.infer<typeof DrugWindowConfigSchema>;
 export type OverdoseSpikeConfig = z.infer<typeof OverdoseSpikeConfigSchema>;
 export type TrainingStagnationConfig = z.infer<typeof TrainingStagnationConfigSchema>;
+export type WatchlistOpportunityConfig = z.infer<typeof WatchlistOpportunityConfigSchema>;
 
 export interface AlertTriggerMeta {
   id: AlertTriggerId;
@@ -486,6 +502,21 @@ export const ALERT_TRIGGERS: AlertTriggerMeta[] = [
     configSchema: TrainingStagnationConfigSchema,
     maxObservationGapSeconds: ALERT_MAX_OBSERVATION_GAP_SECONDS,
   },
+  {
+    id: "watchlist_opportunity",
+    label: "Watchlist opportunity",
+    description: "An item on your active watchlist reaches the Deal Finder opportunity-score threshold, based only on daily observations of Torn's reported market price. Level-triggered: may fire on first evaluation if already above threshold; once per episode after that. Insufficient or stale data never fires.",
+    category: "economy",
+    severity: "info",
+    dedupeScope: "per-episode",
+    confidenceLabel: "derived",
+    defaultEnabled: false,
+    clickPath: "/trading?tab=deals",
+    needsLiveFetch: false,
+    defaultConfig: { minScore: 70 },
+    configSchema: WatchlistOpportunityConfigSchema,
+    maxObservationGapSeconds: ALERT_MAX_OBSERVATION_GAP_SECONDS,
+  },
 ];
 
 export function alertTrigger(id: string): AlertTriggerMeta | undefined {
@@ -585,6 +616,10 @@ export interface AlertRuleState {
   /** Open condition episode (rehab_advice / training_stagnation):
    *  when the current episode started; null = no open episode. */
   conditionEpisode?: { sinceSec: number } | null;
+  /** watchlist_opportunity (2.14.2): open score episodes per itemId →
+   *  episode start (unix s). Items absent here (below threshold or
+   *  unscoreable) are re-armed for the next crossing. */
+  opportunityEpisodes?: Record<string, number>;
 }
 
 export function parseAlertRuleState(raw: unknown): AlertRuleState | null {
