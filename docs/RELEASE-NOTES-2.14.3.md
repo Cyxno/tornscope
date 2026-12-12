@@ -40,7 +40,14 @@ without the userscript notice nothing.
 - **Early daily snapshots** — the first worker tick of a UTC day
   without any snapshot enqueues one catalog sync instead of waiting for
   the per-user daily anchor (still ≤1 observation/item/day via the DB
-  unique constraint). Disable with `SNAPSHOT_EARLY_TRIGGER_ENABLED=false`.
+  unique constraint). The per-day claim behind this is atomic across
+  worker processes (`INSERT … ON CONFLICT` on the settings unique key):
+  exactly one caller claims the day, a failed enqueue releases the
+  claim for the next tick, and a crashed claim goes stale after a
+  10-minute TTL and is stolen by a later tick. A holder stalled beyond
+  that TTL before enqueueing can cause at most one extra idempotent
+  catalog call — duplicate snapshots remain impossible via the unique
+  constraint. Disable with `SNAPSHOT_EARLY_TRIGGER_ENABLED=false`.
 
 ## Technical
 
@@ -54,7 +61,8 @@ without the userscript notice nothing.
 - Tests: token lifecycle/scope/session-rejection HTTP suite, trade +
   bazaar valuation honesty (unknown = null), parser fixtures for Torn
   page variants, wire-format regression tests, snapshot-trigger
-  decision/enqueue suite. Full suite green (209 files / 2,638 tests),
+  atomic-claim suites (unit + real-PostgreSQL multi-process race).
+  Full suite green (210 files / 2,646 tests),
   CI verify + docker green on the merge commit, production build green,
   browser fixture E2E 38/38.
 
@@ -69,7 +77,7 @@ without the userscript notice nothing.
   browser (38/38 checks), but not yet against a live Torn.com session.
   Parsers are defensive: unrecognized markup degrades to an empty
   state, never to invented figures. A short guided live check (see
-  `docs/COMPANION-INSTALL.md`) is recommended before broad rollout.
+  `docs/COMPANION-LIVE-TEST.md`) is recommended before broad rollout.
 - Trade money amounts offered alongside items are not valued in this
   release; the receipt covers items only and says so.
 
