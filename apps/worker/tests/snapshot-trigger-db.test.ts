@@ -1,0 +1,145 @@
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { getPrismaClient } from "@tornscope/database";
+import {
+  defaultDeps,
+  maybeEnsureDailyCatalogSnapshot,
+  SNAPSHOT_CLAIM_TTL_MS,
+  type SnapshotTriggerDeps,
+} from "../src/sync/snapshotTrigger.js";
+import { utcDayStart } from "../src/sync/priceSnapshots.js";
+
+/**
+ * Atomic-claim integration suite (snapshot-trigger hardening).
+ * Real PostgreSQL when TEST_DATABASE_URL is set. The claim/finalize/
+ * release SQL is the REAL defaultDeps implementation; only the snapshot
+ * count and credential lookup are stubbed (shared test DBs accumulate
+ * other suites' day-0 snapshot fixtures, and credential presence varies
+ * by seed). Multi-process proof spawns real child node processes with
+ * a file-counting fake queue: exactly one line may ever be appended.
+ */
+const dbUrl = process.env.TEST_DATABASE_URL ?? "";
+const suite = dbUrl ? describe : describe.skip;
+const db = getPrismaClient();
+
+const dayKeyFor = (d: Date) => `snapshot_ensure:${utcDayStart(d).toISOString().slice(0, 10)}`;
+const TODAY_KEY = dayKeyFor(new Date());
+
+function stubbedDeps(): SnapshotTriggerDeps {
+  return {
+    ...defaultDeps(),
+    snapshotsToday: async () => 0,
+    firstCredentialUserId: async () => "user-stub",
+  };
+}
+
+async function clearDayRows(): Promise<void> {
+  await db.appSetting.deleteMany({ where: { key: { startsWith: "snapshot_ensure:" } } });
+}
+
+function countingQueue(counter: { n: number }) {
+  return {
+    add: async () => {
+      counter.n += 1;
+      return { id: "job" };
+    },
+  };
+}
+
+beforeAll(async () => {
+  if (!dbUrl) return;
+  await clearDayRows();
+});
+
+afterAll(async () => {
+  if (!dbUrl) return;
+  await clearDayRows().catch(() => undefined);
+  await db.$disconnect();
+});
+
+suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
+  it("same-process burst of 5 concurrent calls enqueues exactly once", async () => {
+    await clearDayRows();
+    const counter = { n: 0 };
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps()))
+    );
+    expect(counter.n).toBe(1);
+    expect(results.filter((r) => r.enqueued)).toHaveLength(1);
+    expect(results.filter((r) => r.reason === "already-attempted")).toHaveLength(4);
+  });
+
+  it("fresh claim by a dead worker goes stale and is stolen after the TTL", async () => {
+    await clearDayRows();
+    const aged = new Date(Date.now() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
+    await db.$executeRaw`
+      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
+      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY},
+        ${JSON.stringify({ state: "claimed", attemptId: "dead-worker", updatedAt: aged.toISOString() })}::jsonb, ${aged})`;
+    const counter = { n: 0 };
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    expect(res.enqueued).toBe(true);
+    expect(counter.n).toBe(1);
+  });
+
+  it("fresh claim by another worker is respected (held, no enqueue)", async () => {
+    await clearDayRows();
+    const now = new Date();
+    await db.$executeRaw`
+      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
+      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY},
+        ${JSON.stringify({ state: "claimed", attemptId: "other-worker", updatedAt: now.toISOString() })}::jsonb, ${now})`;
+    const counter = { n: 0 };
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    expect(res.enqueued).toBe(false);
+    expect(res.reason).toBe("already-attempted");
+    expect(counter.n).toBe(0);
+  });
+
+  it("three independent processes racing produce exactly one enqueue", async () => {
+    await clearDayRows();
+    const dir = mkdtempSync(join(tmpdir(), "ts-snapclaim-"));
+    const eventsFile = join(dir, "events.txt");
+    writeFileSync(eventsFile, "");
+    const triggerAbs = join(process.cwd(), "apps/worker/src/sync/snapshotTrigger.ts");
+    const runner = join(dir, "runner.mts");
+    writeFileSync(
+      runner,
+      [
+        `import { appendFileSync } from "node:fs";`,
+        `import { defaultDeps, maybeEnsureDailyCatalogSnapshot } from ${JSON.stringify(triggerAbs)};`,
+        `const deps = { ...defaultDeps(), snapshotsToday: async () => 0, firstCredentialUserId: async () => "user-stub" };`,
+        `const queue = { add: async () => { appendFileSync(process.env.SMOKE_EVENTS, "x\\n"); return { id: "j" }; } };`,
+        `const res = await maybeEnsureDailyCatalogSnapshot(queue, deps);`,
+        `process.stdout.write(JSON.stringify(res));`,
+        ``,
+      ].join("\n")
+    );
+    const runChild = promisify(execFile);
+    try {
+      const children = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          runChild(process.execPath, ["--import", "tsx", runner], {
+            cwd: process.cwd(),
+            timeout: 60_000,
+            env: { ...process.env, SMOKE_EVENTS: eventsFile },
+          }).then((r) => {
+            // Child stdout carries pino log lines; our JSON is the last line.
+            const lastLine = String(r.stdout).trim().split("\n").filter(Boolean).pop() ?? "{}";
+            return JSON.parse(lastLine) as { enqueued: boolean; reason: string };
+          })
+        )
+      );
+      const lines = readFileSync(eventsFile, "utf8").split("\n").filter(Boolean);
+      expect(lines).toHaveLength(1);
+      expect(children.filter((c) => c.enqueued)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+});

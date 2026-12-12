@@ -1,10 +1,5 @@
 # TornScope 2.14.3 — Trading Companion
 
-> Draft release notes for the local 2.14.3 branch. Not published: no tag,
-> no GitHub Release and no image publication happen from this branch
-> without explicit approval (release engineering follows the standard
-> tag → GHCR → production flow).
-
 ## Summary
 
 TornScope comes to Torn.com. The Trading Companion is a read-only
@@ -27,14 +22,18 @@ without the userscript notice nothing.
   watchlist add.
 - **Trade receipt** — side-attributed (or explicitly unlabelled)
   valuation: market value, known purchase value, estimated net
-  proceeds, with partial totals flagged; fee assumption stated.
+  proceeds, with partial totals flagged; fee assumption stated. Sides
+  are never guessed when the page structure does not expose them.
 - **Bazaar valuation** — stock at market value vs known historical
-  cost basis (never substituted), estimated net under the bazaar fee
-  preset, targets/scores where available.
+  cost basis, capped at your journal-recorded quantity (stock beyond
+  it stays unknown — today's price is never substituted), estimated
+  net under the bazaar fee preset, targets/scores where available.
 - **Pairing management** in Settings → Trading Companion: create/read/
-  revoke tokens (SHA-256 hashes at rest, plaintext once), scopes,
-  last-used visibility, install link for the userscript served by your
-  own instance at `/companion/tornscope-companion.user.js`.
+  revoke tokens (SHA-256 hashes at rest, plaintext shown once), scopes,
+  last-used visibility, optional expiry (30/90/365 days), max 10 active
+  tokens, install link for the userscript served by your own instance
+  at `/companion/tornscope-companion.user.js` (guide:
+  `docs/COMPANION-INSTALL.md`).
 
 ## Improved
 
@@ -45,21 +44,41 @@ without the userscript notice nothing.
 
 ## Technical
 
-- Migration `20261212171745_companion_tokens` (40th, additive only).
+- Migration `20261212171745_companion_tokens` (40th, additive only;
+  verified against a rehearsal restore of production: row counts
+  identical except the new empty table and the migration ledger).
 - New package `apps/companion` (TypeScript userscript, esbuild bundle in
   the web image); contracts in `@tornscope/shared` (`companion.ts`).
 - New env switches: `COMPANION_ENABLED` (default on),
   `SNAPSHOT_EARLY_TRIGGER_ENABLED` (default on).
 - Tests: token lifecycle/scope/session-rejection HTTP suite, trade +
   bazaar valuation honesty (unknown = null), parser fixtures for Torn
-  page variants, snapshot-trigger decision/enqueue suite. Full existing
-  suite + production build green (see implementation report).
+  page variants, wire-format regression tests, snapshot-trigger
+  decision/enqueue suite. Full suite green (209 files / 2,638 tests),
+  CI verify + docker green on the merge commit, production build green,
+  browser fixture E2E 38/38.
+
+## Compatibility & known limitations
+
+- **No breaking changes:** API, data model (one additive table) and
+  existing UI flows are unchanged without the userscript. Behaviour
+  changes are limited to the early snapshot sync timing above and the
+  two new opt-out env switches (both default on).
+- **Live Torn.com validation pending at merge time:** the overlay was
+  validated end-to-end against Torn-shaped fixture pages in a real
+  browser (38/38 checks), but not yet against a live Torn.com session.
+  Parsers are defensive: unrecognized markup degrades to an empty
+  state, never to invented figures. A short guided live check (see
+  `docs/COMPANION-INSTALL.md`) is recommended before broad rollout.
+- Trade money amounts offered alongside items are not valued in this
+  release; the receipt covers items only and says so.
 
 ## Upgrade notes
 
 - Standard flow: backup → `migrate` (migration 40) → roll web/api/worker.
-  Migration is additive; rollback is application-only while no tokens
-  exist.
+  Migration is additive; rollback is drop-table while no tokens exist,
+  roll-forward afterwards (both paths rehearsed against a production
+  copy).
 - No configuration is required. Operators who do not want the Companion
   surface set `COMPANION_ENABLED=false`.
 - After upgrade, the first scheduler tick may enqueue one catalog sync
