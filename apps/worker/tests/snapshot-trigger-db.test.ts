@@ -143,7 +143,7 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
         `const deps = { ...defaultDeps(), snapshotsToday: async () => 0, firstCredentialUserId: async () => "user-stub" };`,
         `const queue = { add: async () => { appendFileSync(process.env.SMOKE_EVENTS, "x\\n"); return { id: "j" }; } };`,
         `const res = await maybeEnsureDailyCatalogSnapshot(queue, deps);`,
-        `process.stdout.write(JSON.stringify(res));`,
+        `process.stdout.write("\\n" + JSON.stringify(res) + "\\n");`,
         ``,
       ].join("\n")
     );
@@ -156,14 +156,21 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
             timeout: 60_000,
             env: { ...process.env, SMOKE_EVENTS: eventsFile },
           }).then((r) => {
-            // Child stdout interleaves pino log lines with our result JSON.
-            for (const line of String(r.stdout).trim().split("\n").reverse()) {
+            // Child stdout interleaves pino log lines with our result JSON
+            // (log lines can glue directly onto the JSON without a newline).
+            const out = String(r.stdout);
+            for (const line of out.trim().split("\n").reverse()) {
               try {
                 const parsed = JSON.parse(line) as { enqueued?: boolean; reason?: string };
                 if (typeof parsed.enqueued === "boolean") return parsed as { enqueued: boolean; reason: string };
               } catch { /* keep scanning */ }
             }
-            throw new Error(`child produced no result JSON: ${String(r.stdout).slice(0, 200)}`);
+            const start = out.indexOf('{"enqueued"');
+            if (start >= 0) {
+              const end = out.indexOf("}", start);
+              return JSON.parse(out.slice(start, end + 1)) as { enqueued: boolean; reason: string };
+            }
+            throw new Error(`child produced no result JSON: ${out.slice(0, 200)}`);
           })
         )
       );
