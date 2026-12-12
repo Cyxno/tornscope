@@ -55,6 +55,8 @@ const economy: NavItem = { href: "/money", label: "Economy", icon: "economy", se
 const progression: NavItem = { href: "/progression", label: "Progression", icon: "progression", section: "analytics" };
 const activity: NavItem = { href: "/activity", label: "Activity", icon: "activity", section: "analytics" };
 const stocks: NavItem = { href: "/stocks", label: "Stocks", icon: "stocks", section: "analytics" };
+// 2.14.0: Trading Foundation hub (single route; sections are in-page tabs).
+const trading: NavItem = { href: "/trading", label: "Trading", icon: "trading", section: "analytics" };
 const energy: NavItem = { href: "/energy", label: "Energy", icon: "progression", section: "analytics" };
 const education: NavItem = { href: "/education", label: "Education", icon: "progression", section: "analytics" };
 const merits: NavItem = { href: "/merits", label: "Merits", icon: "merits", section: "analytics" };
@@ -111,7 +113,7 @@ export const NAV_SECTIONS: NavSection[] = [
     families: [
       // Real hub pages lead their families: /money, /progression and
       // /activity are first-class pages, not invented headers.
-      { id: "economy", section: "analytics", parent: economy, children: [stocks] },
+      { id: "economy", section: "analytics", parent: economy, children: [stocks, trading] },
       { id: "progression", section: "analytics", parent: progression, children: [energy, education, merits, drugs] },
       { id: "activity", section: "analytics", parent: activity, children: [timeline, logs] },
     ],
@@ -160,7 +162,7 @@ export const NAV_FAMILIES: NavFamily[] = NAV_SECTIONS.flatMap((s) => s.families)
  */
 export const MOBILE_SHEET_GROUPS: Array<{ id: string; label: string; icon: IconName; items: NavItem[] }> = [
   { id: "intelligence", label: "Intelligence", icon: "insight", items: [goals, insights, alerts] },
-  { id: "economy", label: "Economy", icon: economy.icon, items: [economy, stocks] },
+  { id: "economy", label: "Economy", icon: economy.icon, items: [economy, stocks, trading] },
   { id: "progression", label: "Progression", icon: progression.icon, items: [progression, energy, education, merits, drugs] },
   { id: "activity", label: "Activity", icon: activity.icon, items: [activity, timeline, logs] },
   { id: "gameplay", label: "Gameplay", icon: "combat", items: [crimes, combat, faction, travel] },

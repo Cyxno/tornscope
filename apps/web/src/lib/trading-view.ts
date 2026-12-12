@@ -1,0 +1,186 @@
+/**
+ * Trading page view logic (2.14.0) — pure display helpers.
+ *
+ * No financial calculations live here: positions, P&L and totals are
+ * computed server-side (analytics replay). This module only parses tabs,
+ * validates form drafts for UX (the server re-validates authoritatively),
+ * sorts already-computed rows for display, and maps codes to labels —
+ * the same split the goals/money pages use.
+ */
+import type {
+  TradingFigure,
+  TradingPositionView,
+  TradingPriceTargetView,
+  TradingTransactionType,
+} from "@tornscope/shared";
+
+export const TRADING_TABS = ["overview", "watchlist", "portfolio", "transactions", "item"] as const;
+export type TradingTab = (typeof TRADING_TABS)[number];
+
+export function parseTradingTab(search: string): TradingTab {
+  const tab = new URLSearchParams(search).get("tab");
+  return (TRADING_TABS as readonly string[]).includes(tab ?? "") ? (tab as TradingTab) : "overview";
+}
+
+export function parseItemId(search: string): number | null {
+  const raw = new URLSearchParams(search).get("itemId");
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function tradingHref(tab: TradingTab, itemId?: number | null): string {
+  const params = new URLSearchParams({ tab });
+  if (tab === "item" && itemId != null) params.set("itemId", String(itemId));
+  return `/trading?${params.toString()}`;
+}
+
+export const TX_TYPE_LABELS: Record<TradingTransactionType, string> = {
+  buy: "Buy",
+  sell: "Sell",
+  adjustment: "Adjustment",
+  deposit: "Deposit",
+  withdrawal: "Withdrawal",
+};
+
+/** Empty string = absent (null). Non-numeric or negative = NaN (invalid). */
+export function moneyInputValue(s: string): number | null {
+  const t = s.trim().replace(/[$,\s]/g, "");
+  if (t === "") return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) return Number.NaN;
+  return n;
+}
+
+export function intInputValue(s: string): number | null {
+  const t = s.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return Number.NaN;
+  return n;
+}
+
+export interface TxDraft {
+  type: TradingTransactionType;
+  itemId: number | null;
+  quantity: string;
+  unitPrice: string;
+  fee: string;
+  amount: string;
+  note: string;
+}
+
+/** UX-side mirror of the shared server rules. Returns the first problem. */
+export function txDraftError(d: TxDraft, opts: { editing: boolean }): string | null {
+  const isCashOnly = d.type === "deposit" || d.type === "withdrawal";
+  const itemBased = d.type !== "deposit" && d.type !== "withdrawal" ? true : d.itemId != null;
+  if (itemBased && d.itemId == null) return "Pick an item from the catalog.";
+  const qty = intInputValue(d.quantity);
+  const price = moneyInputValue(d.unitPrice);
+  const fee = moneyInputValue(d.fee);
+  const amount = moneyInputValue(d.amount);
+  if (qty != null && Number.isNaN(qty)) return "Quantity must be a whole number.";
+  if (price != null && Number.isNaN(price)) return "Unit price must be a whole-dollar amount (or blank if unknown).";
+  if (fee != null && Number.isNaN(fee)) return "Fee must be a whole-dollar amount.";
+  if (amount != null && Number.isNaN(amount)) return "Amount must be a whole-dollar amount.";
+  switch (d.type) {
+    case "buy":
+    case "sell":
+      if (qty == null || qty <= 0) return `${d.type === "buy" ? "Buy" : "Sell"} quantity must be above zero.`;
+      break;
+    case "adjustment":
+      if (qty == null || qty === 0) return "Adjustment quantity must be non-zero (use a negative value to remove stock).";
+      break;
+    case "deposit":
+    case "withdrawal":
+      if (d.itemId != null) {
+        if (qty == null || qty <= 0) return "Item deposit/withdrawal quantity must be above zero.";
+      } else {
+        if (amount == null || amount <= 0) return "Cash amount must be above zero.";
+        if (qty != null && qty !== 0) return "Cash movements carry no item quantity — clear the quantity or pick an item.";
+      }
+      break;
+  }
+  void opts;
+  void isCashOnly;
+  return null;
+}
+
+/** Build the API payload from a validated draft (server re-validates). */
+export function txDraftPayload(d: TxDraft, occurredAt: number | null): Record<string, unknown> {
+  const payload: Record<string, unknown> = { type: d.type };
+  if (d.itemId != null) payload.itemId = d.itemId;
+  const qty = intInputValue(d.quantity);
+  if (qty != null) payload.quantity = qty;
+  // Cash movements carry no unit price (server rejects it there).
+  if (d.itemId != null) {
+    const price = moneyInputValue(d.unitPrice);
+    if (price != null) payload.unitPrice = price;
+  }
+  const fee = moneyInputValue(d.fee);
+  if (fee != null) payload.fee = fee;
+  if (d.itemId == null) {
+    const amount = moneyInputValue(d.amount);
+    if (amount != null) payload.amount = amount;
+  }
+  if (occurredAt != null) payload.occurredAt = occurredAt;
+  const note = d.note.trim();
+  if (note) payload.note = note;
+  return payload;
+}
+
+/** unix seconds → value for <input type="datetime-local"> (local time). */
+export function unixToLocalInput(sec: number): string {
+  const d = new Date(sec * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function localInputToUnix(s: string): number | null {
+  if (!s.trim()) return null;
+  const ms = new Date(s).getTime();
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+export type PortfolioSortKey = "value" | "unrealized" | "quantity" | "realized" | "name";
+
+export function sortPortfolio(positions: readonly TradingPositionView[], key: PortfolioSortKey, dir: 1 | -1): TradingPositionView[] {
+  const val = (p: TradingPositionView): number | string | null => {
+    switch (key) {
+      case "value": return p.marketValue;
+      case "unrealized": return p.unrealizedPnl;
+      case "quantity": return p.quantity;
+      case "realized": return p.realizedPnl;
+      case "name": return p.name ?? "";
+    }
+  };
+  return [...positions].sort((a, b) => {
+    const va = val(a);
+    const vb = val(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1; // unknowns always last, either direction
+    if (vb == null) return -1;
+    const cmp = typeof va === "string" ? va.localeCompare(String(vb)) : (va as number) - (vb as number);
+    return cmp * dir;
+  });
+}
+
+export function availabilityLabel(f: TradingFigure): string {
+  switch (f.availability) {
+    case "ok": return "complete";
+    case "incomplete": return "partial — some holdings unpriced or basis unknown";
+    case "unavailable": return "unavailable";
+  }
+}
+
+/** Human state for a price target: satisfied now / not satisfied / unpriced. */
+export function targetState(t: Pick<TradingPriceTargetView, "direction" | "satisfiedNow" | "currentPrice">): string {
+  if (t.satisfiedNow == null) return "no current price";
+  if (t.satisfiedNow) return t.direction === "below" ? "at or below target now" : "at or above target now";
+  return t.direction === "below" ? "above target" : "below target";
+}
+
+export function targetTone(t: Pick<TradingPriceTargetView, "satisfiedNow">): "positive" | "neutral" | "warning" {
+  if (t.satisfiedNow == null) return "warning";
+  return t.satisfiedNow ? "positive" : "neutral";
+}

@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import {
+  localInputToUnix,
+  moneyInputValue,
+  parseItemId,
+  parseTradingTab,
+  sortPortfolio,
+  targetState,
+  tradingHref,
+  txDraftError,
+  txDraftPayload,
+  unixToLocalInput,
+  type TxDraft,
+} from "../src/lib/trading-view";
+import type { TradingPositionView } from "@tornscope/shared";
+
+const draft = (p: Partial<TxDraft> = {}): TxDraft => ({
+  type: "buy",
+  itemId: 206,
+  quantity: "10",
+  unitPrice: "5000",
+  fee: "",
+  amount: "",
+  note: "",
+  ...p,
+});
+
+describe("trading-view url state", () => {
+  it("parses tabs with overview fallback and item ids", () => {
+    expect(parseTradingTab("?tab=watchlist")).toBe("watchlist");
+    expect(parseTradingTab("?tab=nonsense")).toBe("overview");
+    expect(parseTradingTab("")).toBe("overview");
+    expect(parseItemId("?tab=item&itemId=206")).toBe(206);
+    expect(parseItemId("?itemId=-3")).toBeNull();
+    expect(parseItemId("?itemId=abc")).toBeNull();
+    expect(tradingHref("item", 206)).toBe("/trading?tab=item&itemId=206");
+    expect(tradingHref("portfolio")).toBe("/trading?tab=portfolio");
+  });
+});
+
+describe("money inputs", () => {
+  it("empty is absent, junk is NaN, $ and commas are tolerated", () => {
+    expect(moneyInputValue("")).toBeNull();
+    expect(moneyInputValue(" $12,500 ")).toBe(12_500);
+    expect(Number.isNaN(moneyInputValue("abc"))).toBe(true);
+    expect(Number.isNaN(moneyInputValue("10.5"))).toBe(true);
+    expect(Number.isNaN(moneyInputValue("-5"))).toBe(true);
+  });
+});
+
+describe("txDraftError mirrors server rules", () => {
+  it("buy/sell need item and positive quantity; unknown price is allowed", () => {
+    expect(txDraftError(draft(), { editing: false })).toBeNull();
+    expect(txDraftError(draft({ unitPrice: "" }), { editing: false })).toBeNull();
+    expect(txDraftError(draft({ itemId: null }), { editing: false })).toMatch(/item/i);
+    expect(txDraftError(draft({ quantity: "0" }), { editing: false })).toMatch(/above zero/);
+  });
+
+  it("adjustment needs non-zero signed quantity", () => {
+    expect(txDraftError(draft({ type: "adjustment", quantity: "-3" }), { editing: false })).toBeNull();
+    expect(txDraftError(draft({ type: "adjustment", quantity: "0" }), { editing: false })).toMatch(/non-zero/);
+  });
+
+  it("cash movements need amount and no quantity; item movements need quantity", () => {
+    expect(txDraftError(draft({ type: "deposit", itemId: null, quantity: "", amount: "1000" }), { editing: false })).toBeNull();
+    expect(txDraftError(draft({ type: "deposit", itemId: null, quantity: "", amount: "" }), { editing: false })).toMatch(/amount/i);
+    expect(txDraftError(draft({ type: "deposit", itemId: 5, quantity: "2", amount: "" }), { editing: false })).toBeNull();
+    expect(txDraftError(draft({ type: "deposit", itemId: 5, quantity: "", amount: "" }), { editing: false })).toMatch(/quantity/i);
+  });
+
+  it("payload omits absent money fields instead of sending guessed zeros", () => {
+    const p = txDraftPayload(draft({ unitPrice: "", fee: "25" }), 1_700_000_000);
+    expect(p).toEqual({ type: "buy", itemId: 206, quantity: 10, fee: 25, occurredAt: 1_700_000_000 });
+    const cash = txDraftPayload(draft({ type: "withdrawal", itemId: null, quantity: "", amount: "500" }), null);
+    expect(cash).toEqual({ type: "withdrawal", amount: 500 });
+  });
+});
+
+describe("datetime-local round trip", () => {
+  it("unix → local input → unix is stable at minute precision", () => {
+    const sec = Math.floor(1_700_000_000 / 60) * 60;
+    expect(localInputToUnix(unixToLocalInput(sec))).toBe(sec);
+    expect(localInputToUnix("")).toBeNull();
+  });
+});
+
+describe("sortPortfolio keeps unknowns last", () => {
+  const pos = (p: Partial<TradingPositionView>): TradingPositionView =>
+    ({
+      itemId: 1,
+      name: "X",
+      type: null,
+      quantity: 1,
+      averageCost: null,
+      totalCostBasis: null,
+      costBasisKnown: false,
+      marketPrice: null,
+      priceUpdatedAt: null,
+      marketValue: null,
+      unrealizedPnl: null,
+      unrealizedPct: null,
+      realizedPnl: 0,
+      realizedPnlComplete: true,
+      quantitySource: "manual",
+      provenance: "estimated",
+      note: null,
+      updatedAt: 0,
+      ...p,
+    }) as TradingPositionView;
+
+  it("descending by value puts nulls last; closed (0-qty) rows sort by value too", () => {
+    const rows = [
+      pos({ itemId: 1, marketValue: 100 }),
+      pos({ itemId: 2, marketValue: null }),
+      pos({ itemId: 3, marketValue: 300 }),
+    ];
+    expect(sortPortfolio(rows, "value", -1).map((r) => r.itemId)).toEqual([3, 1, 2]);
+    expect(sortPortfolio(rows, "value", 1).map((r) => r.itemId)).toEqual([1, 3, 2]);
+  });
+});
+
+describe("targetState labels", () => {
+  it("distinguishes satisfied, not-satisfied and unpriced", () => {
+    expect(targetState({ direction: "below", satisfiedNow: true, currentPrice: 90 })).toMatch(/below target now/);
+    expect(targetState({ direction: "above", satisfiedNow: false, currentPrice: 90 })).toMatch(/below target/);
+    expect(targetState({ direction: "below", satisfiedNow: null, currentPrice: null })).toMatch(/no current price/);
+  });
+});

@@ -53,6 +53,14 @@ import type {
   AlertChannelTestResult,
   AlertDeliveriesResponse,
   AlertUnreadCountResponse,
+  TradingOverview,
+  TradingCatalogItem,
+  TradingWatchlistItemView,
+  TradingPriceTargetView,
+  TradingPortfolioResponse,
+  TradingPositionView,
+  TradingTransactionView,
+  TradingItemIntelligence,
 } from "@tornscope/shared";
 
 /**
@@ -270,6 +278,41 @@ export const endpoints = {
   createGoal: (input: { metric: string; target: number; note?: string | null; targetDate?: number | null }) => api.post<{ goal: Goal }>("/goals", input),
   updateGoal: (id: string, patch: { target?: number; note?: string | null; targetDate?: number | null; status?: "active" | "archived" }) => api.patch<{ goal: Goal }>(`/goals/${id}`, patch),
   deleteGoal: (id: string) => api.del<{ deleted: boolean }>(`/goals/${id}`),
+
+  // ---- 2.14.0 trading foundation ----
+  // Response DTOs come from @tornscope/shared; all money math is server-side.
+  tradingOverview: () => api.get<TradingOverview>("/trading/overview"),
+  tradingCatalog: (q: string, limit = 20) =>
+    api.get<TradingCatalogItem[]>(`/trading/catalog?q=${encodeURIComponent(q)}&limit=${limit}`),
+  tradingWatchlist: () => api.get<TradingWatchlistItemView[]>("/trading/watchlist"),
+  tradingCreateWatchlist: (input: { itemId: number; note?: string | null; desiredBuyPrice?: number | null; desiredSellPrice?: number | null; minPrice?: number | null; maxPrice?: number | null; active?: boolean }) =>
+    api.post<TradingWatchlistItemView>("/trading/watchlist", input),
+  tradingUpdateWatchlist: (id: string, patch: { note?: string | null; desiredBuyPrice?: number | null; desiredSellPrice?: number | null; minPrice?: number | null; maxPrice?: number | null; active?: boolean }) =>
+    api.patch<TradingWatchlistItemView>(`/trading/watchlist/${id}`, patch),
+  tradingDeleteWatchlist: (id: string) => api.del<{ deleted: boolean }>(`/trading/watchlist/${id}`),
+  tradingTargets: (itemId?: number) => api.get<TradingPriceTargetView[]>(`/trading/targets${itemId ? `?itemId=${itemId}` : ""}`),
+  tradingCreateTarget: (input: { itemId: number; direction: "below" | "above"; thresholdPrice: number; note?: string | null; enabled?: boolean }) =>
+    api.post<TradingPriceTargetView>("/trading/targets", input),
+  tradingUpdateTarget: (id: string, patch: { direction?: "below" | "above"; thresholdPrice?: number; note?: string | null; enabled?: boolean }) =>
+    api.patch<TradingPriceTargetView>(`/trading/targets/${id}`, patch),
+  tradingDeleteTarget: (id: string) => api.del<{ deleted: boolean }>(`/trading/targets/${id}`),
+  tradingPortfolio: () => api.get<TradingPortfolioResponse>("/trading/portfolio"),
+  tradingUpdatePosition: (itemId: number, patch: { note?: string | null }) => api.patch<TradingPositionView>(`/trading/portfolio/${itemId}`, patch),
+  tradingTransactions: (opts: { itemId?: number; type?: string; from?: number; to?: number; limit?: number; cursor?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.itemId) params.set("itemId", String(opts.itemId));
+    if (opts.type) params.set("type", opts.type);
+    if (opts.from) params.set("from", String(opts.from));
+    if (opts.to) params.set("to", String(opts.to));
+    params.set("limit", String(opts.limit ?? 50));
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    return api.get<{ items: TradingTransactionView[]; nextCursor: string | null }>(`/trading/transactions?${params.toString()}`);
+  },
+  tradingCreateTransaction: (input: Record<string, unknown>) =>
+    api.post<{ transaction: TradingTransactionView; deduplicated: boolean }>("/trading/transactions", input),
+  tradingUpdateTransaction: (id: string, input: Record<string, unknown>) => api.patch<TradingTransactionView>(`/trading/transactions/${id}`, input),
+  tradingDeleteTransaction: (id: string) => api.del<{ deleted: boolean }>(`/trading/transactions/${id}`),
+  tradingItem: (itemId: number) => api.get<TradingItemIntelligence>(`/trading/items/${itemId}`),
   insights: () => api.get<InsightsResponse>("/insights"),
   records: (range: QueryRange) => api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`),
   systemHealth: () => api.get<SystemHealthResponse>("/system/health"),
