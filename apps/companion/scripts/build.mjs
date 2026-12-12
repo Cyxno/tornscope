@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 
 const appDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = join(appDir, "..", "..");
-const { version } = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+// Own manifest first: the web Docker build stage copies apps/companion
+// but (historically) not the repo-root package.json — and workspace
+// version coherence (scripts/version-check.mjs, incl. apps/companion)
+// guarantees both carry the same release version.
+const { version } = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
 
 const banner = `// ==UserScript==
 // @name         TornScope Trading Companion
