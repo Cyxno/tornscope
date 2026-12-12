@@ -839,6 +839,39 @@ model TornItemCatalog {
   updatedAt   DateTime @updatedAt
 }
 
+/// Historical market-price observations (2.14.1 Market Intelligence).
+/// GLOBAL rows — one observation per item per UTC day at most, like the
+/// catalog itself (no userId): the worker records Torn's reported
+/// `market_price` from the same payload that refreshes TornItemCatalog.
+/// A row is an OBSERVATION of a Torn-reported value at `observedAt`, never
+/// a transaction, a listing, or a user holding. Prices are stored as
+/// reported (integers > 0 only; Torn's 0/null "no market price" never
+/// becomes a row). `itemId` is deliberately a loose Int (house precedent:
+/// Trading* models) — price history must survive catalog-row churn.
+/// `observedDay` (UTC date of observedAt) carries the DB-level day
+/// uniqueness — the ≤1/day guarantee does not depend on worker topology.
+/// History starts at the first engine run; nothing is backfilled.
+model TornItemPriceSnapshot {
+  id          String   @id @default(cuid())
+  itemId      Int
+  price       BigInt
+  observedAt  DateTime
+  observedDay DateTime @db.Date
+  /// Where the value came from, e.g. "torn_items_market_price" (2.14.1) —
+  /// future sources (itemhistory daily averages) get their own value and
+  /// never silently mix into this series.
+  source     String
+  /// "observed" for values Torn reported at observation time; reserved for
+  /// weaker provenance grades. Never "estimated" — estimation has no
+  /// snapshot writer.
+  quality    String   @default("observed")
+  createdAt  DateTime @default(now())
+
+  @@unique([itemId, observedDay])
+  @@index([itemId, observedAt])
+  @@index([observedAt])
+}
+
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                   */
 /* -------------------------------------------------------------------------- */

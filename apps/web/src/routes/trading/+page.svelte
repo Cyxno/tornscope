@@ -11,8 +11,10 @@
     sentimentFor,
     type TradingCatalogItem,
     type TradingItemIntelligence,
+    type TradingItemPriceHistory,
     type TradingOverview,
     type TradingPortfolioResponse,
+    type TradingPriceHistoryRange,
     type TradingPriceTargetView,
     type TradingTransactionView,
     type TradingWatchlistItemView,
@@ -29,9 +31,12 @@
   import SectionHeader from "$lib/components/SectionHeader.svelte";
   import ItemPicker from "$lib/components/trading/ItemPicker.svelte";
   import TransactionForm from "$lib/components/trading/TransactionForm.svelte";
+  import PriceHistoryChart from "$lib/components/trading/PriceHistoryChart.svelte";
   import {
     TX_TYPE_LABELS,
+    PRICE_HISTORY_RANGE_OPTIONS,
     availabilityLabel,
+    formatChangePct,
     localInputToUnix,
     moneyInputValue,
     parseItemId,
@@ -109,6 +114,12 @@
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
 
+  // Market Intelligence (2.14.1) price-history state.
+  let priceRange = $state<TradingPriceHistoryRange>("30d");
+  let priceHistory = $state<TradingItemPriceHistory | null>(null);
+  let priceHistoryLoading = $state(false);
+  let priceHistorySeq = 0;
+
   const TABS = [
     { value: "overview", label: "Overview" },
     { value: "watchlist", label: "Watchlist" },
@@ -178,10 +189,34 @@
       if (seq !== loadSeq) return;
       intel = res;
       intelNoteDraft = res.position?.note ?? "";
+      priceHistory = null;
+      if (res.priceHistoryAvailable) void loadPriceHistory(id, priceRange);
     } catch (err) {
       if (seq !== loadSeq) return;
       actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
     }
+  }
+
+  async function loadPriceHistory(id: number, range: TradingPriceHistoryRange) {
+    const seq = ++priceHistorySeq;
+    priceHistoryLoading = true;
+    try {
+      const res = await endpoints.tradingItemPriceHistory(id, range);
+      if (seq !== priceHistorySeq) return;
+      priceHistory = res;
+    } catch (err) {
+      if (seq !== priceHistorySeq) return;
+      priceHistory = null;
+      actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === priceHistorySeq) priceHistoryLoading = false;
+    }
+  }
+
+  function setPriceRange(next: string) {
+    priceRange = next as TradingPriceHistoryRange;
+    priceHistory = null;
+    if (itemId != null) void loadPriceHistory(itemId, priceRange);
   }
 
   onMount(() => {
@@ -405,6 +440,21 @@
           {/if}
         </Panel>
       </div>
+
+      {#if overview.watchlistMovers.length > 0}
+        <div class="mt-4">
+          <Panel title="Watchlist movers" caption="Largest observed price movements over the last 7 days (daily observations of Torn's reported price)">
+            <ul class="divide-y divide-border">
+              {#each overview.watchlistMovers as m (m.itemId)}
+                <li class="flex items-center justify-between py-2">
+                  <button class="text-left font-medium hover:underline" onclick={() => openItem(m.itemId)}>{m.name ?? `Item #${m.itemId}`}</button>
+                  <span class="tnum {m.changeAbs >= 0 ? 'text-positive' : 'text-negative'}">~{formatMoneyFull(m.lastPrice)} · {formatSignedMoneyCompact(m.changeAbs)} ({formatChangePct(m.changePct)})</span>
+                </li>
+              {/each}
+            </ul>
+          </Panel>
+        </div>
+      {/if}
 
       <div class="mt-4">
         <Panel title="Recent transactions">
@@ -653,7 +703,47 @@
               </p>
             </div>
           {/snippet}
-          <Notice tone="warning">Price history is not available yet: the catalog stores only the current price (overwritten in place, refreshed about daily). Historical values arrive with 2.14.1 — until then this page never reconstructs past prices from today's price.</Notice>
+          {#if !it.priceHistoryAvailable}
+            <Notice tone="info">No price observations recorded yet for this item. TornScope collects one daily observation of Torn's reported market price with each catalog sync — history builds forward from first collection and is never reconstructed from today's price.</Notice>
+          {/if}
+        </Panel>
+
+        <Panel title="Price history" caption="Daily observations of Torn's reported market price, collected by TornScope — not your trades and not current listings">
+          {#snippet actions()}
+            {#if it.priceHistoryAvailable}
+              <SegmentedControl options={PRICE_HISTORY_RANGE_OPTIONS} value={priceRange} onchange={(v) => setPriceRange(v)} ariaLabel="Price history period" />
+            {/if}
+          {/snippet}
+          {#if !it.priceHistoryAvailable}
+            <StateMessage state="empty" compact title="No observations yet" hint="History starts at the first catalog sync after Market Intelligence was enabled. Unobserved days stay absent — they are never drawn as $0." />
+          {:else if priceHistoryLoading && !priceHistory}
+            <StateMessage state="loading" compact title="Loading price history" />
+          {:else if priceHistory}
+            {@const ph = priceHistory}
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+              <div><dt class="text-fg-faint">Last observed</dt><dd class="tnum font-medium">{ph.stats.last != null ? `~${formatMoneyFull(ph.stats.last)}` : "—"}</dd><dd class="text-xs text-fg-faint">{ph.lastObservedAt ? formatRelative(ph.lastObservedAt) : ""}</dd></div>
+              <div><dt class="text-fg-faint">Minimum</dt><dd class="tnum font-medium">{ph.stats.min != null ? formatMoneyFull(ph.stats.min) : "—"}</dd></div>
+              <div><dt class="text-fg-faint">Maximum</dt><dd class="tnum font-medium">{ph.stats.max != null ? formatMoneyFull(ph.stats.max) : "—"}</dd></div>
+              <div><dt class="text-fg-faint">Average</dt><dd class="tnum font-medium">{ph.stats.average != null ? formatMoneyFull(ph.stats.average) : "—"}</dd></div>
+              <div><dt class="text-fg-faint">Change</dt><dd class="tnum font-medium {ph.stats.changeAbs != null ? (ph.stats.changeAbs >= 0 ? 'text-positive' : 'text-negative') : ''}">{ph.stats.changeAbs != null ? `${formatSignedMoneyCompact(ph.stats.changeAbs)} (${formatChangePct(ph.stats.changePct)})` : "—"}</dd></div>
+              <div><dt class="text-fg-faint">Observations</dt><dd class="tnum font-medium">{ph.coverage.points}</dd><dd class="text-xs text-fg-faint">{ph.coverage.from && ph.coverage.to ? `${formatDate(ph.coverage.from)} – ${formatDate(ph.coverage.to)}` : ""}</dd></div>
+            </dl>
+            {#if ph.points.length > 0}
+              <div class="mt-4"><PriceHistoryChart points={ph.points} /></div>
+            {:else}
+              <div class="mt-4">
+                <StateMessage state="empty" compact title="No observations in this period yet" hint={ph.lastObservedAt ? `Most recent observation ${formatRelative(ph.lastObservedAt)} — try a longer period.` : "Observations are collected daily with the catalog sync."} />
+              </div>
+            {/if}
+            {#if ph.availability === "incomplete"}
+              <p class="mt-2 text-xs text-fg-faint">Only one observation in this period — a price change needs at least two.</p>
+            {/if}
+            {#if ph.truncated}
+              <p class="mt-2 text-xs text-fg-faint">Showing the most recent {ph.points.length} observations; statistics describe the shown series.</p>
+            {/if}
+          {:else}
+            <StateMessage state="empty" compact title="No price history loaded" hint="Reopen this item to retry." />
+          {/if}
         </Panel>
 
         <div class="grid gap-4 lg:grid-cols-2">

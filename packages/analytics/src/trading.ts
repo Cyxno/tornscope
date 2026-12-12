@@ -15,7 +15,13 @@
  * - unknown basis stays unknown until quantity returns to exactly 0, where
  *   a fresh, known (zero) basis starts.
  */
-import type { TradingPriceTargetDirection, TradingTransactionType } from "@tornscope/shared";
+import type {
+  TradingAvailability,
+  TradingPriceHistoryRange,
+  TradingPricePoint,
+  TradingPriceTargetDirection,
+  TradingTransactionType,
+} from "@tornscope/shared";
 
 export interface TradingTxLite {
   id: string;
@@ -162,4 +168,91 @@ export function evaluatePriceTarget(
 ): boolean | null {
   if (currentPrice == null || currentPrice <= 0) return null;
   return direction === "below" ? currentPrice <= thresholdPrice : currentPrice >= thresholdPrice;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Market Intelligence (2.14.1): historical observation statistics            */
+/* Pure functions over observed points. Nothing here invents data: windows   */
+/* and changes are computed only from points that were actually recorded.    */
+/* -------------------------------------------------------------------------- */
+
+/** Trailing window length per range (seconds); `all` has no lower bound. */
+export const PRICE_HISTORY_WINDOW_SECONDS: Record<TradingPriceHistoryRange, number | null> = {
+  "24h": 86_400,
+  "7d": 7 * 86_400,
+  "30d": 30 * 86_400,
+  "90d": 90 * 86_400,
+  all: null,
+};
+
+/** Inclusive window start (unix s) for a range ending at `nowSec`; null = unbounded. */
+export function priceHistoryWindowStart(range: TradingPriceHistoryRange, nowSec: number): number | null {
+  const windowSeconds = PRICE_HISTORY_WINDOW_SECONDS[range];
+  return windowSeconds == null ? null : nowSec - windowSeconds;
+}
+
+export interface TradingPriceHistorySummary {
+  availability: TradingAvailability;
+  /** The cleaned observations statistics were computed over (ascending,
+   *  positive prices only, duplicate timestamps resolved) — the exact
+   *  series callers should return/plot, so chart and stats can never
+   *  disagree about what counts as a point. */
+  points: TradingPricePoint[];
+  coverage: { points: number; from: number | null; to: number | null };
+  stats: {
+    first: number | null;
+    last: number | null;
+    min: number | null;
+    max: number | null;
+    average: number | null;
+    changeAbs: number | null;
+    changePct: number | null;
+  };
+}
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+/**
+ * Summarize recorded observations (any input order). Non-positive or
+ * non-finite prices are not observations and are dropped, never plotted as
+ * zero. Duplicate timestamps keep the last value. With <2 points there is
+ * no change to report: changeAbs/changePct stay null and availability
+ * says "incomplete" (1 point) or "unavailable" (0 points).
+ */
+export function summarizePriceHistory(points: readonly TradingPricePoint[]): TradingPriceHistorySummary {
+  const byTime = new Map<number, number>();
+  for (const p of points) {
+    if (!Number.isFinite(p.t) || !Number.isFinite(p.price) || p.price <= 0) continue;
+    byTime.set(p.t, p.price);
+  }
+  const sorted = [...byTime.entries()].sort((a, b) => a[0] - b[0]);
+  const cleaned: TradingPricePoint[] = sorted.map(([t, price]) => ({ t, price }));
+  const prices = sorted.map(([, price]) => price);
+  const n = prices.length;
+  if (n === 0) {
+    return {
+      availability: "unavailable",
+      points: [],
+      coverage: { points: 0, from: null, to: null },
+      stats: { first: null, last: null, min: null, max: null, average: null, changeAbs: null, changePct: null },
+    };
+  }
+  const first = prices[0]!;
+  const last = prices[n - 1]!;
+  const average = Math.round(prices.reduce((sum, p) => sum + p, 0) / n);
+  const hasChange = n >= 2;
+  return {
+    availability: hasChange ? "ok" : "incomplete",
+    points: cleaned,
+    coverage: { points: n, from: sorted[0]![0], to: sorted[n - 1]![0] },
+    stats: {
+      first,
+      last,
+      min: Math.min(...prices),
+      max: Math.max(...prices),
+      average,
+      changeAbs: hasChange ? last - first : null,
+      changePct: hasChange && first > 0 ? round2(((last - first) / first) * 100) : null,
+    },
+  };
 }

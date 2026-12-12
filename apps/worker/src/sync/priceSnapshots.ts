@@ -1,0 +1,142 @@
+/**
+ * Market Intelligence (2.14.1) price-collection engine.
+ *
+ * Records forward-only daily observations of Torn's reported item market
+ * prices from the SAME payload the catalog sync already fetched
+ * (`torn/items?cat=All`): zero marginal Torn API calls and a snapshot can
+ * never diverge from the catalog price it snapshots.
+ *
+ * Cadence + honesty rules (docs/TRADING.md §7):
+ * - Source quality: Torn reports one headline `market_price` per item on a
+ *   daily recalculation cycle (formula undocumented by Torn; observed here
+ *   as reported). Sub-daily re-observation would mostly re-read the same
+ *   value, so the engine stores AT MOST ONE observation per item per UTC
+ *   day — the first catalog sync of the day that sees a positive price.
+ *   `observedAt` is that sync's real timestamp, never a bucket midnight.
+ * - Only positive prices are observations. Torn's 0 (and a missing/null
+ *   market price) means "no market price reported" — it never becomes a
+ *   $0 point. Items without a positive price have a GAP, not a zero.
+ * - Idempotency: the ≤1/day guarantee is enforced by the DATABASE
+ *   (`@@unique([itemId, observedDay])` + `skipDuplicates`), independent of
+ *   worker topology or concurrency — concurrent writers cannot duplicate a
+ *   day. The in-engine day-window read is an optimization that avoids
+ *   emitting already-covered rows in the sequential common case; retries,
+ *   manual syncs and multi-user catalog storms converge on one row per
+ *   item-day regardless. Re-running with the same inputs inserts nothing.
+ * - Failure isolation: callers wrap this in try/catch — a snapshot failure
+ *   must never fail the catalog sync that carries the payload.
+ */
+
+import type { CatalogEntry, PrismaClientType } from "@tornscope/database";
+
+/** Provenance recorded on every 2.14.1 snapshot row. A future source (e.g.
+ *  Torn's itemhistory daily averages) must use its own source value so
+ *  series never silently mix. */
+export const PRICE_SNAPSHOT_SOURCE = "torn_items_market_price";
+export const PRICE_SNAPSHOT_QUALITY_OBSERVED = "observed";
+
+export interface PriceSnapshotRow {
+  itemId: number;
+  price: bigint;
+  observedAt: Date;
+  /** UTC date of observedAt — the DB uniqueness key with itemId. */
+  observedDay: Date;
+  source: string;
+  quality: string;
+}
+
+export interface RecordPriceSnapshotsResult {
+  /** Rows actually inserted by this call. */
+  inserted: number;
+  /** Positive-price entries skipped because today already has a row. */
+  skippedAlreadyObservedToday: number;
+  /** Entries with no positive price — no observation possible. */
+  skippedNoPositivePrice: number;
+}
+
+/** Minimal structural DB surface (the real Prisma client satisfies it). */
+export interface PriceSnapshotDb {
+  tornItemPriceSnapshot: {
+    findMany(args: {
+      where: { observedAt: { gte: Date }; itemId: { in: number[] } };
+      select: { itemId: true };
+    }): Promise<Array<{ itemId: number }>>;
+    createMany(args: { data: PriceSnapshotRow[]; skipDuplicates: true }): Promise<{ count: number }>;
+  };
+}
+
+/** UTC start of the day containing `d` — the dedupe window boundary. */
+export function utcDayStart(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/**
+ * Pure row selector: positive-price entries not already observed today
+ * become snapshot rows at `observedAt`. Duplicate itemIds within one
+ * payload keep the first POSITIVE price (a leading 0/null duplicate never
+ * suppresses a later positive one); payloads are unique by itemId in
+ * practice — this keeps the function total and deterministic regardless.
+ */
+export function selectPriceSnapshotRows(
+  entries: readonly CatalogEntry[],
+  observedAt: Date,
+  alreadyObservedToday: ReadonlySet<number>
+): PriceSnapshotRow[] {
+  const rows: PriceSnapshotRow[] = [];
+  const seenPositive = new Set<number>();
+  for (const entry of entries) {
+    if (entry.marketPrice == null || entry.marketPrice <= 0n) continue;
+    if (seenPositive.has(entry.itemId)) continue;
+    seenPositive.add(entry.itemId);
+    if (alreadyObservedToday.has(entry.itemId)) continue;
+    rows.push({
+      itemId: entry.itemId,
+      price: entry.marketPrice,
+      observedAt,
+      observedDay: utcDayStart(observedAt),
+      source: PRICE_SNAPSHOT_SOURCE,
+      quality: PRICE_SNAPSHOT_QUALITY_OBSERVED,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Record today's observations for one catalog payload. Bulk reads (one
+ * day-window query) + bulk writes (400-row chunks, mirroring the catalog
+ * upsert) — never per-item queries.
+ */
+export async function recordCatalogPriceSnapshots(
+  db: PriceSnapshotDb | PrismaClientType,
+  entries: readonly CatalogEntry[],
+  observedAt: Date
+): Promise<RecordPriceSnapshotsResult> {
+  const positiveIds = [...new Set(entries.filter((e) => e.marketPrice != null && e.marketPrice > 0n).map((e) => e.itemId))];
+
+  const dayStart = utcDayStart(observedAt);
+  const alreadyRows =
+    positiveIds.length === 0
+      ? []
+      : await db.tornItemPriceSnapshot.findMany({
+          where: { observedAt: { gte: dayStart }, itemId: { in: positiveIds } },
+          select: { itemId: true },
+        });
+  const alreadyObservedToday = new Set(alreadyRows.map((r) => r.itemId));
+
+  const rows = selectPriceSnapshotRows(entries, observedAt, alreadyObservedToday);
+
+  let inserted = 0;
+  const chunkSize = 400;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    const result = await db.tornItemPriceSnapshot.createMany({ data: chunk, skipDuplicates: true });
+    inserted += result.count;
+  }
+
+  const distinctItems = new Set(entries.map((e) => e.itemId)).size;
+  return {
+    inserted,
+    skippedAlreadyObservedToday: positiveIds.filter((id) => alreadyObservedToday.has(id)).length,
+    skippedNoPositivePrice: distinctItems - positiveIds.length,
+  };
+}

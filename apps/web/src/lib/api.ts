@@ -61,6 +61,8 @@ import type {
   TradingPositionView,
   TradingTransactionView,
   TradingItemIntelligence,
+  TradingItemPriceHistory,
+  TradingPriceHistoryRange,
 } from "@tornscope/shared";
 
 /**
@@ -313,6 +315,8 @@ export const endpoints = {
   tradingUpdateTransaction: (id: string, input: Record<string, unknown>) => api.patch<TradingTransactionView>(`/trading/transactions/${id}`, input),
   tradingDeleteTransaction: (id: string) => api.del<{ deleted: boolean }>(`/trading/transactions/${id}`),
   tradingItem: (itemId: number) => api.get<TradingItemIntelligence>(`/trading/items/${itemId}`),
+  tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
+    api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
   insights: () => api.get<InsightsResponse>("/insights"),
   records: (range: QueryRange) => api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`),
   systemHealth: () => api.get<SystemHealthResponse>("/system/health"),

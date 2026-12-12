@@ -46,6 +46,7 @@ import {
 } from "@tornscope/database";
 import { parseArmoryNews } from "@tornscope/database";
 import { isCategoryDue, nextCategorySchedule, SCHEDULE_THRESHOLDS } from "./schedule.js";
+import { recordCatalogPriceSnapshots } from "./priceSnapshots.js";
 import { getWorkerContext } from "../context.js";
 import { logger } from "../env.js";
 
@@ -123,16 +124,30 @@ export const syncTornCatalog: SyncHandler = async ({ torn }) => {
   let records = 0;
 
   const catalog = await torn.tornItems("All");
-  await upsertCatalogEntries(
-    ctx.db,
-    catalog.map((item) => ({
-      itemId: item.id,
-      name: item.name,
-      type: item.type,
-      marketPrice: item.value?.market_price !== undefined ? BigInt(item.value.market_price) : null,
-    }))
-  );
+  const entries = catalog.map((item) => ({
+    itemId: item.id,
+    name: item.name,
+    type: item.type,
+    marketPrice: item.value?.market_price !== undefined ? BigInt(item.value.market_price) : null,
+  }));
+  await upsertCatalogEntries(ctx.db, entries);
   records += catalog.length;
+
+  // Market Intelligence (2.14.1): record today's price observations from
+  // the payload just fetched — no extra Torn call. Fault-isolated: a
+  // snapshot failure is logged loudly but must never fail the catalog
+  // sync itself (the catalog is the more critical write).
+  try {
+    const snapshots = await recordCatalogPriceSnapshots(ctx.db, entries, new Date());
+    if (snapshots.inserted > 0 || snapshots.skippedNoPositivePrice > 0) {
+      logger.info(
+        { inserted: snapshots.inserted, skippedAlreadyObservedToday: snapshots.skippedAlreadyObservedToday, skippedNoPositivePrice: snapshots.skippedNoPositivePrice },
+        "market price snapshots recorded"
+      );
+    }
+  } catch (err) {
+    logger.error({ err: (err as Error).message }, "market price snapshot recording failed (catalog sync unaffected)");
+  }
 
   const categories = await torn.tornLogCategories();
   await cacheLogCategories(

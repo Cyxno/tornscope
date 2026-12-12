@@ -12,9 +12,13 @@ const page = read("../src/routes/trading/+page.svelte");
 const form = read("../src/lib/components/trading/TransactionForm.svelte");
 
 describe("trading page honesty contracts", () => {
-  it("states plainly that price history is not available yet", () => {
-    expect(page).toContain("Price history is not available yet");
-    expect(page).toContain("never reconstructs past prices");
+  it("market intelligence: history is observed data — never reconstructed, never zero-filled (2.14.1)", () => {
+    expect(page).toContain("never reconstructed from today's price");
+    expect(page).toContain("not your trades and not current listings");
+    expect(page).toContain("never drawn as $0");
+    expect(page).toContain("tradingItemPriceHistory");
+    expect(page).toContain("PriceHistoryChart");
+    expect(page).toContain("needs at least two");
   });
 
   it("renders unknown values as dashes, not zeroes", () => {
