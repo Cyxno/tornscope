@@ -104,6 +104,32 @@ describe("summarizeDealObservations gates", () => {
     expect(s.volatilityCv30d).toBe(0.5); // stdev 200 / mean 400, exact for this series
   });
 
+  it("gate boundaries: exactly 7 observations and exactly 48h age pass; 48h+1s fails stale", () => {
+    const seven: Array<readonly [number, number]> = [[6, 1000], [5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 1000], [0, 1000]];
+    const exact = summarizeDealObservations({ points: pts(seven), currentPrice: 900, nowSec: NOW });
+    expect(exact.gatesPassed).toBe(true);
+
+    // Latest point sits exactly 48h ago (2 days), all timestamps distinct.
+    const at48h = pts([[13, 1000], [11, 1000], [9, 1000], [7, 1000], [5, 1000], [3, 1000], [2, 1000]]);
+    const exact48 = summarizeDealObservations({ points: at48h, currentPrice: 900, nowSec: NOW, lastObservedAt: NOW - 172_800 });
+    expect(exact48.gatesPassed).toBe(true);
+
+    const over48 = summarizeDealObservations({ points: at48h, currentPrice: 900, nowSec: NOW, lastObservedAt: NOW - 172_801 });
+    expect(over48.gatesPassed).toBe(false);
+    expect(over48.gateReasons).toContain("stale_observation");
+  });
+
+  it("absurd catalog magnitudes degrade theoreticals to null instead of throwing (scanner resilience)", () => {
+    const MAX = Number.MAX_SAFE_INTEGER;
+    const s = summarizeDealObservations({ points: strongSeries, currentPrice: MAX, nowSec: NOW });
+    // median is 1000, current is astronomically above it: deviation is
+    // computable, but the theoretical calc at these magnitudes would
+    // overflow → nulls, and — critically — no throw.
+    expect(s.theoreticalNetPerUnit).toBeNull();
+    const s2 = summarizeDealObservations({ points: pts([[5, MAX], [4, MAX], [3, MAX], [2, MAX], [1, MAX], [0, MAX]]), currentPrice: MAX, nowSec: NOW });
+    expect(s2.theoreticalNetPerUnit).toBeNull();
+  });
+
   it("sharp 7d drop is a signal, computed only from ≥2 recent points", () => {
     const s = summarizeDealObservations({
       points: pts([[20, 1000], [15, 1000], [12, 1000], [9, 1000], [7, 1000], [6, 1000], [2, 1000], [0, 800]]),
@@ -158,5 +184,15 @@ describe("selectOpportunityAlerts (per-episode dedupe)", () => {
     const r = selectOpportunityAlerts([{ itemId: 9, score: null }], 70, { "9": 500 }, 6000);
     expect(r.newlyTriggered).toEqual([]);
     expect(r.nextEpisodes).toEqual({});
+  });
+
+  it("episode identity is data-stable: lastObservedAt, not wall-clock (crash-replay safe)", () => {
+    const first = selectOpportunityAlerts([{ itemId: 7, score: 80, lastObservedAt: 4242 }], 70, {}, 9999);
+    expect(first.newlyTriggered).toEqual([{ itemId: 7, score: 80, sinceSec: 4242 }]);
+    // Replay with identical data at a later wall-clock tick: episode kept,
+    // no re-fire — and the dedupe key derived from sinceSec is identical.
+    const replay = selectOpportunityAlerts([{ itemId: 7, score: 80, lastObservedAt: 4242 }], 70, first.nextEpisodes, 12_345);
+    expect(replay.newlyTriggered).toEqual([]);
+    expect(replay.nextEpisodes).toEqual({ "7": 4242 });
   });
 });

@@ -829,8 +829,9 @@ suite("proactive alerts engine", () => {
   it("watchlist_opportunity: fires once per episode on observed data, re-arms after dropping, never on thin data (2.14.2)", async () => {
     const ITEM = 980_900;
     const THIN = 980_901;
+    const INACTIVE = 980_902;
     const DAY_MS = 86_400_000;
-    const seedItem = async (itemId: number, price: bigint, series: readonly (readonly [number, bigint])[]) => {
+    const seedItem = async (itemId: number, price: bigint, series: readonly (readonly [number, bigint])[], active = true) => {
       await db.tornItemCatalog.upsert({
         where: { itemId },
         create: { itemId, name: `Alert Deal ${itemId}`, type: "Plushie", marketPrice: price },
@@ -850,12 +851,12 @@ suite("proactive alerts engine", () => {
           };
         }),
       });
-      await db.tradingWatchlistItem.create({ data: { userId, itemId, active: true } });
+      await db.tradingWatchlistItem.create({ data: { userId, itemId, active } });
     };
     const cleanup = async () => {
-      await db.tradingWatchlistItem.deleteMany({ where: { userId, itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
-      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
-      await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
+      await db.tradingWatchlistItem.deleteMany({ where: { userId, itemId: { in: [ITEM, THIN, INACTIVE] } } }).catch(() => undefined);
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { in: [ITEM, THIN, INACTIVE] } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [ITEM, THIN, INACTIVE] } } }).catch(() => undefined);
     };
     const strong: readonly (readonly [number, bigint])[] = [
       [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
@@ -865,6 +866,7 @@ suite("proactive alerts engine", () => {
       await cleanup();
       await seedItem(ITEM, 800n, strong);
       await seedItem(THIN, 500n, [[2, 600n], [1, 550n], [0, 500n]]);
+      await seedItem(INACTIVE, 800n, strong, false);
       const ruleId = await createRule({ triggerType: "watchlist_opportunity", config: { minScore: 50 } });
 
       await evaluate();
@@ -880,6 +882,8 @@ suite("proactive alerts engine", () => {
 
       // Thin-data item never fires, however cheap it looks.
       expect(rows.some((r) => r.dedupeKey.includes(String(THIN)))).toBe(false);
+      // Inactive watchlist items are never evaluated, however strong.
+      expect(rows.some((r) => r.dedupeKey.includes(String(INACTIVE)))).toBe(false);
 
       // Price rises above the median: score drops below threshold, episode clears.
       await db.tornItemCatalog.update({ where: { itemId: ITEM }, data: { marketPrice: 2000n } });
@@ -889,9 +893,26 @@ suite("proactive alerts engine", () => {
       const rule = await db.alertRule.findUnique({ where: { id: ruleId } });
       expect((rule!.lastState as { opportunityEpisodes?: Record<string, number> }).opportunityEpisodes).toEqual({});
 
-      // Back to the dip: a fresh episode fires again. (Wait >1s so the new
-      // episode's dedupe key differs from the first episode's second.)
+      // Back to the dip with a FRESH observation (episode identity is
+      // data-stable since 2.14.2 review fix m2): replace today's snapshot
+      // with a newer one so the re-armed episode gets a new dedupe key.
+      // Sleep >1s first so the new observation's second differs from the
+      // seeded first-episode observation second.
       await new Promise((r) => setTimeout(r, 1100));
+      const freshAt = new Date();
+      await db.tornItemPriceSnapshot.deleteMany({
+        where: { itemId: ITEM, observedDay: new Date(Date.UTC(freshAt.getUTCFullYear(), freshAt.getUTCMonth(), freshAt.getUTCDate())) },
+      });
+      await db.tornItemPriceSnapshot.create({
+        data: {
+          itemId: ITEM,
+          price: 1000n,
+          observedAt: freshAt,
+          observedDay: new Date(Date.UTC(freshAt.getUTCFullYear(), freshAt.getUTCMonth(), freshAt.getUTCDate())),
+          source: "torn_items_market_price",
+          quality: "observed",
+        },
+      });
       await db.tornItemCatalog.update({ where: { itemId: ITEM }, data: { marketPrice: 800n } });
       await evaluate();
       rows = await db.alertDelivery.findMany({ where: { userId, triggerType: "watchlist_opportunity" } });

@@ -85,6 +85,13 @@ beforeAll(async () => {
     [[14, 1000n], [12, 1000n], [10, 1000n], [8, 1000n], [7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n]]
   );
   await seedSnapshots(UNPRICED, [[1, 100n], [0, 100n]]);
+  // Second gated item (deep dip) for sort/cursor/filter coverage.
+  await upsertCatalog(980_005, "Deal Dipper", 500n);
+  await clearItem(980_005);
+  await seedSnapshots(980_005, [
+    [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
+    [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
+  ]);
 });
 
 afterAll(async () => {
@@ -155,10 +162,22 @@ suite("deal finder service", () => {
 
       const page1 = await getOpportunities(userA, { limit: 1 });
       expect(page1.items).toHaveLength(1);
-      if (page1.nextCursor) {
-        const page2 = await getOpportunities(userA, { limit: 50, cursor: page1.nextCursor });
-        const page2ids = new Set(page2.items.map((i) => i.itemId));
-        expect(page2ids.has(page1.items[0]!.itemId)).toBe(false);
+      expect(page1.nextCursor).not.toBeNull(); // STRONG + DIPPER both pass gates
+      const page2 = await getOpportunities(userA, { limit: 50, cursor: page1.nextCursor! });
+      const page2ids = new Set(page2.items.map((i) => i.itemId));
+      expect(page2ids.has(page1.items[0]!.itemId)).toBe(false);
+      expect(page2ids.has(STRONG) || page2ids.has(980_005)).toBe(true);
+
+      const completeOnly = await getOpportunities(userA, { limit: 50, minConfidence: "complete" });
+      expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);
+
+      const tx = await createTransaction(userA, { type: "buy", itemId: STRONG, quantity: 1, unitPrice: 900 });
+      try {
+        const mine = await getOpportunities(userA, { limit: 50, portfolioOnly: true });
+        expect(mine.items.map((i) => i.itemId)).toContain(STRONG);
+        expect(mine.items.map((i) => i.itemId)).not.toContain(980_005);
+      } finally {
+        await db.tradingTransaction.delete({ where: { id: tx.transaction.id } });
       }
     } finally {
       await deleteWatchlistItem(userA, w.id);
@@ -211,6 +230,11 @@ suite("deal finder service", () => {
 
     const overridden = await updateSavedDeal(userA, deal.id, { feeBps: 250 });
     expect(overridden.feeBps).toBe(250);
+
+    // Resending the SAME channel (currently bazaar) without feeBps preserves the custom fee.
+    const sameChannel = await updateSavedDeal(userA, deal.id, { channel: "bazaar" });
+    expect(sameChannel.feeBps).toBe(250);
+    expect(sameChannel.expectedNet).toBe(1200 - 90); // sell 1200×3=3600... see below
 
     expect((await listSavedDeals(userB, { limit: 50 })).items).toEqual([]);
     await expect(updateSavedDeal(userB, deal.id, { note: "hijack" })).rejects.toMatchObject({ statusCode: 404 });

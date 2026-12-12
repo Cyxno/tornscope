@@ -416,7 +416,7 @@ export async function listSavedDeals(
     const idx = raw.indexOf(":");
     const atMs = Number(raw.slice(0, idx));
     const id = raw.slice(idx + 1);
-    if (!Number.isFinite(atMs) || !id) throw errors.validation({ cursor: ["invalid cursor"] });
+    if (!Number.isFinite(atMs) || Math.abs(atMs) > 8_640_000_000_000_000 || !id) throw errors.validation({ cursor: ["invalid cursor"] });
     const at = new Date(atMs);
     cursorWhere = { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: id } }] };
   }

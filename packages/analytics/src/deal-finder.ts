@@ -4,9 +4,11 @@
  * derives from points that were actually observed, and thin/stale history
  * produces explicit low-confidence results (never hidden behind a score).
  *
- * The three axes stay separate by contract:
+ * The three axes are reported as separate fields by contract:
  * - Opportunity Score (0–100, itemised factors): attractiveness of the
- *   theoretical candidate. It is NOT a probability of profit.
+ *   theoretical candidate. It is NOT a probability of profit. Confidence,
+ *   freshness and liquidity evidence enter it only as named, itemised
+ *   factors — the underlying axes remain visible separately.
  * - Data Confidence: is the evidence sufficient at all? (gates)
  * - Liquidity Confidence: observation-evidence tier only — Torn exposes no
  *   per-item sales volume, so no volume claim is ever made.
@@ -133,14 +135,21 @@ export function summarizeDealObservations(input: {
   let theoreticalNetPerUnit: number | null = null;
   let theoreticalNetPct: number | null = null;
   if (currentPrice != null && median30 != null) {
-    const calc = calculateDeal({
-      buyPrice: currentPrice,
-      sellPrice: median30,
-      quantity: 1,
-      feeBps: dealFeePreset("item_market").defaultFeeBps,
-    });
-    theoreticalNetPerUnit = calc.net;
-    theoreticalNetPct = calc.netPct;
+    try {
+      const calc = calculateDeal({
+        buyPrice: currentPrice,
+        sellPrice: median30,
+        quantity: 1,
+        feeBps: dealFeePreset("item_market").defaultFeeBps,
+      });
+      theoreticalNetPerUnit = calc.net;
+      theoreticalNetPct = calc.netPct;
+    } catch (err) {
+      // Absurd catalog magnitudes (break-even beyond safe-integer range)
+      // degrade to "no theoretical figure" instead of failing the whole
+      // scanner/analysis/alert evaluation for every other item.
+      if (!(err instanceof RangeError)) throw err;
+    }
   }
 
   const change7d = summarizePriceHistory(p7).stats.changePct;
@@ -229,6 +238,11 @@ export function summarizeDealObservations(input: {
 export interface OpportunityAlertCandidate {
   itemId: number;
   score: number | null;
+  /** Latest observation (unix s) behind the score — the data-stable
+   *  episode identity: a crash-replay with unchanged data recomputes the
+   *  same sinceSec, so the delivery unique constraint absorbs the replay
+   *  instead of double-firing under a fresh wall-clock key. */
+  lastObservedAt?: number | null;
 }
 
 export interface OpportunityAlertSelection {
@@ -257,8 +271,9 @@ export function selectOpportunityAlerts(
     const key = String(candidate.itemId);
     const sinceSec = previousEpisodes[key];
     if (sinceSec === undefined) {
-      newlyTriggered.push({ itemId: candidate.itemId, score: candidate.score, sinceSec: nowSec });
-      nextEpisodes[key] = nowSec;
+      const episodeSinceSec = candidate.lastObservedAt ?? nowSec;
+      newlyTriggered.push({ itemId: candidate.itemId, score: candidate.score, sinceSec: episodeSinceSec });
+      nextEpisodes[key] = episodeSinceSec;
     } else {
       nextEpisodes[key] = sinceSec;
     }

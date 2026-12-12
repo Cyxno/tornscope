@@ -13,8 +13,9 @@ Full audit, formulas and semantics: [`TRADING.md`](TRADING.md) §9.
 
 ### 1.1 Opportunity Scanner
 
-Computed on read from `TornItemPriceSnapshot` (one batched aggregation over
-the priced catalog; no persisted evaluations, no extra Torn calls):
+Computed on read from `TornItemPriceSnapshot` (batched reads with JS-side
+aggregation over the priced catalog; no persisted evaluations, no extra
+Torn calls):
 
 - **Hard gates first:** ≥7 observations in 30 days, last observation ≤48h
   old, current catalog price present, 30-day median exists. Failing items
@@ -29,7 +30,7 @@ the priced catalog; no persisted evaluations, no extra Torn calls):
   maximum buy price, data confidence, watchlist-only, portfolio-only;
   sort by score, margin, biggest dip or freshness; keyset pagination.
 
-### 1.2 Scoring — three axes, never merged
+### 1.2 Scoring — three separately reported axes
 
 - **Opportunity Score (0–100):** itemised factors (deviation ≤30,
   theoretical margin ≤25, data confidence ≤15, freshness ≤10, liquidity

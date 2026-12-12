@@ -317,7 +317,10 @@ minScore 70): the worker evaluator scores only the user's active watchlist
 (≤200 items, batched stored-data reads, zero Torn calls), fires once per
 episode via the existing quiet-hours/cooldown/dedupe commit path, and
 re-arms when the score drops below threshold or data goes stale/thin.
-Insufficient data never fires. Inherited engine semantics, documented:
+Insufficient data never fires. It is a level trigger (like the imminent
+family): enabling it may fire immediately for already-qualifying items —
+documented exception to the first-observation-baseline contract, not a
+transition detector. Inherited engine semantics, documented:
 rule state advances even when a draft is blocked by the rule cooldown
 (the shared commit path drops cooldown-blocked drafts without a trace),
 so a crossing during cooldown does not re-fire for that episode.

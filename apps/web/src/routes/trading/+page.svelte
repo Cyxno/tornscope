@@ -344,6 +344,9 @@
 
   function setDealSegment(next: string) {
     dealSegment = next as DealSegment;
+    // Leaving the calculator clears any one-shot preset so a later remount
+    // cannot snap the pick back to a stale "calculate with this item".
+    if (dealSegment !== "calculator") calcPreset = { item: null, buy: null, sell: null };
     if (dealSegment === "saved") void loadSavedDeals(true);
     if (dealSegment === "opportunities" && opps.length === 0) void loadOpportunities(true);
   }
@@ -369,6 +372,7 @@
     actionError = null;
     try {
       await endpoints.tradingCreateDeal(input);
+      calcPreset = { item: null, buy: null, sell: null };
       dealSegment = "saved";
       await loadSavedDeals(true);
     } catch (err) {
@@ -1105,7 +1109,7 @@
                 state="empty"
                 compact
                 title="No opportunities right now"
-                hint="An opportunity needs at least 7 daily observations in 30 days and a fresh one from the last 48 hours. Price history collects forward from first sync — an empty list is the honest result while coverage builds, and thin data is never dressed up as a deal."
+                hint="An opportunity needs at least 7 daily observations in 30 days and a fresh one from the last 48 hours. Price history collects forward from first sync — an empty list is the honest result while coverage builds, thin data is never dressed up as a deal, and widening the filters above may reveal more."
               />
             </div>
           {:else}
@@ -1229,7 +1233,7 @@
                       class="btn btn-sm btn-accent"
                       onclick={() => {
                         calcPreset = {
-                          item: { itemId: a.itemId, name: a.name ?? `Item #${a.itemId}`, type: a.type ?? "", marketPrice: a.currentPrice, priceUpdatedAt: a.lastObservedAt },
+                          item: { itemId: a.itemId, name: a.name ?? `Item #${a.itemId}`, type: a.type ?? "", marketPrice: a.currentPrice, priceUpdatedAt: null },
                           buy: a.currentPrice,
                           sell: a.median30d,
                         };

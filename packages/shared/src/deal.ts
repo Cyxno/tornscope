@@ -92,7 +92,9 @@ export interface DealCalculation {
   net: number;
   /** net / grossBuy × 100 (2dp); null when grossBuy is 0 (undefined rate). */
   netPct: number | null;
-  /** Lowest integer sell price per unit with net ≥ 0. */
+  /** Lowest integer sell price per unit with net ≥ 0. Per-unit bound only:
+   *  feeding it back with a large quantity can exceed the gross safe range
+   *  (the returned value itself stays a safe integer). */
   breakEvenSellPrice: number;
   /** Highest integer buy price per unit with net ≥ 0 (may be ≤ 0 when
    *  other costs alone exceed proceeds). */
@@ -268,10 +270,12 @@ export interface DealScoreFactor {
 
 /**
  * One scanner/analysis evaluation. `opportunityScore` is null whenever a
- * hard gate fails — a score is never manufactured from thin data. The three
- * axes are independent by design: Score (attractiveness of the theoretical
- * candidate), Data Confidence (is the evidence sufficient?), Liquidity
- * Confidence (observation-evidence tier — never proven sales volume).
+ * hard gate fails — a score is never manufactured from thin data. The
+ * three axes are reported as separate fields: Score (attractiveness of
+ * the theoretical candidate — confidence/liquidity/freshness appear only
+ * as its itemised factors), Data Confidence (is the evidence sufficient?),
+ * Liquidity Confidence (observation-evidence tier — never proven sales
+ * volume).
  */
 export interface DealEvaluationView {
   itemId: number;

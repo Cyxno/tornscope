@@ -18,6 +18,12 @@
  *   untouched (a failed fetch never advances or invents state).
  * - Threshold episodes (net_worth_drop) fire once per baseline crossing and
  *   re-arm only when the condition has genuinely reset.
+ * - LEVEL exceptions (the imminent family: bank_maturity_soon,
+ *   oc_almost_ready, and watchlist_opportunity since 2.14.2): these assert
+ *   a CURRENT condition, not a transition, so the first evaluation may fire
+ *   immediately when the condition already holds — there is no baseline to
+ *   protect. Watchlist opportunities additionally never fire on gated-out
+ *   (null-score) data.
  */
 import { z } from "zod";
 import { isValidTimeZone, localMinutesInZone, nextWallClockOccurrence } from "./day.js";
@@ -499,7 +505,7 @@ export const ALERT_TRIGGERS: AlertTriggerMeta[] = [
   {
     id: "watchlist_opportunity",
     label: "Watchlist opportunity",
-    description: "An item on your active watchlist reaches the Deal Finder opportunity-score threshold, based only on daily observations of Torn's reported market price. Fires once per episode; insufficient or stale data never fires.",
+    description: "An item on your active watchlist reaches the Deal Finder opportunity-score threshold, based only on daily observations of Torn's reported market price. Level-triggered: may fire on first evaluation if already above threshold; once per episode after that. Insufficient or stale data never fires.",
     category: "economy",
     severity: "info",
     dedupeScope: "per-episode",
