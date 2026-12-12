@@ -4,7 +4,7 @@
 # Node/pnpm toolchain. PostgreSQL and Redis intentionally stay official
 # upstream images — TornScope does not publish its own.
 #
-#   Version pinning (recommended): TORNSCOPE_VERSION=2.14.0 in .env
+#   Version pinning (recommended): TORNSCOPE_VERSION=2.14.1 in .env
 #   `latest` tracks the current stable release.
 #
 # Build TornScope from SOURCE instead (developers / contributors):
