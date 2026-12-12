@@ -21,15 +21,17 @@
  *                   next tick retries the same day
  *   enqueue ok / already-observed → claim finalized to `done`
  *   crash after claim → row goes stale after CLAIM_TTL_MS and a later
- *                   tick STEALS it via a conditional UPDATE on the old
- *                   attemptId (exactly one stealer wins)
- * At most one successful early enqueue per UTC day is therefore
- * guaranteed even under concurrent ticks from multiple worker
- * processes. The only duplicate-enqueue window left is a crash between
- * enqueue and finalize: the stale claim is stolen and one extra
- * catalog call may fire — snapshots stay idempotent via the DB unique
- * `(itemId, observedDay)`, and the runner's claim prevents concurrent
- * execution of the same resource.
+ *                   tick STEALS it via a conditional UPDATE rechecking
+ *                   attemptId + state='claimed' + staleness (exactly
+ *                   one stealer wins; a just-finalized row can never be
+ *                   stolen because finalize keeps the same attemptId
+ *                   but flips state — the predicate rechecks both)
+ * At most one successful early enqueue per UTC day holds across
+ * concurrent ticks from multiple worker processes, barring a holder
+ * stalled beyond the TTL between claim and enqueue (lease semantics —
+ * bounded by one extra idempotent catalog call; snapshots stay safe
+ * via the DB unique `(itemId, observedDay)`, and the runner's claim
+ * prevents concurrent execution of the same resource).
  *
  * Other safety properties (unchanged):
  * - Snapshot idempotence is unchanged: DB unique + skipDuplicates.
@@ -110,15 +112,21 @@ export function defaultDeps(): SnapshotTriggerDeps {
       });
       if (!existing) return { outcome: "held" }; // deleted between insert and read — retry next tick
       const parsed = parseClaimValue(existing.value);
-      if (parsed?.state === "done" || existing.value === true) return { outcome: "done" };
+      if (parsed?.state === "done") return { outcome: "done" };
       if (!parsed) return { outcome: "held" }; // foreign shape — never guess-steal
 
       const staleBefore = new Date(now.getTime() - SNAPSHOT_CLAIM_TTL_MS);
       if (existing.updatedAt > staleBefore) return { outcome: "held" };
+      // State + freshness predicates are part of the UPDATE itself (not
+      // just the pre-read): under row-lock re-evaluation a holder that
+      // finalized after our read makes this match 0 rows (review M1).
       const stolen = await db.$queryRaw<Array<{ id: string }>>`
         UPDATE "AppSetting"
         SET "value" = ${claimJson("claimed", attemptId, now)}::jsonb, "updatedAt" = ${now}
-        WHERE "id" = ${existing.id} AND "value"->>'attemptId' = ${parsed.attemptId}
+        WHERE "id" = ${existing.id}
+          AND "value"->>'attemptId' = ${parsed.attemptId}
+          AND "value"->>'state' = 'claimed'
+          AND "updatedAt" < ${staleBefore}
         RETURNING "id"`;
       return stolen.length > 0 ? { outcome: "acquired", claimId: existing.id, attemptId } : { outcome: "held" };
     },

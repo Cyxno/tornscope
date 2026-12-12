@@ -101,6 +101,33 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
     expect(counter.n).toBe(0);
   });
 
+  it("an aged claim finalized to done (same attemptId) is never stolen (re-review M1)", async () => {
+    await clearDayRows();
+    const aged = new Date(Date.now() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
+    const rowId = randomUUID().replace(/-/g, "");
+    await db.$executeRaw`
+      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
+      VALUES (${rowId}, '', ${TODAY_KEY},
+        ${JSON.stringify({ state: "done", attemptId: "finisher", updatedAt: aged.toISOString() })}::jsonb, ${aged})`;
+    const counter = { n: 0 };
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    expect(res.enqueued).toBe(false);
+    expect(res.reason).toBe("already-attempted");
+    expect(counter.n).toBe(0);
+  });
+
+  it("legacy boolean flag row counts as done (pre-claim format)", async () => {
+    await clearDayRows();
+    await db.$executeRaw`
+      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
+      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY}, 'true'::jsonb, now())`;
+    const counter = { n: 0 };
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    expect(res.enqueued).toBe(false);
+    expect(res.reason).toBe("already-attempted");
+    expect(counter.n).toBe(0);
+  });
+
   it("three independent processes racing produce exactly one enqueue", async () => {
     await clearDayRows();
     const dir = mkdtempSync(join(tmpdir(), "ts-snapclaim-"));
