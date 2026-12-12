@@ -1,0 +1,490 @@
+/**
+ * Trading Companion service (2.14.3) — pairing tokens + context data for
+ * the userscript overlay on Torn.com.
+ *
+ * Security posture (see docs/TRADING-COMPANION.md):
+ * - Tokens are random bearer secrets; only their SHA-256 hash is stored
+ *   (same `hashToken` as browser sessions). Plaintext is returned once.
+ * - A Companion token authenticates ONLY the `/api/companion/*` context +
+ *   watchlist-add endpoints, only with the required scope. It never works
+ *   as a session cookie substitute, never reaches token management, and
+ *   can never be used to call Torn (the Torn API key never leaves the
+ *   server — the userscript holds no Torn credential at all).
+ * - Context computation reuses the Deal Finder summarizer + shared
+ *   `calculateDeal` verbatim. Unknown money stays null; unknown cost
+ *   basis is never replaced by a current market price.
+ */
+import { randomBytes } from "node:crypto";
+import { evaluatePriceTarget, summarizeDealObservations } from "@tornscope/analytics";
+import { getPrismaClient } from "@tornscope/database";
+import {
+  COMPANION_DEFAULT_SCOPES,
+  COMPANION_SCOPES,
+  calculateDeal,
+  dealFeePreset,
+  type CompanionBazaarContextResponse,
+  type CompanionItemContextView,
+  type CompanionPriceTargetView,
+  type CompanionScope,
+  type CompanionTokenCreatedView,
+  type CompanionTokenView,
+  type CompanionTradeContextRequest,
+  type CompanionTradeContextResponse,
+  type CompanionTradeSideView,
+  type CompanionValuedLine,
+  type DealChannel,
+} from "@tornscope/shared";
+import { hashToken, type SessionUser } from "../auth.js";
+import { errors } from "../errors.js";
+import { createWatchlistItem, listWatchlist, updateWatchlistItem } from "./trading.js";
+
+type Db = ReturnType<typeof getPrismaClient>;
+
+const MAX_ACTIVE_TOKENS_PER_USER = 10;
+const TOKEN_PREFIX = "tsc_";
+const lastUsedTouchAt = new Map<string, number>();
+
+const sec = (d: Date | null | undefined): number | null => (d ? Math.floor(d.getTime() / 1000) : null);
+
+function sanitizeScopes(raw: unknown): CompanionScope[] {
+  if (!Array.isArray(raw)) return [];
+  const allowed = new Set<string>(COMPANION_SCOPES);
+  return raw.filter((s): s is CompanionScope => typeof s === "string" && allowed.has(s));
+}
+
+function toTokenView(row: {
+  id: string;
+  label: string | null;
+  scopes: unknown;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+}): CompanionTokenView {
+  return {
+    id: row.id,
+    label: row.label,
+    scopes: sanitizeScopes(row.scopes),
+    createdAt: Math.floor(row.createdAt.getTime() / 1000),
+    lastUsedAt: sec(row.lastUsedAt),
+    expiresAt: sec(row.expiresAt),
+    revokedAt: sec(row.revokedAt),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pairing-token lifecycle (session-authenticated management surface)          */
+/* -------------------------------------------------------------------------- */
+
+export async function createCompanionToken(
+  userId: string,
+  input: { label?: string; expiresInDays?: number }
+): Promise<CompanionTokenCreatedView> {
+  const db = getPrismaClient();
+  // Defense in depth (the session route already blocks demo mutations):
+  // the synthetic demo identity never holds Companion tokens.
+  const owner = await db.user.findUnique({ where: { id: userId }, select: { isDemo: true } });
+  if (!owner) throw errors.notFound("User");
+  if (owner.isDemo) throw errors.accessDenied("Companion tokens cannot be created for the demo profile.");
+  const now = new Date();
+  const active = await db.companionToken.count({
+    where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+  });
+  if (active >= MAX_ACTIVE_TOKENS_PER_USER) {
+    throw errors.conflict(
+      `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active Companion tokens. Revoke one before creating another.`
+    );
+  }
+  const token = TOKEN_PREFIX + randomBytes(32).toString("base64url");
+  const row = await db.companionToken.create({
+    data: {
+      userId,
+      label: input.label?.trim() ? input.label.trim() : null,
+      tokenHash: hashToken(token),
+      scopes: [...COMPANION_DEFAULT_SCOPES],
+      expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000) : null,
+    },
+  });
+  return { ...toTokenView(row), token };
+}
+
+export async function listCompanionTokens(userId: string): Promise<CompanionTokenView[]> {
+  const db = getPrismaClient();
+  const rows = await db.companionToken.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, label: true, scopes: true, createdAt: true, lastUsedAt: true, expiresAt: true, revokedAt: true },
+  });
+  return rows.map(toTokenView);
+}
+
+/** Revoke is idempotent for the owner; foreign ids answer 404 (no oracle). */
+export async function revokeCompanionToken(userId: string, tokenId: string): Promise<{ revoked: true }> {
+  const db = getPrismaClient();
+  const row = await db.companionToken.findFirst({ where: { id: tokenId, userId }, select: { id: true, revokedAt: true } });
+  if (!row) throw errors.notFound("Companion token");
+  if (!row.revokedAt) {
+    await db.companionToken.update({ where: { id: row.id }, data: { revokedAt: new Date() } });
+  }
+  return { revoked: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Token authentication (context surface only)                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface ResolvedCompanionToken {
+  tokenId: string;
+  userId: string;
+  scopes: CompanionScope[];
+}
+
+/** Resolve a plaintext bearer token to its owner + scopes, or null. */
+export async function resolveCompanionToken(raw: string | undefined): Promise<ResolvedCompanionToken | null> {
+  if (!raw || raw.length < TOKEN_PREFIX.length + 20) return null;
+  const db = getPrismaClient();
+  const row = await db.companionToken.findUnique({
+    where: { tokenHash: hashToken(raw) },
+    select: { id: true, userId: true, scopes: true, revokedAt: true, expiresAt: true, lastUsedAt: true },
+  });
+  if (!row || row.revokedAt) return null;
+  if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return null;
+  // Throttled last-used touch: at most ~1 write/minute/token in-process;
+  // a failed touch never fails the request (auth already succeeded).
+  if (lastUsedTouchAt.size > 10_000) lastUsedTouchAt.clear();
+  const lastTouch = lastUsedTouchAt.get(row.id) ?? 0;
+  if (Date.now() - lastTouch > 60_000) {
+    lastUsedTouchAt.set(row.id, Date.now());
+    void db.companionToken
+      .update({ where: { id: row.id }, data: { lastUsedAt: new Date() } })
+      .catch(() => undefined);
+  }
+  return { tokenId: row.id, userId: row.userId, scopes: sanitizeScopes(row.scopes) };
+}
+
+export function assertCompanionScope(token: ResolvedCompanionToken, scope: CompanionScope): void {
+  if (!token.scopes.includes(scope)) {
+    throw errors.accessDenied(`This Companion token does not grant the '${scope}' scope.`);
+  }
+}
+
+/** SessionUser for a token owner (routes reuse `currentUser(req)`). */
+export async function companionSessionUser(userId: string): Promise<SessionUser | null> {
+  const db = getPrismaClient();
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { id: true, displayName: true, role: true, isDemo: true, timezone: true },
+  });
+  return user
+    ? { id: user.id, displayName: user.displayName, role: user.role, isDemo: user.isDemo, timezone: user.timezone }
+    : null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Batched context loader (mirrors the Deal Finder scanner's data access;     */
+/* all figures come from the shared summarizer/calculator)                     */
+/* -------------------------------------------------------------------------- */
+
+interface PositionFacts {
+  quantity: number;
+  totalCostBasis: bigint;
+  costBasisKnown: boolean;
+}
+
+interface LoadedContexts {
+  contexts: Map<number, CompanionItemContextView>;
+  positions: Map<number, PositionFacts>;
+}
+
+async function loadItemContexts(db: Db, userId: string, itemIds: readonly number[]): Promise<LoadedContexts> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ids = [...new Set(itemIds)];
+  const [catalogRows, watchRows, targetRows, positionRows] = await Promise.all([
+    db.tornItemCatalog.findMany({
+      where: { itemId: { in: ids } },
+      select: { itemId: true, name: true, type: true, marketPrice: true },
+    }),
+    db.tradingWatchlistItem.findMany({ where: { userId, itemId: { in: ids } }, select: { itemId: true, active: true } }),
+    db.tradingPriceTarget.findMany({
+      where: { userId, itemId: { in: ids }, enabled: true },
+      orderBy: [{ createdAt: "asc" }],
+      select: { itemId: true, direction: true, thresholdPrice: true },
+    }),
+    db.tradingPosition.findMany({
+      where: { userId, itemId: { in: ids } },
+      select: { itemId: true, quantity: true, totalCostBasis: true, costBasisKnown: true },
+    }),
+  ]);
+  const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+  const watchActive = new Map(watchRows.map((r) => [r.itemId, r.active]));
+  const positions = new Map<number, PositionFacts>(
+    positionRows.map((r) => [r.itemId, { quantity: r.quantity, totalCostBasis: r.totalCostBasis, costBasisKnown: r.costBasisKnown }])
+  );
+  const targetsByItem = new Map<number, CompanionPriceTargetView[]>();
+  for (const t of targetRows) {
+    const current = catalog.get(t.itemId)?.marketPrice;
+    const view: CompanionPriceTargetView = {
+      direction: t.direction === "above" ? "above" : "below",
+      thresholdPrice: Number(t.thresholdPrice),
+      satisfiedNow:
+        current == null || current <= 0n
+          ? null
+          : evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), Number(current)),
+    };
+    const list = targetsByItem.get(t.itemId) ?? [];
+    list.push(view);
+    targetsByItem.set(t.itemId, list);
+  }
+
+  const since30 = new Date((nowSec - 30 * 86_400) * 1000);
+  const [snapRows, lastGroups] = await Promise.all([
+    db.tornItemPriceSnapshot.findMany({
+      where: { itemId: { in: ids }, observedAt: { gte: since30 } },
+      orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+      select: { itemId: true, price: true, observedAt: true },
+    }),
+    db.tornItemPriceSnapshot.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: ids } },
+      _max: { observedAt: true },
+    }),
+  ]);
+  const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+  const pointsByItem = new Map<number, Array<{ t: number; price: number }>>();
+  for (const row of snapRows) {
+    const list = pointsByItem.get(row.itemId) ?? [];
+    list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
+    pointsByItem.set(row.itemId, list);
+  }
+
+  const contexts = new Map<number, CompanionItemContextView>();
+  for (const itemId of ids) {
+    const cat = catalog.get(itemId);
+    const currentPrice = cat?.marketPrice != null && cat.marketPrice > 0n ? Number(cat.marketPrice) : null;
+    const summary = summarizeDealObservations({
+      points: pointsByItem.get(itemId) ?? [],
+      currentPrice,
+      nowSec,
+      lastObservedAt: sec(lastByItem.get(itemId) ?? null),
+    });
+    const priceTargets = targetsByItem.get(itemId) ?? [];
+    contexts.set(itemId, {
+      itemId,
+      name: cat?.name ?? null,
+      type: cat?.type ?? null,
+      currentPrice: summary.currentPrice,
+      referencePrice: summary.referencePrice,
+      deviationPct: summary.deviationPct,
+      theoreticalNetPerUnit: summary.theoreticalNetPerUnit,
+      theoreticalNetPct: summary.theoreticalNetPct,
+      capitalRequiredPerUnit: summary.capitalRequiredPerUnit,
+      gatesPassed: summary.gatesPassed,
+      gateReasons: summary.gateReasons,
+      opportunityScore: summary.opportunityScore,
+      scoreFactors: summary.scoreFactors,
+      dataConfidence: summary.dataConfidence,
+      confidenceReasons: summary.confidenceReasons,
+      liquidityTier: summary.liquidityTier,
+      signals: summary.signals,
+      points30d: summary.points30d,
+      lastObservedAt: summary.lastObservedAt,
+      median30d: summary.median30d,
+      average30d: summary.average30d,
+      min30d: summary.min30d,
+      max30d: summary.max30d,
+      volatilityCv30d: summary.volatilityCv30d,
+      onWatchlist: watchActive.get(itemId) === true,
+      inPortfolio: (positions.get(itemId)?.quantity ?? 0) !== 0,
+      targetMatches: priceTargets.some((t) => t.satisfiedNow === true),
+      priceTargets,
+    });
+  }
+  return { contexts, positions };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Valuation helpers (shared calculator only; unknown stays null)              */
+/* -------------------------------------------------------------------------- */
+
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
+function mulToSafeNumber(unitPrice: number, quantity: number): number | null {
+  const v = BigInt(unitPrice) * BigInt(quantity);
+  return v >= 0n && v <= MAX_SAFE_BIG ? Number(v) : null;
+}
+
+/**
+ * Known cost basis for `quantity` units; null unless basis is known.
+ * Capped at the journal-recorded position quantity: units beyond what
+ * the ledger recorded have no known basis (review M3 — extrapolated
+ * cost must never wear the "known" label), so an over-quantity line is
+ * unknown, and totals over such lines are partial.
+ */
+function knownCostFor(pos: PositionFacts | undefined, quantity: number): number | null {
+  if (!pos || !pos.costBasisKnown || pos.quantity <= 0) return null;
+  if (quantity > pos.quantity) return null;
+  const v = (pos.totalCostBasis * BigInt(quantity)) / BigInt(pos.quantity);
+  return v >= 0n && v <= MAX_SAFE_BIG ? Number(v) : null;
+}
+
+/** Estimated net proceeds selling at the reference median, channel fee. */
+function estimatedNetFor(referencePrice: number | null, quantity: number, channel: DealChannel): number | null {
+  if (referencePrice == null) return null;
+  try {
+    return calculateDeal({
+      buyPrice: 0,
+      sellPrice: referencePrice,
+      quantity,
+      feeBps: dealFeePreset(channel).defaultFeeBps,
+    }).net;
+  } catch (err) {
+    if (err instanceof RangeError) return null;
+    throw err;
+  }
+}
+
+function buildLine(
+  context: CompanionItemContextView,
+  pos: PositionFacts | undefined,
+  quantity: number,
+  channel: DealChannel
+): CompanionValuedLine {
+  const purchaseValue = knownCostFor(pos, quantity);
+  return {
+    itemId: context.itemId,
+    name: context.name,
+    quantity,
+    marketValue: context.currentPrice != null ? mulToSafeNumber(context.currentPrice, quantity) : null,
+    purchaseValue,
+    estimatedNetProceeds: estimatedNetFor(context.referencePrice, quantity, channel),
+    context,
+  };
+}
+
+function sumNullable(values: Array<number | null>): { total: number | null; complete: boolean } {
+  const present = values.filter((v): v is number => v !== null);
+  if (present.length === 0 || values.length === 0) return { total: null, complete: false };
+  let sum = 0n;
+  for (const v of present) sum += BigInt(v);
+  const total = sum <= MAX_SAFE_BIG ? Number(sum) : null;
+  // Overflow makes the total unusable → not "complete" either (review minor).
+  return { total, complete: total !== null && present.length === values.length };
+}
+
+function toSideView(lines: CompanionValuedLine[]): CompanionTradeSideView {
+  const market = sumNullable(lines.map((l) => l.marketValue));
+  const purchase = sumNullable(lines.map((l) => l.purchaseValue));
+  const estimated = sumNullable(lines.map((l) => l.estimatedNetProceeds));
+  return {
+    lines,
+    marketValueTotal: market.total,
+    marketValueComplete: market.complete,
+    purchaseValueTotal: purchase.total,
+    purchaseValueComplete: purchase.complete,
+    estimatedNetTotal: estimated.total,
+    estimatedNetComplete: estimated.complete,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Public context endpoints                                                    */
+/* -------------------------------------------------------------------------- */
+
+export async function getCompanionItemContexts(
+  userId: string,
+  itemIds: readonly number[]
+): Promise<{ items: CompanionItemContextView[]; generatedAt: number }> {
+  const db = getPrismaClient();
+  const { contexts } = await loadItemContexts(db, userId, itemIds);
+  return {
+    items: [...new Set(itemIds)].map((id) => contexts.get(id)!),
+    generatedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+export async function getCompanionTradeContext(
+  userId: string,
+  input: CompanionTradeContextRequest
+): Promise<CompanionTradeContextResponse> {
+  const db = getPrismaClient();
+  const allIds = [...(input.own ?? []), ...(input.counterparty ?? []), ...(input.unlabeled ?? [])].map((l) => l.itemId);
+  const { contexts, positions } = await loadItemContexts(db, userId, allIds);
+  const build = (lines: CompanionTradeContextRequest["own"]) =>
+    (lines ?? []).map((l) => buildLine(contexts.get(l.itemId)!, positions.get(l.itemId), l.quantity, "item_market"));
+  return buildTradeResponse(
+    input.own ? toSideView(build(input.own)) : null,
+    input.counterparty ? toSideView(build(input.counterparty)) : null,
+    input.unlabeled ? toSideView(build(input.unlabeled)) : null
+  );
+}
+
+function buildTradeResponse(
+  own: CompanionTradeSideView | null,
+  counterparty: CompanionTradeSideView | null,
+  unlabeled: CompanionTradeSideView | null
+): CompanionTradeContextResponse {
+  return {
+    own,
+    counterparty,
+    unlabeled,
+    feeBps: dealFeePreset("item_market").defaultFeeBps,
+    generatedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+export async function getCompanionBazaarContext(
+  userId: string,
+  stock: Array<{ itemId: number; quantity: number }>
+): Promise<CompanionBazaarContextResponse> {
+  const db = getPrismaClient();
+  const { contexts, positions } = await loadItemContexts(
+    db,
+    userId,
+    stock.map((l) => l.itemId)
+  );
+  const lines = stock.map((l) => {
+    const line = buildLine(contexts.get(l.itemId)!, positions.get(l.itemId), l.quantity, "bazaar");
+    return { ...line, knownCostBasis: line.purchaseValue };
+  });
+  const market = sumNullable(lines.map((l) => l.marketValue));
+  const cost = sumNullable(lines.map((l) => l.knownCostBasis));
+  const estimated = sumNullable(lines.map((l) => l.estimatedNetProceeds));
+  return {
+    lines,
+    stockMarketValueTotal: market.total,
+    stockMarketValueComplete: market.complete,
+    knownCostBasisTotal: cost.total,
+    knownCostBasisComplete: cost.complete,
+    estimatedNetTotal: estimated.total,
+    estimatedNetComplete: estimated.complete,
+    feeBps: dealFeePreset("bazaar").defaultFeeBps,
+    generatedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+export interface CompanionWatchlistAddResult {
+  itemId: number;
+  onWatchlist: boolean;
+  /** True when an inactive row was reactivated instead of duplicated. */
+  reactivated: boolean;
+}
+
+/**
+ * Add to the caller's watchlist via the existing trading service. An
+ * inactive existing row is reactivated (same service update path) instead
+ * of surfacing a spurious conflict; an active row conflicts honestly.
+ */
+export async function addCompanionWatchlistItem(userId: string, itemId: number): Promise<CompanionWatchlistAddResult> {
+  try {
+    await createWatchlistItem(userId, { itemId });
+    return { itemId, onWatchlist: true, reactivated: false };
+  } catch (err) {
+    if ((err as { code?: string })?.code !== "conflict") throw err;
+  }
+  const rows = await listWatchlist(userId);
+  const existing = rows.find((r) => r.itemId === itemId);
+  if (!existing) throw errors.conflict("This item is already on your watchlist.");
+  if (existing.active) throw errors.conflict("This item is already on your watchlist.");
+  await updateWatchlistItem(userId, existing.id, { active: true });
+  return { itemId, onWatchlist: true, reactivated: true };
+}

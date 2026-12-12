@@ -401,3 +401,18 @@ altered; no backfill. Saved deals are deliberately separate from the
 trading journal: they never create positions or affect realized figures.
 Production baseline after this release: `20261212160000_saved_deals`
 (39 migrations). Details: `docs/TRADING.md` §9.
+
+## 2.14.3 migration delta (Trading Companion)
+
+One additive migration: `20261212171745_companion_tokens` (40th).
+Creates one new table only — `CompanionToken` (user-scoped,
+`ON DELETE CASCADE` FK to `User`, unique index on `tokenHash`, index on
+`userId`) storing ONLY the SHA-256 hash of pairing tokens for the
+browser userscript, plus label, scopes (JSON), creation/last-used/
+expiry/revocation timestamps. No existing table, column or index is
+altered (the generator's spurious pre-existing-drift `DROP FOREIGN KEY`
+on `AlertChannelDelivery` was removed by hand before commit — the
+migration is purely additive). No backfill; existing users are
+unaffected until they create a token. Rollback is application-only
+(drop the table) while no tokens exist; afterwards roll forward.
+Details: `docs/TRADING-COMPANION.md` §3.

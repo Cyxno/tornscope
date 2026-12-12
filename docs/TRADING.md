@@ -332,3 +332,23 @@ observations only). (3) `itemhistory` (Unstable) is not called; its
 null-price-day illiquidity signal remains a documented future candidate.
 (4) Fee presets carry inference risk (§9 calculator paragraph).
 (5) Alert scanning is watchlist-scoped by design.
+
+## 10. Trading Companion (2.14.3)
+
+A read-only Tampermonkey/Greasemonkey userscript overlay on Torn.com
+(Item Market, Trade, Bazaar) backed by the same calculations as this
+document describes — no second engine, no Companion database, no Torn
+API key in the browser. Pairing uses scoped, revocable bearer tokens
+(SHA-256 hashes at rest, migration
+`20261212171745_companion_tokens`): a token authenticates only
+`/api/companion/*` context + watchlist-add endpoints (scope-checked,
+rate-limited), never sessions or Torn. Missing snapshots render as
+`unavailable`; unknown cost basis is never replaced by a current price;
+a trade side the page does not identify is valued `unlabeled`, never
+guessed. The worker additionally enqueues one early `torn_catalog`
+sync on the first tick of any UTC day without a snapshot (idempotent
+via the §7 unique constraint; opt out with
+`SNAPSHOT_EARLY_TRIGGER_ENABLED=false`). Disable the whole surface with
+`COMPANION_ENABLED=false`. Full architecture/security/API reference and
+installation guide: `docs/TRADING-COMPANION.md`,
+`docs/COMPANION-INSTALL.md`, `docs/SNAPSHOT-EARLY-TRIGGER.md`.
