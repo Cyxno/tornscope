@@ -65,7 +65,7 @@ export function rowOf(node: DomNodeLike): DomNodeLike {
 
 /** Parse a quantity cell ("x1,234", "1,234 in stock", input value). */
 export function parseQuantityText(raw: string | null | undefined): number | null {
-  if (!raw) return null;
+  if (!raw || /^\s*-/.test(raw)) return null;
   const m = raw.replace(/,/g, "").match(/\d+/);
   if (!m) return null;
   const n = Number(m[0]);

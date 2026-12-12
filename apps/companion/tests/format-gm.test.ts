@@ -26,6 +26,7 @@ describe("page number parsing", () => {
   it("parses Torn quantity strings and rejects junk", () => {
     expect(parseQuantityText("x1,234")).toBe(1234);
     expect(parseQuantityText("0")).toBeNull();
+    expect(parseQuantityText("-5")).toBeNull();
     expect(parseQuantityText("")).toBeNull();
   });
 });

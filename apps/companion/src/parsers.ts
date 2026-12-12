@@ -161,7 +161,9 @@ function toLines(candidates: Candidate[]): { lines: ParsedLine[]; skipped: numbe
       continue;
     }
     const existing = byId.get(c.itemId);
-    if (existing) existing.quantity += qty;
+    // Cap at the server schema maximum so an absurd summed quantity can
+    // never turn the whole request into a 400 (re-review m3).
+    if (existing) existing.quantity = Math.min(existing.quantity + qty, 2_147_483_647);
     else byId.set(c.itemId, { itemId: c.itemId, quantity: qty, name: c.name });
   }
   return { lines: [...byId.values()], skipped };
@@ -182,21 +184,24 @@ function sideLines(root: DomNodeLike, all: Candidate[], headingRe: RegExp): Pars
     (el) => matches(el) && !qsa(el, "h1, h2, h3, h4, div, span, legend").some(matches)
   );
   if (headings.length === 0) return null;
-  const picked: Candidate[] = [];
+  // Dedupe by candidate identity (re-review M-new1): two same-side
+  // headings ("Your items" + "Your offer") whose containers both hold the
+  // same elements must not count any quantity twice.
+  const picked = new Set<Candidate>();
   for (const h of headings) {
     const container = h.parentElement ?? h;
     const ids = new Set(qsa(container, "a[href], [data-item-id]").map((el) => el as DomNodeLike));
     for (const c of all) {
-      if (ids.has(c.el) || ids.has(c.row)) picked.push(c);
+      if (ids.has(c.el) || ids.has(c.row)) picked.add(c);
     }
     // Include matches whose row sits inside the heading container subtree.
-    if (picked.length === 0) {
+    if (picked.size === 0) {
       for (const c of all) {
-        if (qsa(container, "a[href]").some((el) => (el as DomNodeLike) === c.el)) picked.push(c);
+        if (qsa(container, "a[href]").some((el) => (el as DomNodeLike) === c.el)) picked.add(c);
       }
     }
   }
-  return picked.length > 0 ? toLines(picked).lines : null;
+  return picked.size > 0 ? toLines([...picked]).lines : null;
 }
 
 export function parsePage(

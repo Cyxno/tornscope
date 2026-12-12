@@ -153,7 +153,7 @@ export async function resolveCompanionToken(raw: string | undefined): Promise<Re
   // a failed touch never fails the request (auth already succeeded).
   if (lastUsedTouchAt.size > 10_000) lastUsedTouchAt.clear();
   const lastTouch = lastUsedTouchAt.get(row.id) ?? 0;
-  if (!row.lastUsedAt || Date.now() - lastTouch > 60_000) {
+  if (Date.now() - lastTouch > 60_000) {
     lastUsedTouchAt.set(row.id, Date.now());
     void db.companionToken
       .update({ where: { id: row.id }, data: { lastUsedAt: new Date() } })

@@ -154,6 +154,18 @@ describe("trade parsing", () => {
     expect((parsed.tradeUnlabeled ?? []).map((l) => l.itemId).sort()).toEqual([206, 321]);
   });
 
+  it("two same-side headings sharing a container count quantity once (re-review M-new1)", () => {
+    const line = (id: number, name: string, qty: string) =>
+      h("li", { class: "row" }, h("a", { href: `trade.php?item=${id}` }, name), h("span", {}, qty));
+    const root = h("div", { class: "wrap" },
+      h("h3", {}, "Your items"), h("h3", {}, "Your offer"),
+      line(206, "Xanax", "x2"));
+    const parsed = parsePage("trade", root, LOC);
+    // Without candidate dedupe the x2 row is picked by BOTH headings and
+    // toLines sums it to quantity 4.
+    expect(parsed.tradeOwn).toEqual([{ itemId: 206, quantity: 2, name: "Xanax" }]);
+  });
+
   it("partial attribution: recognised side keeps its items, the rest go unlabeled", () => {
     const line = (id: number, name: string, qty: string) =>
       h("li", { class: "row" }, h("a", { href: `trade.php?item=${id}` }, name), h("span", {}, qty));
