@@ -20,6 +20,7 @@
     { href: "/today", label: "Live" },
     { href: "/overview", label: "Overview" },
     { href: "/money", label: "Economy" },
+    { href: "/trading", label: "Trading" },
     { href: "/progression", label: "Progression" },
     { href: "/combat", label: "Combat" },
     { href: "/timeline", label: "Timeline" },

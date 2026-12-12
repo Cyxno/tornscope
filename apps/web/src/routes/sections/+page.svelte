@@ -15,7 +15,7 @@
       id: "finance",
       title: "Finance",
       standfirst: "Money, assets and movement — what you earned, spent and still own.",
-      hrefs: ["/money", "/stocks", "/travel"],
+      hrefs: ["/money", "/stocks", "/trading", "/travel"],
     },
     {
       id: "character",
@@ -46,6 +46,7 @@
   const DESCRIPTIONS: Record<string, string> = {
     "/money": "Net worth, income, true costs, asset conversions and the cash ledger.",
     "/stocks": "Holdings, values and stock performance.",
+    "/trading": "Your trade journal — watchlist, portfolio cost basis, realized and unrealized P&L.",
     "/travel": "Trips abroad, items carried and estimated profit.",
     "/progression": "Battlestat development, training history and milestones.",
     "/energy": "Where energy comes from, where it goes, and what remains unresolved.",

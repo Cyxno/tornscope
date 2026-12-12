@@ -4,7 +4,7 @@
 
 TornScope is a personal historical analytics platform for Torn players. It transforms account history into meaningful insights about wealth, progression, combat, activity and long-term development — collecting continuously from day one, because Torn's own API only ever shows the present.
 
-[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.13.3)
+[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.14.0)
 [![CI](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml/badge.svg)](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml)
 [![Docker images on GHCR](https://img.shields.io/badge/images-ghcr.io%2Fcyxno-2088FF)](https://github.com/Cyxno?tab=packages&repo_name=tornscope)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
@@ -13,7 +13,7 @@ TornScope is a personal historical analytics platform for Torn players. It trans
 
 ![TornScope Overview — Paper edition](docs/images/overview-paper.webp)
 
-*Overview in the Paper edition. Current production release: **2.13.3** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.13.3). Screenshots show TornScope's synthetic demo profile; no real account data.*
+*Overview in the Paper edition. Current production release: **2.14.0** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.14.0). Screenshots show TornScope's synthetic demo profile; no real account data.*
 
 ## Why historical analytics?
 
@@ -33,7 +33,7 @@ TornScope's identity is **Editorial Financial Intelligence**: a warm-paper editi
 | Combat — Ink edition | Today — Paper edition |
 | --- | --- |
 | <img src="docs/images/combat-ink.webp" alt="Combat" width="640"> | <img src="docs/images/today-paper.webp" alt="Today" width="640"> |
-| *Performance analytics from your attack record: results, respect and activity.* | *Live (2.13.3): the compact live operations dashboard — resources, cooldown ledger, travel. Now the default landing page.* |
+| *Performance analytics from your attack record: results, respect and activity.* | *Live (since 2.13.3): the compact live operations dashboard — resources, cooldown ledger, travel. Now the default landing page.* |
 
 | Today on mobile — Ink edition | Overview on mobile — Paper edition |
 | --- | --- |
@@ -126,7 +126,7 @@ The annotated [.env.example](.env.example) is the reference; defaults work on lo
 
 | Variable | Purpose |
 | --- | --- |
-| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.13.3) |
+| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.14.0) |
 | `POSTGRES_PASSWORD` | Database password (**required**) |
 | `API_KEY_ENCRYPTION_KEY` | 64-hex AES-256-GCM master key (**required**) |
 | `DATABASE_URL` / `REDIS_URL` | PostgreSQL and Redis connection strings |
@@ -200,7 +200,7 @@ tornscope/
 | Features | [docs/ANALYTICS.md](docs/ANALYTICS.md) · [docs/ECONOMY-ANALYTICS.md](docs/ECONOMY-ANALYTICS.md) · [docs/APPEARANCE.md](docs/APPEARANCE.md) |
 | Development | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Deployment | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) · [docs/BACKUP.md](docs/BACKUP.md) · [docs/HOSTED-SECURITY.md](docs/HOSTED-SECURITY.md) |
-| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.13.3.md](docs/RELEASE-NOTES-2.13.3.md) · in-app `/changelog` |
+| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.14.0.md](docs/RELEASE-NOTES-2.14.0.md) · in-app `/changelog` |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
 
 The full index, including historical audits and migration reports, lives in [docs/README.md](docs/README.md).
