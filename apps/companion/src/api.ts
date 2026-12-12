@@ -77,18 +77,36 @@ export function fetchItemContexts(settings: CompanionSettings, itemIds: number[]
   return postJson<CompanionItemContextResponse>(settings, "/api/companion/context/items", { itemIds });
 }
 
+interface WireLine {
+  itemId: number;
+  quantity: number;
+}
+
+/**
+ * Parser lines carry a display `name`; the strict server schemas accept
+ * only {itemId, quantity}. Strip everything else at the wire boundary
+ * (smoke-test finding: sending `name` made Bazaar/Trade answer 400).
+ */
+function toWireLines(lines: ReadonlyArray<{ itemId: number; quantity: number }>): WireLine[] {
+  return lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity }));
+}
+
 export function fetchTradeContext(
   settings: CompanionSettings,
   input: { own?: Array<{ itemId: number; quantity: number }>; counterparty?: Array<{ itemId: number; quantity: number }>; unlabeled?: Array<{ itemId: number; quantity: number }> }
 ): Promise<CompanionTradeContextResponse> {
-  return postJson<CompanionTradeContextResponse>(settings, "/api/companion/context/trade", input);
+  return postJson<CompanionTradeContextResponse>(settings, "/api/companion/context/trade", {
+    ...(input.own?.length ? { own: toWireLines(input.own) } : {}),
+    ...(input.counterparty?.length ? { counterparty: toWireLines(input.counterparty) } : {}),
+    ...(input.unlabeled?.length ? { unlabeled: toWireLines(input.unlabeled) } : {}),
+  });
 }
 
 export function fetchBazaarContext(
   settings: CompanionSettings,
   stock: Array<{ itemId: number; quantity: number }>
 ): Promise<CompanionBazaarContextResponse> {
-  return postJson<CompanionBazaarContextResponse>(settings, "/api/companion/context/bazaar", { stock });
+  return postJson<CompanionBazaarContextResponse>(settings, "/api/companion/context/bazaar", { stock: toWireLines(stock) });
 }
 
 export function addToWatchlist(
