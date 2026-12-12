@@ -825,4 +825,79 @@ suite("proactive alerts engine", () => {
       await db.user.delete({ where: { id: other.id } }).catch(() => undefined);
     }
   });
+
+  it("watchlist_opportunity: fires once per episode on observed data, re-arms after dropping, never on thin data (2.14.2)", async () => {
+    const ITEM = 980_900;
+    const THIN = 980_901;
+    const DAY_MS = 86_400_000;
+    const seedItem = async (itemId: number, price: bigint, series: readonly (readonly [number, bigint])[]) => {
+      await db.tornItemCatalog.upsert({
+        where: { itemId },
+        create: { itemId, name: `Alert Deal ${itemId}`, type: "Plushie", marketPrice: price },
+        update: { name: `Alert Deal ${itemId}`, type: "Plushie", marketPrice: price },
+      });
+      const now = Date.now();
+      await db.tornItemPriceSnapshot.createMany({
+        data: series.map(([daysAgo, p]) => {
+          const observedAt = new Date(now - daysAgo * DAY_MS);
+          return {
+            itemId,
+            price: p,
+            observedAt,
+            observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+            source: "torn_items_market_price",
+            quality: "observed",
+          };
+        }),
+      });
+      await db.tradingWatchlistItem.create({ data: { userId, itemId, active: true } });
+    };
+    const cleanup = async () => {
+      await db.tradingWatchlistItem.deleteMany({ where: { userId, itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [ITEM, THIN] } } }).catch(() => undefined);
+    };
+    const strong: readonly (readonly [number, bigint])[] = [
+      [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
+      [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
+    ];
+    try {
+      await cleanup();
+      await seedItem(ITEM, 800n, strong);
+      await seedItem(THIN, 500n, [[2, 600n], [1, 550n], [0, 500n]]);
+      const ruleId = await createRule({ triggerType: "watchlist_opportunity", config: { minScore: 50 } });
+
+      await evaluate();
+      let rows = await db.alertDelivery.findMany({ where: { userId, triggerType: "watchlist_opportunity" } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.dedupeKey).toContain(`watchlist-opportunity:${ITEM}:`);
+      expect(rows[0]!.title).toContain("Alert Deal");
+
+      // Same episode still open: no duplicate.
+      await evaluate();
+      rows = await db.alertDelivery.findMany({ where: { userId, triggerType: "watchlist_opportunity" } });
+      expect(rows).toHaveLength(1);
+
+      // Thin-data item never fires, however cheap it looks.
+      expect(rows.some((r) => r.dedupeKey.includes(String(THIN)))).toBe(false);
+
+      // Price rises above the median: score drops below threshold, episode clears.
+      await db.tornItemCatalog.update({ where: { itemId: ITEM }, data: { marketPrice: 2000n } });
+      await evaluate();
+      rows = await db.alertDelivery.findMany({ where: { userId, triggerType: "watchlist_opportunity" } });
+      expect(rows).toHaveLength(1);
+      const rule = await db.alertRule.findUnique({ where: { id: ruleId } });
+      expect((rule!.lastState as { opportunityEpisodes?: Record<string, number> }).opportunityEpisodes).toEqual({});
+
+      // Back to the dip: a fresh episode fires again. (Wait >1s so the new
+      // episode's dedupe key differs from the first episode's second.)
+      await new Promise((r) => setTimeout(r, 1100));
+      await db.tornItemCatalog.update({ where: { itemId: ITEM }, data: { marketPrice: 800n } });
+      await evaluate();
+      rows = await db.alertDelivery.findMany({ where: { userId, triggerType: "watchlist_opportunity" } });
+      expect(rows).toHaveLength(2);
+    } finally {
+      await cleanup();
+    }
+  });
 });

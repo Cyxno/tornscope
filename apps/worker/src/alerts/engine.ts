@@ -38,6 +38,8 @@ import {
   goalCurrentValue,
   goalMetricRegistry,
   liquidWealth,
+  selectOpportunityAlerts,
+  summarizeDealObservations,
   type GoalFacts,
 } from "@tornscope/analytics";
 import { GOAL_MILESTONE_FRACTIONS } from "@tornscope/analytics";
@@ -160,6 +162,18 @@ interface StoredInputs {
   /** Active goals + latest stored value per metric (goal_milestone). */
   activeGoals: Array<{ id: string; metric: GoalMetricId; target: number }> | null;
   goalFacts: GoalFacts | null;
+  /** Deal Finder scores for the active watchlist (watchlist_opportunity). */
+  watchlistOpportunities: WatchlistOpportunityCandidate[] | null;
+}
+
+interface WatchlistOpportunityCandidate {
+  itemId: number;
+  name: string | null;
+  score: number | null;
+  currentPrice: number | null;
+  referencePrice: number | null;
+  deviationPct: number | null;
+  lastObservedAt: number | null;
 }
 
 async function evaluateUserAlerts(userId: string, opts: { liveFetch?: typeof fetchLiveTimers }): Promise<void> {
@@ -197,6 +211,7 @@ async function evaluateUserAlerts(userId: string, opts: { liveFetch?: typeof fet
     comparisonStats: null,
     activeGoals: null,
     goalFacts: null,
+    watchlistOpportunities: null,
   };
   const channels = await db.alertChannel.findMany({
     where: { userId, enabled: true },
@@ -978,6 +993,106 @@ async function evaluateGoalMilestoneRule(
   return { drafts, nextState: { observedAt: nowSec, goalFractions }, needsLive: false };
 }
 
+/**
+ * watchlist_opportunity (2.14.2): scores the user's ACTIVE watchlist items
+ * from stored daily price observations only (bounded: ≤200 items, one
+ * batched snapshot window + one catalog read, no Torn calls). Items with
+ * insufficient/stale data score null and never fire. Per-episode dedupe
+ * lives in rule state (opportunityEpisodes); quiet hours and cooldowns are
+ * handled by the shared commit path.
+ */
+async function evaluateWatchlistOpportunityRule(
+  db: ReturnType<typeof getPrismaClient>,
+  userId: string,
+  previous: AlertRuleState | null,
+  stored: StoredInputs,
+  config: Record<string, unknown>,
+  nowSec: number
+): Promise<RuleEvaluation> {
+  const minScore =
+    typeof config.minScore === "number" && Number.isFinite(config.minScore) ? Math.min(100, Math.max(1, Math.round(config.minScore))) : 70;
+
+  if (stored.watchlistOpportunities === null) {
+    const watchRows = await db.tradingWatchlistItem.findMany({
+      where: { userId, active: true },
+      orderBy: { updatedAt: "desc" },
+      take: 200,
+      select: { itemId: true },
+    });
+    const ids = watchRows.map((r) => r.itemId);
+    if (ids.length === 0) {
+      stored.watchlistOpportunities = [];
+    } else {
+      const since30 = new Date((nowSec - 30 * 86_400) * 1000);
+      const [catalogRows, snapRows, lastGroups] = await Promise.all([
+        db.tornItemCatalog.findMany({ where: { itemId: { in: ids } }, select: { itemId: true, name: true, marketPrice: true } }),
+        db.tornItemPriceSnapshot.findMany({
+          where: { itemId: { in: ids }, observedAt: { gte: since30 } },
+          orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+          select: { itemId: true, price: true, observedAt: true },
+        }),
+        db.tornItemPriceSnapshot.groupBy({ by: ["itemId"], where: { itemId: { in: ids } }, _max: { observedAt: true } }),
+      ]);
+      const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+      const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+      const pointsByItem = new Map<number, Array<{ t: number; price: number }>>();
+      for (const row of snapRows) {
+        const list = pointsByItem.get(row.itemId) ?? [];
+        list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
+        pointsByItem.set(row.itemId, list);
+      }
+      stored.watchlistOpportunities = ids.map((itemId) => {
+        const cat = catalog.get(itemId);
+        const summary = summarizeDealObservations({
+          points: pointsByItem.get(itemId) ?? [],
+          currentPrice: cat?.marketPrice != null ? Number(cat.marketPrice) : null,
+          nowSec,
+          lastObservedAt: lastByItem.get(itemId) ? Math.floor(lastByItem.get(itemId)!.getTime() / 1000) : null,
+        });
+        return {
+          itemId,
+          name: cat?.name ?? null,
+          score: summary.opportunityScore,
+          currentPrice: summary.currentPrice,
+          referencePrice: summary.referencePrice,
+          deviationPct: summary.deviationPct,
+          lastObservedAt: summary.lastObservedAt,
+        };
+      });
+    }
+  }
+
+  const selection = selectOpportunityAlerts(stored.watchlistOpportunities, minScore, previous?.opportunityEpisodes ?? {}, nowSec);
+  const byItemId = new Map(stored.watchlistOpportunities.map((c) => [c.itemId, c]));
+  const drafts: AlertDraft[] = selection.newlyTriggered.map((hit) => {
+    const c = byItemId.get(hit.itemId);
+    const name = c?.name ?? `Item #${hit.itemId}`;
+    return {
+      triggerType: "watchlist_opportunity" as const,
+      dedupeKey: `watchlist-opportunity:${hit.itemId}:${hit.sinceSec}`,
+      occurredAt: c?.lastObservedAt ?? nowSec,
+      title: `Watchlist opportunity: ${name}`,
+      message: `Opportunity score ${hit.score}/100 — observed price $${c?.currentPrice?.toLocaleString("en-US") ?? "—"} vs 30-day median $${c?.referencePrice?.toLocaleString("en-US") ?? "—"} (${c?.deviationPct ?? "—"}%). Theoretical margin only; observed prices don't guarantee a sale price.`,
+      payload: {
+        itemId: hit.itemId,
+        score: hit.score,
+        minScore,
+        currentPrice: c?.currentPrice ?? null,
+        referencePrice: c?.referencePrice ?? null,
+        deviationPct: c?.deviationPct ?? null,
+      },
+      provenance: {
+        confidence: "derived",
+        sources: ["TradingWatchlistItem", "TornItemPriceSnapshot", "TornItemCatalog"],
+        window: { fromSec: nowSec - 30 * 86_400, toSec: c?.lastObservedAt ?? nowSec },
+        note: "Score from daily observations of Torn's reported market price; theoretical margin is not a guaranteed sale price, and the score is not a profit probability.",
+      },
+      clickPath: "/trading?tab=deals",
+    };
+  });
+  return { drafts, nextState: { observedAt: nowSec, opportunityEpisodes: selection.nextEpisodes }, needsLive: false };
+}
+
 async function evaluateRehabAdviceRule(
   db: ReturnType<typeof getPrismaClient>,
   userId: string,
@@ -1213,6 +1328,9 @@ async function evaluateRule(
       break;
     case "goal_milestone":
       result = await evaluateGoalMilestoneRule(db, userId, previous, ctx.stored, ctx.nowSec);
+      break;
+    case "watchlist_opportunity":
+      result = await evaluateWatchlistOpportunityRule(db, userId, previous, ctx.stored, (rule.config ?? {}) as Record<string, unknown>, ctx.nowSec);
       break;
     case "rehab_advice":
       result = await evaluateRehabAdviceRule(db, userId, previous, ctx.stored, (rule.config ?? {}) as Record<string, unknown>, ctx.nowSec);

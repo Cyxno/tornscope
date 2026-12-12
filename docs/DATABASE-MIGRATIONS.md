@@ -390,3 +390,14 @@ Production baseline after this release: `20261212150000_market_price_snapshots`
 (38 migrations). Rollback is application-only before first collection;
 after snapshots exist, roll forward only (history is irreplaceable).
 Details: `docs/TRADING.md` §7–8.
+
+## 2.14.2 migration delta (Deal Finder)
+
+One additive migration: `20261212160000_saved_deals` (39th). Creates one new
+table only — `SavedDeal` (user-scoped, `ON DELETE CASCADE` FK to `User`,
+`(userId, createdAt)` and `(userId, status)` indexes) storing Deal Finder
+plans with their at-save calculator expectations. No existing table is
+altered; no backfill. Saved deals are deliberately separate from the
+trading journal: they never create positions or affect realized figures.
+Production baseline after this release: `20261212160000_saved_deals`
+(39 migrations). Details: `docs/TRADING.md` §9.

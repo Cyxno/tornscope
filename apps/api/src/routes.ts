@@ -62,6 +62,14 @@ import {
   getItemPriceHistory,
 } from "./services/trading.js";
 import {
+  createSavedDeal,
+  deleteSavedDeal,
+  getItemAnalysis,
+  getOpportunities,
+  listSavedDeals,
+  updateSavedDeal,
+} from "./services/dealFinder.js";
+import {
   TradingTransactionCreateInputSchema,
   TradingTransactionTypeSchema,
   TradingWatchlistCreateInputSchema,
@@ -71,6 +79,9 @@ import {
   TradingPositionUpdateInputSchema,
   TradingPriceHistoryRangeSchema,
   DEFAULT_TRADING_PRICE_HISTORY_RANGE,
+  SavedDealCreateInputSchema,
+  SavedDealUpdateInputSchema,
+  DealStatusSchema,
 } from "@tornscope/shared";
 import {
   listAlertRules,
@@ -716,6 +727,82 @@ export function registerRoutes(app: FastifyInstance): void {
       params.data.itemId,
       query.data.range ?? DEFAULT_TRADING_PRICE_HISTORY_RANGE
     );
+  });
+
+  /* --------------------- 2.14.2: Deal Finder ---------------------- */
+
+  // Scanner computes on read from snapshots (hard data gates inside the
+  // service); saved deals are personal plans, never journal entries.
+  app.get("/api/trading/deals/opportunities", async (req) => {
+    const query = z
+      .object({
+        q: z.string().max(80).optional(),
+        minMarginPct: z.coerce.number().min(-100).max(10_000).optional(),
+        minScore: z.coerce.number().int().min(0).max(100).optional(),
+        maxBuyPrice: z.coerce.number().int().positive().max(1_000_000_000_000_000).optional(),
+        minConfidence: z.enum(["complete", "partial"]).optional(),
+        watchlistOnly: z.enum(["true", "false"]).optional(),
+        portfolioOnly: z.enum(["true", "false"]).optional(),
+        sort: z.enum(["score", "margin", "deviation", "freshness"]).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        cursor: z.string().max(512).optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    const d = query.data;
+    return getOpportunities(currentUser(req).id, {
+      q: d.q,
+      minMarginPct: d.minMarginPct,
+      minScore: d.minScore,
+      maxBuyPrice: d.maxBuyPrice,
+      minConfidence: d.minConfidence,
+      watchlistOnly: d.watchlistOnly === "true",
+      portfolioOnly: d.portfolioOnly === "true",
+      sort: d.sort,
+      limit: d.limit ?? 25,
+      cursor: d.cursor,
+    });
+  });
+
+  app.get("/api/trading/items/:itemId/analysis", async (req) => {
+    const params = itemIdParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return getItemAnalysis(currentUser(req).id, params.data.itemId);
+  });
+
+  app.get("/api/trading/deals", async (req) => {
+    const query = z
+      .object({
+        status: DealStatusSchema.optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+        cursor: z.string().max(512).optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return listSavedDeals(currentUser(req).id, { status: query.data.status, limit: query.data.limit ?? 50, cursor: query.data.cursor });
+  });
+
+  app.post("/api/trading/deals", async (req) => {
+    tradingWrite(req);
+    const body = SavedDealCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return createSavedDeal(currentUser(req).id, body.data);
+  });
+
+  app.patch("/api/trading/deals/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    const body = SavedDealUpdateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return updateSavedDeal(currentUser(req).id, params.data.id, body.data);
+  });
+
+  app.delete("/api/trading/deals/:id", async (req) => {
+    tradingWrite(req);
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return deleteSavedDeal(currentUser(req).id, params.data.id);
   });
 
   // Casino Analytics (2.4.0): retrospective P/L over normalized casino
