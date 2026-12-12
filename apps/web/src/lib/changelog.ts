@@ -30,8 +30,22 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.13.3",
+    version: "2.14.0",
     current: true,
+    summary:
+      "Trading Foundation — the first release of the Trading Series (all trading work now ships under 2.14.x). A new Trading section turns your item trading into one honest ledger: record buys, sells, adjustments, deposits and withdrawals; every position's cost basis, realized P&L and unrealized valuation is recomputed from that journal server-side, with unknown prices shown as unknown — never as $0 or today's market price. Includes a watchlist with planning prices and alert-ready price targets, plus per-item intelligence. Market-price history (2.14.1), Deal Finder (2.14.2), the browser companion (2.14.3) and Trading Intelligence (2.14.4) follow in this series; none of that is in 2.14.0. One additive database migration; no new dependencies or environment variables.",
+    changes: [
+      { kind: "Added", text: "Trading overview: portfolio value, invested value (known cost bases only), realized P&L, unrealized P&L as a labelled valuation, holdings and watchlist counts, targets currently satisfied, best/worst performers and recent transactions — each figure carries its completeness, and unknowns render as “—” with coverage counts instead of a fabricated total." },
+      { kind: "Added", text: "Watchlist: follow catalog items with notes, desired buy/sell prices, a min–max range, an active/inactive state, and sorting/filtering. Market prices show their catalog freshness honestly (last sync touch, about daily — not a price-change time)." },
+      { kind: "Added", text: "Portfolio: per-item quantity, weighted-average cost, total basis, current estimated value, unrealized P&L and realized P&L — all derived by replaying your transaction journal. Buying more of an item blends the average correctly; selling realizes only proceeds minus cost basis (a buy is a conversion, never an expense; sale proceeds are never income). Sales whose cost basis was never recorded are excluded and flagged partial, never estimated at today's price." },
+      { kind: "Added", text: "Transaction journal: buy, sell, adjustment, deposit and withdrawal with quantity, price each, fee (buy fees count toward cost basis; sell fees reduce proceeds), date, source and note. Add, edit and delete with filters by item, type and period; every change recomputes the affected position from the full journal, and an optional client reference makes retries idempotent so a double-submit can never double-count." },
+      { kind: "Added", text: "Price targets: alert-ready thresholds per item (“at or below $X” / “at or above $X”) with live satisfied-now state against the current catalog price. Firing them through the alerts engine arrives in a later 2.14.x release; the stored model is ready for it. Item intelligence brings it together per item: position, realized/unrealized, watchlist status, targets and recent history — and states plainly that historical prices are not available yet (2.14.1), rather than reconstructing them." },
+      { kind: "Technical", text: "Data model: four additive user-scoped tables (TradingWatchlistItem, TradingPriceTarget, TradingPosition, TradingTransaction) in one expand-only migration (20261212140000_trading_foundation, 37 migrations total); no existing table is altered and no backfill is needed. Positions are a stored projection recomputed by replay inside the same database transaction as each journal change. The Torn money ledger (MoneyEvent) is untouched — trading entries are user records and never masquerade as Torn-log facts. Financial rules are documented in docs/TRADING.md and covered by unit tests (weighted average, fees, unknown basis, oversell, adjustments, rounding) plus a DB-backed API suite including cross-user isolation. No new dependencies, queues or environment variables; deliberately no price history, deal scoring or userscript in this foundation release." },
+    ],
+  },
+  {
+    version: "2.13.3",
+    current: false,
     summary:
       "Quality, Notifications & Live UX: a complete audit of every notification type and delivery path, with destination-aware travel warnings (\"Landing in UAE in 2 minutes\"), several silently-dead timers repaired, and duplicate/stale-push paths closed. Live becomes the default landing page (Overview moves to /overview), the desktop live-resource strip wraps instead of clipping, and the PWA icon adopts the editorial ink-and-gold identity. No database migration, no new dependencies and no new environment variables.",
     changes: [
