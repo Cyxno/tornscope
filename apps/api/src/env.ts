@@ -117,6 +117,14 @@ export const env = {
    * evaluation + dispatch live in the worker. Values are clamped to safe
    * ranges so a stray value degrades to the default.
    */
+  /**
+   * Trading Companion (2.14.3). When disabled, pairing management and the
+   * token-authenticated context endpoints answer 404 as if absent; existing
+   * tokens stop authenticating immediately (checked per request).
+   */
+  companion: {
+    enabled: !/^(false|0|off|no)$/i.test((process.env.COMPANION_ENABLED ?? "").trim()),
+  },
   alerts: {
     enabled: !/^(false|0|off|no)$/i.test((process.env.ALERTS_ENABLED ?? "").trim()),
     discordTimeoutMs: clampInt(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),

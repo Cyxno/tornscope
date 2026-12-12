@@ -7,6 +7,7 @@
     { "path": "packages/torn-api" },
     { "path": "packages/database" },
     { "path": "apps/api" },
-    { "path": "apps/worker" }
+    { "path": "apps/worker" },
+    { "path": "apps/companion" }
   ]
 }

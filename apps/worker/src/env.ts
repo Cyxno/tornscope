@@ -27,6 +27,16 @@ export const env = {
    * deleted. Numeric values are clamped to safe ranges — a stray value
    * degrades to the default instead of wedging the delivery loop.
    */
+  /**
+   * Early daily snapshot trigger (2.14.3): enqueue one torn_catalog sync
+   * on the first scheduler tick of a UTC day that has no price snapshot
+   * yet, instead of waiting for the per-user daily anchor. Idempotent by
+   * the snapshot DB unique constraint; at most one extra Torn catalog
+   * call per day. Set SNAPSHOT_EARLY_TRIGGER_ENABLED=false to opt out.
+   */
+  snapshotEarlyTrigger: {
+    enabled: !/^(false|0|off|no)$/i.test((process.env.SNAPSHOT_EARLY_TRIGGER_ENABLED ?? "").trim()),
+  },
   alerts: {
     enabled: !/^(false|0|off|no)$/i.test((process.env.ALERTS_ENABLED ?? "").trim()),
     discordTimeoutMs: clampNumber(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),

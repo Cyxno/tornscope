@@ -111,6 +111,7 @@ model User {
   alertRules           AlertRule[]
   alertChannels        AlertChannel[]
   alertDeliveries      AlertDelivery[]
+  companionTokens      CompanionToken[]
 }
 
 /// The Torn player connected to a user.
@@ -186,6 +187,33 @@ model UserSession {
   tokenHash  String    @unique
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Trading Companion pairing token (2.14.3). A scoped, revocable bearer
+/// credential for the Tampermonkey userscript — deliberately NOT the Torn
+/// API key and unrelated to browser sessions: only its SHA-256 hash is
+/// stored, the plaintext is shown once at creation. Server-side scope
+/// checks limit it to the Companion context/watchlist endpoints; session
+/// cookies are never accepted there and Companion tokens never authenticate
+/// normal API routes, token management, or any Torn API call.
+model CompanionToken {
+  id         String    @id @default(cuid())
+  userId     String
+  /// User-chosen label (display only, e.g. "Desktop Chrome").
+  label      String?
+  /// SHA-256 hex of the plaintext token. Indexed unique for hash lookup.
+  tokenHash  String    @unique
+  /// Granted scopes (subset of context:read | watchlist:write). Always set
+  /// explicitly by the creation service — no schema default by design.
+  scopes     Json
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
   revokedAt  DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

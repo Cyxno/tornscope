@@ -14,6 +14,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   import SegmentedControl from "$lib/components/SegmentedControl.svelte";
   import Notice from "$lib/components/Notice.svelte";
   import AppearanceTab from "$lib/components/settings/AppearanceTab.svelte";
+  import CompanionSettings from "$lib/components/settings/CompanionSettings.svelte";
   import { prefs, setDashboardMode, DASHBOARD_MODES, setFocusArea, FOCUS_AREAS } from "$lib/state.svelte";
   import { timeDisplay, setTimeDisplay, currentZoneLabel } from "$lib/time-display.svelte.js";
   import { DATE_PRESETS, DEFAULT_RANGE_PRESETS, PREF_KEYS, parseDefaultRange } from "$lib/prefs.js";
@@ -685,6 +686,8 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
       Syncing simply pauses; reconnecting the same Torn identity continues building on the history you already have.
     </p>
   </Panel>
+
+  <CompanionSettings />
 
   <!-- ── Danger zone: destructive account actions, clearly separated ── -->
   <section aria-labelledby="danger-zone" class="border-t-2 border-negative/50 bg-negative/5 px-5 py-5 sm:px-6 sm:py-6">

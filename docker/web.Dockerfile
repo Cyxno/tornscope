@@ -8,7 +8,8 @@ FROM base AS deps
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/web/package.json apps/web/
-RUN pnpm install --frozen-lockfile --filter @tornscope/web... --ignore-scripts
+COPY apps/companion/package.json apps/companion/
+RUN pnpm install --frozen-lockfile --filter @tornscope/web... --filter @tornscope/companion --ignore-scripts
 
 FROM base AS build
 ARG API_BASE_URL=http://api:3000
@@ -19,9 +20,14 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages ./packages
 COPY --from=deps /app/apps ./apps
 COPY tsconfig.base.json tsconfig.json ./
+COPY package.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web
+COPY apps/companion apps/companion
+# Companion userscript (2.14.3) is built into apps/web/static/companion so
+# the web image serves it at /companion/tornscope-companion.user.js.
 RUN pnpm --filter @tornscope/shared build \
+  && pnpm --filter @tornscope/companion build \
   && pnpm --filter @tornscope/web build
 
 FROM base AS runtime

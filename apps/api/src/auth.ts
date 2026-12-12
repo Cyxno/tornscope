@@ -32,7 +32,8 @@ export interface SessionUser {
   timezone: string;
 }
 
-function hashToken(token: string): string {
+/** SHA-256 hex of a bearer token — the only form ever stored server-side. */
+export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 

@@ -1,0 +1,17 @@
+{
+  "name": "@tornscope/companion",
+  "version": "2.14.3",
+  "private": true,
+  "type": "module",
+  "description": "TornScope Trading Companion — read-only Tampermonkey userscript overlay for Torn.com (no trading engine, no Torn API key).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@tornscope/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
