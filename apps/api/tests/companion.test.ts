@@ -1,0 +1,327 @@
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { randomBytes } from "node:crypto";
+import { getPrismaClient } from "@tornscope/database";
+import { hashToken } from "../src/auth.js";
+import { buildServer } from "../src/server.js";
+import {
+  addCompanionWatchlistItem,
+  createCompanionToken,
+  getCompanionBazaarContext,
+  getCompanionItemContexts,
+  getCompanionTradeContext,
+  listCompanionTokens,
+  resolveCompanionToken,
+  revokeCompanionToken,
+} from "../src/services/companion.js";
+import { createTransaction, createWatchlistItem } from "../src/services/trading.js";
+
+/**
+ * Trading Companion suite (2.14.3). Real PostgreSQL when TEST_DATABASE_URL
+ * is set. Reserved catalog range 982xxx; cleaned up afterwards.
+ *
+ * The security invariants under test: tokens are stored hashed only;
+ * a token authenticates ONLY the Companion context surface (a session
+ * cookie does NOT); scopes gate watchlist writes; revocation is
+ * immediate; foreign tokens are invisible (404); unknown cost basis and
+ * missing reference prices stay null — never substituted.
+ */
+const dbUrl = process.env.TEST_DATABASE_URL ?? "";
+const suite = dbUrl ? describe : describe.skip;
+const db = getPrismaClient();
+
+const DAY_MS = 86_400_000;
+const STRONG = 982_001;
+const THIN = 982_002;
+const ZERO = 982_003;
+let userA = "";
+let userB = "";
+let cookieA = "";
+
+const upsertCatalog = (itemId: number, name: string, marketPrice: bigint | null) =>
+  db.tornItemCatalog.upsert({
+    where: { itemId },
+    create: { itemId, name, type: "Plushie", marketPrice },
+    update: { name, type: "Plushie", marketPrice },
+  });
+
+async function seedSnapshots(itemId: number, series: readonly (readonly [daysAgo: number, price: bigint])[]): Promise<void> {
+  const now = Date.now();
+  await db.tornItemPriceSnapshot.createMany({
+    data: series.map(([daysAgo, price]) => {
+      const observedAt = new Date(now - daysAgo * DAY_MS);
+      return {
+        itemId,
+        price,
+        observedAt,
+        observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+        source: "torn_items_market_price",
+        quality: "observed",
+      };
+    }),
+  });
+}
+
+const STRONG_SERIES: ReadonlyArray<readonly [number, bigint]> = [
+  [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
+  [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
+];
+
+function setCookieOf(res: { headers: Record<string, unknown> }): string | undefined {
+  const value = res.headers["set-cookie"];
+  if (Array.isArray(value)) return value[0];
+  return typeof value === "string" ? value : undefined;
+}
+
+beforeAll(async () => {
+  if (!dbUrl) return;
+  const [a, b] = await Promise.all([
+    db.user.create({ data: { displayName: `comp-a-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
+    db.user.create({ data: { displayName: `comp-b-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
+  ]);
+  userA = a.id;
+  userB = b.id;
+  await upsertCatalog(STRONG, "Companion Strong", 800n);
+  await upsertCatalog(THIN, "Companion Thin", 500n);
+  await upsertCatalog(ZERO, "Companion Zero", 0n);
+  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: 982_000, lt: 983_000 } } });
+  await seedSnapshots(STRONG, STRONG_SERIES);
+  await seedSnapshots(THIN, [[2, 600n], [1, 550n], [0, 500n]]);
+  // Known cost basis for STRONG (2 @ 900); THIN/ZERO have no position.
+  await createTransaction(userA, { type: "buy", itemId: STRONG, quantity: 2, unitPrice: 900 });
+});
+
+afterAll(async () => {
+  if (!dbUrl) return;
+  for (const u of [userA, userB]) if (u) await db.user.delete({ where: { id: u } }).catch(() => undefined);
+  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: 982_000, lt: 983_000 } } }).catch(() => undefined);
+  await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: 982_000, lt: 983_000 } } }).catch(() => undefined);
+  await db.$disconnect();
+});
+
+suite("companion token lifecycle (service)", () => {
+  it("stores only the SHA-256 hash; plaintext appears exactly once at creation", async () => {
+    const created = await createCompanionToken(userA, { label: "test laptop" });
+    expect(created.token.startsWith("tsc_")).toBe(true);
+    expect(created.scopes).toEqual(["context:read", "watchlist:write"]);
+    const row = await db.companionToken.findUnique({ where: { id: created.id } });
+    expect(row?.tokenHash).toBe(hashToken(created.token));
+    expect(row?.tokenHash).not.toContain(created.token);
+    const listed = await listCompanionTokens(userA);
+    expect(JSON.stringify(listed)).not.toContain(created.token);
+    const resolved = await resolveCompanionToken(created.token);
+    expect(resolved?.userId).toBe(userA);
+  });
+
+  it("revocation is immediate and idempotent; foreign revoke answers 404", async () => {
+    const created = await createCompanionToken(userA, {});
+    expect(await revokeCompanionToken(userA, created.id)).toEqual({ revoked: true });
+    expect(await resolveCompanionToken(created.token)).toBeNull();
+    expect(await revokeCompanionToken(userA, created.id)).toEqual({ revoked: true });
+    await expect(revokeCompanionToken(userB, created.id)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(resolveCompanionToken("tsc_" + "x".repeat(43))).resolves.toBeNull();
+    await expect(resolveCompanionToken(undefined)).resolves.toBeNull();
+  });
+});
+
+suite("companion contexts (service)", () => {
+  it("items: strong item scores with complete confidence; thin/unpriced stay honest nulls", async () => {
+    await createWatchlistItem(userA, { itemId: STRONG });
+    const { items } = await getCompanionItemContexts(userA, [STRONG, THIN, ZERO, 982_999]);
+    const byId = new Map(items.map((i) => [i.itemId, i]));
+
+    const strong = byId.get(STRONG)!;
+    expect(strong.gatesPassed).toBe(true);
+    expect(strong.opportunityScore).not.toBeNull();
+    expect(strong.dataConfidence).toBe("complete");
+    expect(strong.referencePrice).toBe(1000);
+    expect(strong.currentPrice).toBe(800);
+    expect(strong.onWatchlist).toBe(true);
+    expect(strong.inPortfolio).toBe(true);
+
+    const thin = byId.get(THIN)!;
+    expect(thin.gatesPassed).toBe(false);
+    expect(thin.opportunityScore).toBeNull();
+    expect(thin.gateReasons).toContain("insufficient_observations");
+    expect(thin.referencePrice).toBe(550);
+    expect(thin.onWatchlist).toBe(false);
+
+    const zero = byId.get(ZERO)!;
+    expect(zero.currentPrice).toBeNull();
+    expect(zero.gateReasons).toEqual(
+      expect.arrayContaining(["no_current_price", "insufficient_observations", "no_reference_price", "stale_observation"])
+    );
+    expect(zero.dataConfidence).toBe("unavailable");
+    expect(zero.opportunityScore).toBeNull();
+
+    const unknown = byId.get(982_999)!;
+    expect(unknown.name).toBeNull();
+    expect(unknown.referencePrice).toBeNull();
+    expect(unknown.dataConfidence).toBe("unavailable");
+  });
+
+  it("trade: market/purchase/estimated figures stay separate; unknown cost is null, totals flag incompleteness", async () => {
+    const res = await getCompanionTradeContext(userA, {
+      own: [
+        { itemId: STRONG, quantity: 2 },
+        { itemId: THIN, quantity: 1 },
+      ],
+    });
+    expect(res.counterparty).toBeNull();
+    expect(res.unlabeled).toBeNull();
+    expect(res.feeBps).toBe(500);
+    const own = res.own!;
+    const strongLine = own.lines.find((l) => l.itemId === STRONG)!;
+    expect(strongLine.marketValue).toBe(1600); // 800 × 2, catalog price
+    expect(strongLine.purchaseValue).toBe(1800); // known basis 2 × 900
+    expect(strongLine.estimatedNetProceeds).toBe(1900); // sell @ median 1000 ×2 − 5% fee
+    const thinLine = own.lines.find((l) => l.itemId === THIN)!;
+    expect(thinLine.marketValue).toBe(500);
+    expect(thinLine.purchaseValue).toBeNull(); // unknown basis — never substituted
+    expect(thinLine.estimatedNetProceeds).toBe(523); // median 550 − floor(5% fee)=27
+
+    expect(own.marketValueTotal).toBe(2100);
+    expect(own.marketValueComplete).toBe(true);
+    expect(own.purchaseValueTotal).toBe(1800);
+    expect(own.purchaseValueComplete).toBe(false); // THIN unknown → incomplete, stated honestly
+    expect(own.estimatedNetTotal).toBe(2423);
+    expect(own.estimatedNetComplete).toBe(true);
+  });
+
+  it("trade: unlabeled group (unidentifiable side) is valued but never attributed to a side", async () => {
+    const res = await getCompanionTradeContext(userA, { unlabeled: [{ itemId: ZERO, quantity: 4 }] });
+    expect(res.own).toBeNull();
+    expect(res.counterparty).toBeNull();
+    const unlabeled = res.unlabeled!;
+    expect(unlabeled.lines).toHaveLength(1);
+    expect(unlabeled.lines[0]!.marketValue).toBeNull();
+    expect(unlabeled.marketValueTotal).toBeNull();
+    expect(unlabeled.marketValueComplete).toBe(false);
+  });
+
+  it("bazaar: known cost basis scales by stock qty; unpriced/unbasised lines stay null", async () => {
+    const res = await getCompanionBazaarContext(userA, [
+      { itemId: STRONG, quantity: 3 },
+      { itemId: ZERO, quantity: 5 },
+    ]);
+    expect(res.feeBps).toBe(0); // bazaar channel preset
+    const strongLine = res.lines.find((l) => l.itemId === STRONG)!;
+    expect(strongLine.knownCostBasis).toBe(2700); // avg 900 × 3 (position qty 2 scales)
+    expect(strongLine.marketValue).toBe(2400); // 800 × 3
+    const zeroLine = res.lines.find((l) => l.itemId === ZERO)!;
+    expect(zeroLine.knownCostBasis).toBeNull();
+    expect(zeroLine.marketValue).toBeNull();
+    expect(zeroLine.estimatedNetProceeds).toBeNull();
+    expect(res.knownCostBasisTotal).toBe(2700);
+    expect(res.knownCostBasisComplete).toBe(false);
+    expect(res.stockMarketValueComplete).toBe(false);
+  });
+
+  it("watchlist add: creates once, conflicts when active, reactivates when inactive", async () => {
+    const first = await addCompanionWatchlistItem(userB, THIN);
+    expect(first).toEqual({ itemId: THIN, onWatchlist: true, reactivated: false });
+    await expect(addCompanionWatchlistItem(userB, THIN)).rejects.toMatchObject({ statusCode: 409 });
+    const row = await db.tradingWatchlistItem.findFirst({ where: { userId: userB, itemId: THIN } });
+    await db.tradingWatchlistItem.update({ where: { id: row!.id }, data: { active: false } });
+    const again = await addCompanionWatchlistItem(userB, THIN);
+    expect(again.reactivated).toBe(true);
+    const after = await db.tradingWatchlistItem.findFirst({ where: { userId: userB, itemId: THIN } });
+    expect(after?.active).toBe(true);
+  });
+});
+
+suite("companion HTTP surface (token-only context, session token management)", () => {
+  it("context endpoints reject missing tokens and session cookies; valid token + scope checks pass", async () => {
+    const app = await buildServer();
+    try {
+      const created = await createCompanionToken(userA, { label: "http test" });
+      // A read-only-scoped token inserted directly (we need its plaintext):
+      const readOnlyPlain = "tsc_" + randomBytes(32).toString("base64url");
+      await db.companionToken.create({
+        data: { userId: userA, tokenHash: hashToken(readOnlyPlain), scopes: ["context:read"] },
+      });
+
+      const payload = JSON.stringify({ itemIds: [STRONG] });
+      const noAuth = await app.inject({ method: "POST", url: "/api/companion/context/items", headers: { "content-type": "application/json" }, payload });
+      expect(noAuth.statusCode).toBe(403);
+
+      // Bootstrap a real session cookie: it must NOT authenticate the context surface.
+      const boot = await app.inject({
+        method: "GET",
+        url: "/api/me",
+        headers: { "x-forwarded-for": `10.7.1.${(randomBytes(1)[0]! % 200) + 2}` },
+      });
+      cookieA = setCookieOf(boot) ?? "";
+      expect(cookieA).toBeTruthy();
+      const withCookie = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { cookie: cookieA, "content-type": "application/json" },
+        payload,
+      });
+      expect(withCookie.statusCode).toBe(403);
+
+      const ok = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { authorization: `Bearer ${created.token}`, "content-type": "application/json" },
+        payload,
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().items[0].itemId).toBe(STRONG);
+
+      // Scope enforcement: read-only token cannot write the watchlist.
+      const scopeDenied = await app.inject({
+        method: "POST",
+        url: "/api/companion/watchlist",
+        headers: { authorization: `Bearer ${readOnlyPlain}`, "content-type": "application/json" },
+        payload: JSON.stringify({ itemId: THIN }),
+      });
+      expect(scopeDenied.statusCode).toBe(403);
+
+      // Revocation takes effect immediately.
+      await revokeCompanionToken(userA, created.id);
+      const afterRevoke = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { authorization: `Bearer ${created.token}`, "content-type": "application/json" },
+        payload,
+      });
+      expect(afterRevoke.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("token management via session: create shows plaintext once, list hides it, delete revokes", async () => {
+    const app = await buildServer();
+    try {
+      const boot = await app.inject({
+        method: "GET",
+        url: "/api/me",
+        headers: { "x-forwarded-for": `10.7.2.${(randomBytes(1)[0]! % 200) + 2}` },
+      });
+      const cookie = setCookieOf(boot)!;
+      const headers = { cookie, origin: "http://localhost:5173", host: "localhost:5173", "content-type": "application/json" };
+      const created = await app.inject({ method: "POST", url: "/api/companion/tokens", headers, payload: JSON.stringify({ label: "via http" }) });
+      expect(created.statusCode).toBe(200);
+      const body = created.json();
+      expect(body.token.startsWith("tsc_")).toBe(true);
+
+      const listed = await app.inject({ method: "GET", url: "/api/companion/tokens", headers: { cookie } });
+      expect(listed.statusCode).toBe(200);
+      expect(JSON.stringify(listed.json())).not.toContain(body.token);
+
+      const revoked = await app.inject({ method: "DELETE", url: `/api/companion/tokens/${body.id}`, headers });
+      expect(revoked.statusCode).toBe(200);
+      const ctx = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { authorization: `Bearer ${body.token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ itemIds: [STRONG] }),
+      });
+      expect(ctx.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+});

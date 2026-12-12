@@ -34,6 +34,7 @@ const workspacePaths = [
   "apps/api",
   "apps/web",
   "apps/worker",
+  "apps/companion",
   "packages/shared",
   "packages/analytics",
   "packages/database",

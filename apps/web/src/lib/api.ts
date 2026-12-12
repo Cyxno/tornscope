@@ -69,6 +69,8 @@ import type {
   SavedDealCreateInput,
   SavedDealUpdateInput,
   DealStatus,
+  CompanionTokenView,
+  CompanionTokenCreatedView,
 } from "@tornscope/shared";
 
 /**
@@ -259,6 +261,11 @@ export const endpoints = {
   signOutOtherSessions: () => api.post<{ revoked: number }>("/session/sign-out-others", {}),
   deleteProfile: () => api.post<{ deleted: boolean }>("/profile/delete", {}),
   deleteApiKey: () => api.del<{ deleted: boolean }>("/settings/api-key"),
+
+  // ---- Trading Companion pairing (2.14.3) ----
+  companionTokens: () => api.get<{ items: CompanionTokenView[] }>("/companion/tokens"),
+  createCompanionToken: (label?: string) => api.post<CompanionTokenCreatedView>("/companion/tokens", { ...(label ? { label } : {}) }),
+  revokeCompanionToken: (id: string) => api.del<{ revoked: boolean }>(`/companion/tokens/${id}`),
 
   // ---- Push notifications ----
   notificationsStatus: (currentEndpoint?: string) =>

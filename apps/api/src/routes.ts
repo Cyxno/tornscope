@@ -70,6 +70,26 @@ import {
   updateSavedDeal,
 } from "./services/dealFinder.js";
 import {
+  createCompanionToken,
+  listCompanionTokens,
+  revokeCompanionToken,
+  resolveCompanionToken,
+  companionSessionUser,
+  assertCompanionScope,
+  getCompanionItemContexts,
+  getCompanionTradeContext,
+  getCompanionBazaarContext,
+  addCompanionWatchlistItem,
+  type ResolvedCompanionToken,
+} from "./services/companion.js";
+import {
+  CompanionTokenCreateInputSchema,
+  CompanionItemContextRequestSchema,
+  CompanionTradeContextRequestSchema,
+  CompanionBazaarContextRequestSchema,
+  CompanionWatchlistAddRequestSchema,
+} from "@tornscope/shared";
+import {
   TradingTransactionCreateInputSchema,
   TradingTransactionTypeSchema,
   TradingWatchlistCreateInputSchema,
@@ -147,6 +167,29 @@ function currentUser(req: FastifyRequest): SessionUser {
   return user;
 }
 
+/**
+ * Trading Companion token surface (2.14.3): context + watchlist-add paths
+ * authenticate ONLY via `Authorization: Bearer <pairing token>` — never via
+ * session cookie (least privilege), never creating anonymous profiles, and
+ * exempt from the browser same-origin guard because a bearer secret in a
+ * custom header is not ambient authority (GM_xmlhttpRequest from Torn.com
+ * carries no TornScope cookie and cannot be forged cross-site). Token
+ * MANAGEMENT (`/api/companion/tokens*`) stays on the session path below.
+ */
+function isCompanionTokenPath(url: string): boolean {
+  return url.startsWith("/api/companion/context") || url === "/api/companion/watchlist";
+}
+
+function currentCompanion(req: FastifyRequest): ResolvedCompanionToken {
+  const token = (req as unknown as { companionTokenValue?: ResolvedCompanionToken }).companionTokenValue;
+  if (!token) throw errors.internal("Companion identity was not resolved for this request.");
+  return token;
+}
+
+function assertCompanionEnabled(): void {
+  if (!env.companion.enabled) throw new AppError("not_found", "Trading Companion is disabled on this instance.", 404);
+}
+
 /** Register all API routes. */
 export function registerRoutes(app: FastifyInstance): void {
   // Resolve the browser-bound profile once per request (creates an anonymous
@@ -157,6 +200,19 @@ export function registerRoutes(app: FastifyInstance): void {
     const url = (req.raw.url ?? "").split("?")[0]!;
     if (url === "/api/health" || url === "/" || url === "/api/ready") {
       assertSameOrigin(req);
+      return;
+    }
+    if (isCompanionTokenPath(url)) {
+      assertCompanionEnabled();
+      const auth = req.headers.authorization;
+      const raw = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
+      const resolved = await resolveCompanionToken(raw);
+      const user = resolved ? await companionSessionUser(resolved.userId) : null;
+      if (!resolved || !user) throw errors.accessDenied("A valid Trading Companion token is required.");
+      (req as unknown as { currentUserValue: SessionUser; companionTokenValue: ResolvedCompanionToken }).currentUserValue = user;
+      (req as unknown as { companionTokenValue: ResolvedCompanionToken }).companionTokenValue = resolved;
+      const rl = checkRateLimit("companion", resolved.tokenId, 120, 60_000);
+      if (!rl.ok) throw errors.rateLimited("Trading Companion rate limit exceeded — slow down and retry.", rl.retryAfterSeconds);
       return;
     }
     (req as unknown as { currentUserValue: SessionUser | null }).currentUserValue = await resolveSessionUser(req, reply);
@@ -803,6 +859,61 @@ export function registerRoutes(app: FastifyInstance): void {
     const params = idParam.safeParse(req.params);
     if (!params.success) throw errors.validation(params.error.flatten());
     return deleteSavedDeal(currentUser(req).id, params.data.id);
+  });
+
+  /* --------------------- 2.14.3: Trading Companion --------------------- */
+  // Token management stays on the normal session surface (same-origin
+  // guarded, demo-mutation blocked by the preHandler). The context +
+  // watchlist-add endpoints below authenticate ONLY via pairing token
+  // (resolved in the preHandler) and check their scope per route.
+
+  app.get("/api/companion/tokens", async (req) => {
+    assertCompanionEnabled();
+    return { items: await listCompanionTokens(currentUser(req).id) };
+  });
+
+  app.post("/api/companion/tokens", async (req) => {
+    assertCompanionEnabled();
+    const rl = checkRateLimit("companion-token-create", currentUser(req).id, 10, 10 * 60_000);
+    if (!rl.ok) throw errors.rateLimited("Too many Companion token creations — try again later.", rl.retryAfterSeconds);
+    const body = CompanionTokenCreateInputSchema.safeParse(req.body ?? {});
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return createCompanionToken(currentUser(req).id, body.data);
+  });
+
+  app.delete("/api/companion/tokens/:id", async (req) => {
+    assertCompanionEnabled();
+    const params = idParam.safeParse(req.params);
+    if (!params.success) throw errors.validation(params.error.flatten());
+    return revokeCompanionToken(currentUser(req).id, params.data.id);
+  });
+
+  app.post("/api/companion/context/items", async (req) => {
+    assertCompanionScope(currentCompanion(req), "context:read");
+    const body = CompanionItemContextRequestSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return getCompanionItemContexts(currentUser(req).id, body.data.itemIds);
+  });
+
+  app.post("/api/companion/context/trade", async (req) => {
+    assertCompanionScope(currentCompanion(req), "context:read");
+    const body = CompanionTradeContextRequestSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return getCompanionTradeContext(currentUser(req).id, body.data);
+  });
+
+  app.post("/api/companion/context/bazaar", async (req) => {
+    assertCompanionScope(currentCompanion(req), "context:read");
+    const body = CompanionBazaarContextRequestSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return getCompanionBazaarContext(currentUser(req).id, body.data.stock);
+  });
+
+  app.post("/api/companion/watchlist", async (req) => {
+    assertCompanionScope(currentCompanion(req), "watchlist:write");
+    const body = CompanionWatchlistAddRequestSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return addCompanionWatchlistItem(currentUser(req).id, body.data.itemId);
   });
 
   // Casino Analytics (2.4.0): retrospective P/L over normalized casino

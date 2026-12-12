@@ -1,5 +1,6 @@
 import { enqueueDueSyncs } from "./scheduler.js";
 import { maybeRunDailyMaintenance } from "./maintenance.js";
+import { maybeEnsureDailyCatalogSnapshot } from "./sync/snapshotTrigger.js";
 import { maybeTopUpDemoData, assertNotificationLifecycleSchema } from "@tornscope/database";
 import { evaluateNotifications } from "./notifications/engine.js";
 import { evaluateAlerts } from "./alerts/engine.js";
@@ -77,6 +78,9 @@ async function main(): Promise<void> {
   const schedulerWorker = createSchedulerWorker(env.redisUrl, async () => {
     await enqueueDueSyncs(syncQueue);
     await maybeRunDailyMaintenance();
+    // Early daily snapshot (2.14.3): capture today's catalog observation
+    // on the first tick instead of waiting for the per-user daily anchor.
+    await maybeEnsureDailyCatalogSnapshot(syncQueue);
     // Demo freshness (V1.0): extend the synthetic demo history toward now —
     // self-throttled (min 6h via the demo watermark), pure DB generation,
     // no Torn requests, no push. Cheap no-op while the demo is current.

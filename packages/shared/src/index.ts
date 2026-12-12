@@ -39,6 +39,7 @@ export * from "./push-endpoint.js";
 export * from "./goals.js";
 export * from "./trading.js";
 export * from "./deal.js";
+export * from "./companion.js";
 export * from "./freshness.js";
 export * from "./insights.js";
 export * from "./command-center.js";
