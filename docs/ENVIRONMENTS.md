@@ -8,7 +8,7 @@ dev/staging stack anymore.
 |---|---|
 | Branch | `main` |
 | Checkout on the server | `/workspace/tornscope` |
-| Release line | `2.14.1` — Production |
+| Release line | `2.14.2` — Production |
 | URL | https://tornscope.cyxno.eu |
 | Compose project | `tornscope` |
 | Compose file | `docker-compose.unraid.yml` |
