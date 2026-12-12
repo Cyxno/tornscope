@@ -274,8 +274,8 @@ suite("deal finder service", () => {
       expect(page2.items.map((i) => i.itemId)).not.toContain(page1.items[0]!.itemId);
       expect(page2.items.map((i) => i.itemId)).toContain(STRONG);
     } finally {
-      await clearItem(DIP2);
-      await db.tornItemCatalog.deleteMany({ where: { itemId: DIP2 } });
+      // DIPPER is seeded in beforeAll and owned by the suite (afterAll range
+      // cleanup) — later sort tests still need it present.
     }
   });
 
@@ -294,6 +294,22 @@ suite("deal finder service", () => {
       await deleteSavedDeal(userA, d1.id).catch(() => undefined);
       await deleteSavedDeal(userA, d2.id).catch(() => undefined);
     }
+  });
+
+  it("opportunities sorts: margin desc and freshness desc order the two gated items correctly", async () => {
+    const byMargin = await getOpportunities(userA, { limit: 50, sort: "margin" });
+    const marginItems = byMargin.items.filter((i) => i.itemId === STRONG || i.itemId === 980_005);
+    expect(marginItems).toHaveLength(2);
+    expect(marginItems[0]!.itemId).toBe(980_005); // theoretical ≈ +90% vs STRONG ≈ +18.75%
+    expect(marginItems[0]!.theoreticalNetPct!).toBeGreaterThan(marginItems[1]!.theoreticalNetPct!);
+
+    const byFreshness = await getOpportunities(userA, { limit: 50, sort: "freshness" });
+    const freshItems = byFreshness.items.filter((i) => i.itemId === STRONG || i.itemId === 980_005);
+    expect(freshItems).toHaveLength(2);
+    expect(new Set(freshItems.map((i) => i.itemId))).toEqual(new Set([STRONG, 980_005]));
+    // Descending freshness (ties broken by itemId — both seeds can share a
+    // second, so assert the ordering property, not a fragile identity).
+    expect(freshItems[0]!.lastObservedAt!).toBeGreaterThanOrEqual(freshItems[1]!.lastObservedAt!);
   });
 
   it("perf: 1500 items × 90d snapshots aggregate + paginate within budget", async () => {
