@@ -1,0 +1,267 @@
+/**
+ * Deal Finder observation analysis (2.14.2) — pure functions over recorded
+ * price observations. No I/O, no Torn calls, no invented data: every figure
+ * derives from points that were actually observed, and thin/stale history
+ * produces explicit low-confidence results (never hidden behind a score).
+ *
+ * The three axes stay separate by contract:
+ * - Opportunity Score (0–100, itemised factors): attractiveness of the
+ *   theoretical candidate. It is NOT a probability of profit.
+ * - Data Confidence: is the evidence sufficient at all? (gates)
+ * - Liquidity Confidence: observation-evidence tier only — Torn exposes no
+ *   per-item sales volume, so no volume claim is ever made.
+ */
+import {
+  calculateDeal,
+  dealFeePreset,
+  type DealDataConfidence,
+  type DealGateReason,
+  type DealLiquidityTier,
+  type DealScoreFactor,
+  type TradingPricePoint,
+} from "@tornscope/shared";
+import { summarizePriceHistory } from "./trading.js";
+
+/** Hard gates (audit §2): below these, no opportunity is ever presented. */
+export const DEAL_MIN_OBSERVATIONS_30D = 7;
+export const DEAL_MAX_OBSERVATION_AGE_SECONDS = 48 * 3600;
+const WINDOW_30D_SECONDS = 30 * 86_400;
+const WINDOW_7D_SECONDS = 7 * 86_400;
+
+export interface DealObservationSummary {
+  currentPrice: number | null;
+  referencePrice: number | null;
+  deviationPct: number | null;
+  theoreticalNetPerUnit: number | null;
+  theoreticalNetPct: number | null;
+  capitalRequiredPerUnit: number | null;
+  gatesPassed: boolean;
+  gateReasons: DealGateReason[];
+  opportunityScore: number | null;
+  scoreFactors: DealScoreFactor[];
+  dataConfidence: DealDataConfidence;
+  confidenceReasons: string[];
+  liquidityTier: DealLiquidityTier;
+  signals: string[];
+  points30d: number;
+  lastObservedAt: number | null;
+  median30d: number | null;
+  average30d: number | null;
+  min30d: number | null;
+  max30d: number | null;
+  volatilityCv30d: number | null;
+  change7dPct: number | null;
+}
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+function median(prices: readonly number[]): number | null {
+  if (prices.length === 0) return null;
+  const sorted = [...prices].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? Math.round((sorted[mid - 1]! + sorted[mid]!) / 2) : sorted[mid]!;
+}
+
+/** Population coefficient of variation (stdev / mean); null below 2 points. */
+function coefficientOfVariation(prices: readonly number[]): number | null {
+  if (prices.length < 2) return null;
+  const mean = prices.reduce((s, p) => s + p, 0) / prices.length;
+  if (mean <= 0) return null;
+  const variance = prices.reduce((s, p) => s + (p - mean) ** 2, 0) / prices.length;
+  return Math.round((Math.sqrt(variance) / mean) * 10_000) / 10_000;
+}
+
+export function classifyLiquidity(input: {
+  points30d: number;
+  distinctDays30d: number;
+  ageSeconds: number | null;
+  volatilityCv30d: number | null;
+}): DealLiquidityTier {
+  const { points30d, distinctDays30d, ageSeconds, volatilityCv30d } = input;
+  if (points30d < 3 || ageSeconds === null || ageSeconds > 7 * 86_400) return "unknown";
+  const coverage = distinctDays30d / 30;
+  if (coverage < 0.5 || ageSeconds > DEAL_MAX_OBSERVATION_AGE_SECONDS) return "limited";
+  if (points30d >= 14 && coverage >= 0.8 && ageSeconds <= 86_400 && volatilityCv30d !== null && volatilityCv30d < 0.3) {
+    return "strong";
+  }
+  return "moderate";
+}
+
+const clampRound = (v: number, max: number): number => Math.max(0, Math.min(max, Math.round(v)));
+
+/**
+ * Summarize one item's observations for Deal Finder display/scoring.
+ * `points` may be any superset window; 7d/30d slices are taken against
+ * `nowSec`. `currentPrice` is the catalog price (null/≤0 = unpriced).
+ * `lastObservedAt` is the overall latest observation (unix s) and may be
+ * passed separately when the caller only fetched a bounded window.
+ */
+export function summarizeDealObservations(input: {
+  points: readonly TradingPricePoint[];
+  currentPrice: number | null;
+  nowSec: number;
+  lastObservedAt?: number | null;
+}): DealObservationSummary {
+  const { nowSec } = input;
+  const currentPrice = input.currentPrice != null && input.currentPrice > 0 ? Math.round(input.currentPrice) : null;
+  // Clean once via the shared summarizer (positive prices, deduped seconds,
+  // ascending) so scanner stats and chart points can never disagree.
+  const cleaned = summarizePriceHistory(input.points).points;
+  const since30 = nowSec - WINDOW_30D_SECONDS;
+  const since7 = nowSec - WINDOW_7D_SECONDS;
+  const p30 = cleaned.filter((p) => p.t >= since30);
+  const p7 = cleaned.filter((p) => p.t >= since7);
+  const prices30 = p30.map((p) => p.price);
+  const median30 = median(prices30);
+  const average30 = prices30.length ? Math.round(prices30.reduce((s, p) => s + p, 0) / prices30.length) : null;
+  const min30 = prices30.length ? Math.min(...prices30) : null;
+  const max30 = prices30.length ? Math.max(...prices30) : null;
+  const cv30 = coefficientOfVariation(prices30);
+  const distinctDays30 = new Set(p30.map((p) => new Date(p.t * 1000).toISOString().slice(0, 10))).size;
+  const lastObservedAt = input.lastObservedAt ?? (cleaned.length ? cleaned[cleaned.length - 1]!.t : null);
+  const ageSeconds = lastObservedAt != null ? nowSec - lastObservedAt : null;
+
+  const gateReasons: DealGateReason[] = [];
+  if (currentPrice == null) gateReasons.push("no_current_price");
+  if (p30.length < DEAL_MIN_OBSERVATIONS_30D) gateReasons.push("insufficient_observations");
+  if (p30.length === 0 || median30 == null) gateReasons.push("no_reference_price");
+  if (ageSeconds === null || ageSeconds > DEAL_MAX_OBSERVATION_AGE_SECONDS) gateReasons.push("stale_observation");
+  const gatesPassed = gateReasons.length === 0;
+
+  const deviationPct = currentPrice != null && median30 != null && median30 > 0 ? round2(((currentPrice - median30) / median30) * 100) : null;
+
+  let theoreticalNetPerUnit: number | null = null;
+  let theoreticalNetPct: number | null = null;
+  if (currentPrice != null && median30 != null) {
+    const calc = calculateDeal({
+      buyPrice: currentPrice,
+      sellPrice: median30,
+      quantity: 1,
+      feeBps: dealFeePreset("item_market").defaultFeeBps,
+    });
+    theoreticalNetPerUnit = calc.net;
+    theoreticalNetPct = calc.netPct;
+  }
+
+  const change7d = summarizePriceHistory(p7).stats.changePct;
+  const signals: string[] = [];
+  if (change7d !== null && change7d <= -10) signals.push("sharp_7d_drop");
+  if (change7d !== null && change7d >= 10) signals.push("sharp_7d_rise");
+  if (currentPrice != null && min30 != null && currentPrice < min30 && p30.length >= DEAL_MIN_OBSERVATIONS_30D) signals.push("below_30d_range");
+  if (currentPrice != null && max30 != null && currentPrice > max30 && p30.length >= DEAL_MIN_OBSERVATIONS_30D) signals.push("above_30d_range");
+
+  const liquidityTier = classifyLiquidity({ points30d: p30.length, distinctDays30d: distinctDays30, ageSeconds, volatilityCv30d: cv30 });
+
+  const confidenceReasons: string[] = [];
+  if (currentPrice == null) confidenceReasons.push("no_current_price");
+  if (p30.length < DEAL_MIN_OBSERVATIONS_30D) confidenceReasons.push("insufficient_observations");
+  if (ageSeconds === null || ageSeconds > DEAL_MAX_OBSERVATION_AGE_SECONDS) confidenceReasons.push("stale_observation");
+  if (distinctDays30 / 30 < 0.5 && p30.length > 0) confidenceReasons.push("thin_coverage");
+  const dataConfidence: DealDataConfidence =
+    p30.length === 0 || currentPrice == null
+      ? "unavailable"
+      : gatesPassed && distinctDays30 / 30 >= 0.5
+        ? "complete"
+        : "partial";
+
+  const liquidityPoints = liquidityTier === "strong" ? 10 : liquidityTier === "moderate" ? 6 : liquidityTier === "limited" ? 2 : 0;
+  const volatilityPoints = cv30 === null ? 0 : cv30 <= 0.1 ? 10 : cv30 <= 0.3 ? 7 : cv30 <= 0.5 ? 4 : 1;
+  const scoreFactors: DealScoreFactor[] = [
+    {
+      key: "deviation",
+      label: "Price below 30d median",
+      points: deviationPct != null && deviationPct < 0 ? clampRound((Math.abs(deviationPct) / 25) * 30, 30) : 0,
+      max: 30,
+    },
+    {
+      key: "margin",
+      label: "Theoretical net margin",
+      points: theoreticalNetPct != null && theoreticalNetPct > 0 ? clampRound((theoreticalNetPct / 20) * 25, 25) : 0,
+      max: 25,
+    },
+    {
+      key: "confidence",
+      label: "Data confidence",
+      points: dataConfidence === "complete" ? 15 : dataConfidence === "partial" ? 8 : 0,
+      max: 15,
+    },
+    {
+      key: "freshness",
+      label: "Observation freshness",
+      points: ageSeconds !== null && ageSeconds <= 86_400 ? 10 : ageSeconds !== null && ageSeconds <= DEAL_MAX_OBSERVATION_AGE_SECONDS ? 5 : 0,
+      max: 10,
+    },
+    { key: "liquidity", label: "Liquidity evidence", points: liquidityPoints, max: 10 },
+    { key: "volatility", label: "Price stability", points: volatilityPoints, max: 10 },
+  ];
+  const opportunityScore = gatesPassed ? scoreFactors.reduce((s, f) => s + f.points, 0) : null;
+
+  return {
+    currentPrice,
+    referencePrice: median30,
+    deviationPct,
+    theoreticalNetPerUnit,
+    theoreticalNetPct,
+    capitalRequiredPerUnit: currentPrice,
+    gatesPassed,
+    gateReasons,
+    opportunityScore,
+    scoreFactors,
+    dataConfidence,
+    confidenceReasons,
+    liquidityTier,
+    signals,
+    points30d: p30.length,
+    lastObservedAt,
+    median30d: median30,
+    average30d: average30,
+    min30d: min30,
+    max30d: max30,
+    volatilityCv30d: cv30,
+    change7dPct: change7d,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Alert episode selection (watchlist_opportunity)                             */
+/* -------------------------------------------------------------------------- */
+
+export interface OpportunityAlertCandidate {
+  itemId: number;
+  score: number | null;
+}
+
+export interface OpportunityAlertSelection {
+  /** Items newly crossing the threshold this evaluation (episode start). */
+  newlyTriggered: Array<{ itemId: number; score: number; sinceSec: number }>;
+  /** Episode map to persist: itemId → episode start (unix s). Items that
+   *  fell below the threshold (or lost their score) drop out and re-arm. */
+  nextEpisodes: Record<string, number>;
+}
+
+/**
+ * Per-episode dedupe for opportunity alerts: fire once when an item first
+ * reaches the threshold, stay silent while it remains above, re-arm after
+ * it drops below (or becomes unscoreable). Pure — the engine owns I/O.
+ */
+export function selectOpportunityAlerts(
+  candidates: readonly OpportunityAlertCandidate[],
+  minScore: number,
+  previousEpisodes: Readonly<Record<string, number>>,
+  nowSec: number
+): OpportunityAlertSelection {
+  const newlyTriggered: OpportunityAlertSelection["newlyTriggered"] = [];
+  const nextEpisodes: Record<string, number> = {};
+  for (const candidate of candidates) {
+    if (candidate.score === null || candidate.score < minScore) continue;
+    const key = String(candidate.itemId);
+    const sinceSec = previousEpisodes[key];
+    if (sinceSec === undefined) {
+      newlyTriggered.push({ itemId: candidate.itemId, score: candidate.score, sinceSec: nowSec });
+      nextEpisodes[key] = nowSec;
+    } else {
+      nextEpisodes[key] = sinceSec;
+    }
+  }
+  return { newlyTriggered, nextEpisodes };
+}
