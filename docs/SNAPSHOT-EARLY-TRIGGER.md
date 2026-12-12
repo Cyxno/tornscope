@@ -33,27 +33,48 @@ anchor fires minutes later.
 - **No new writer:** reuses `syncQueue.add(SYNC_JOB_NAME, …)` with the
   shared `buildSyncJobId` helper and the runner's claim/deadline
   machinery; the snapshot write path is untouched.
+- **Concurrency (atomic daily claim):** before doing anything, a tick
+  must *claim* the UTC day: a single `AppSetting` row
+  (`snapshot_ensure:YYYY-MM-DD`) inserted with
+  `INSERT … ON CONFLICT DO NOTHING` against the table's unique
+  `(userId, key)` — atomic across processes, workers and restarts, no
+  schema change (an earlier read-flag-then-mark version could enqueue
+  once per concurrent caller; proven by a 5-way burst test, now fixed).
+  The claim carries an `attemptId`; only its owner may finalize
+  (`state=done`, same attemptId) or release (delete own row) it:
+  - enqueue failure → claim released, next tick retries the same day;
+  - crash after claim → the row goes stale after 10 minutes and a
+    later tick *steals* it via a conditional UPDATE rechecking
+    attemptId + `state='claimed'` + staleness, so exactly one stealer
+    wins and a just-finalized day can never be stolen;
+  - crash after enqueue but before finalize → the stale claim is
+    stolen and one extra catalog *call* may fire (snapshots stay
+    unique per item-day; the runner claim prevents concurrent
+    execution). A holder stalled beyond the TTL before enqueue has
+    the same bounded effect — inherent lease semantics, documented.
 - **Failure isolation:** the whole check runs in try/catch on the
-  scheduler tick; a Redis/DB failure logs and retries next tick. The
-  attempted-flag is set only after a successful enqueue (or when today
-  is already observed), so a failed enqueue does not silently skip the
-  day; a crash between enqueue and flag can duplicate one catalog
-  *call* at worst, never a snapshot row.
+  scheduler tick; a Redis/DB failure logs and retries next tick.
 - **No credential = no-op:** without an active `ApiCredential` nothing
-  is enqueued and the flag is deliberately **not** set, so adding a key
-  later the same day still captures the observation.
+  is enqueued and the claim is **released** (not finalized), so adding
+  a key later the same day still captures the observation.
 - **Opt-out:** `SNAPSHOT_EARLY_TRIGGER_ENABLED=false` restores the
   pre-2.14.3 anchoring behaviour exactly.
 
 ## Implementation
 
-- `apps/worker/src/sync/snapshotTrigger.ts` — pure decision
-  (`shouldEnsureDailyCatalogSnapshot`) + `maybeEnsureDailyCatalogSnapshot`
-  with injectable deps (unit-tested without DB/Redis in
-  `apps/worker/tests/snapshot-trigger.test.ts`).
-- Flag: per-UTC-day DB setting `snapshot_ensure:YYYY-MM-DD`.
-- Wired into the scheduler tick next to `maybeRunDailyMaintenance`
-  (same self-throttling daily pattern).
+- `apps/worker/src/sync/snapshotTrigger.ts` —
+  `maybeEnsureDailyCatalogSnapshot` with injectable deps; the real deps
+  implement the atomic claim in raw SQL against `AppSetting`.
+- Claim row: per-UTC-day `snapshot_ensure:YYYY-MM-DD` in `AppSetting`
+  (global scope), value `{state: claimed|done, attemptId}`; lease TTL
+  10 minutes (`SNAPSHOT_CLAIM_TTL_MS`).
+- Wired into the scheduler tick next to `maybeRunDailyMaintenance`.
+- Tests: hermetic unit suite with an in-memory atomic claim store
+  (`apps/worker/tests/snapshot-trigger.test.ts`) and a real-PostgreSQL
+  suite (`snapshot-trigger-db.test.ts`) proving same-process bursts,
+  a 3-process race (exactly one enqueue), stale-claim steal,
+  held-claim respect, steal-after-finalize rejection, and legacy-flag
+  handling.
 
 ## Alternatives considered
 
