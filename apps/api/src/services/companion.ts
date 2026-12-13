@@ -28,15 +28,29 @@ import {
   type CompanionScope,
   type CompanionTokenCreatedView,
   type CompanionTokenView,
+  normalizeCapabilitiesWithFallback,
+  TORN_ACCESS_LEVELS,
+  type CompanionPlayerSection,
+  type CompanionPlayerStateResponse,
   type CompanionTradeContextRequest,
   type CompanionTradeContextResponse,
   type CompanionTradeSideView,
   type CompanionValuedLine,
   type DealChannel,
+  type KeyCapabilities,
 } from "@tornscope/shared";
 import { hashToken, type SessionUser } from "../auth.js";
+import { getApiContext } from "../context.js";
 import { errors } from "../errors.js";
 import { createWatchlistItem, listWatchlist, updateWatchlistItem } from "./trading.js";
+import {
+  assembleBars,
+  assembleCooldowns,
+  assembleTravel,
+  getToday,
+  toPlayerStatus,
+  type SectionFailure,
+} from "./today.js";
 
 type Db = ReturnType<typeof getPrismaClient>;
 
@@ -499,4 +513,177 @@ export async function addCompanionWatchlistItem(userId: string, itemId: number):
   if (existing.active) throw errors.conflict("This item is already on your watchlist.");
   await updateWatchlistItem(userId, existing.id, { active: true });
   return { itemId, onWatchlist: true, reactivated: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Player state (2.15.1 HUD) — per-section degradation over Today's payload.   */
+/* Primary path reuses getToday() (cache/single-flight/last-known intact,      */
+/* zero extra Torn calls). Global Today failures degrade per section instead   */
+/* of failing the whole payload: no key → all unavailable; profile failure →   */
+/* direct bars/cooldowns sections still resolve independently.                 */
+/* -------------------------------------------------------------------------- */
+
+function unavailableSection<T>(reason: string, requiredAccess?: string | null): CompanionPlayerSection<T> {
+  return requiredAccess === undefined
+    ? { state: "unavailable", data: null, reason }
+    : { state: "unavailable", data: null, reason, requiredAccess };
+}
+
+function allSectionsUnavailable(
+  nowSec: number,
+  reason: string,
+  requiredAccess?: string | null
+): CompanionPlayerStateResponse {
+  return {
+    generatedAt: nowSec,
+    serverTime: nowSec,
+    bars: unavailableSection(reason, requiredAccess),
+    cooldowns: unavailableSection(reason, requiredAccess),
+    travel: unavailableSection(reason, requiredAccess),
+    player: unavailableSection(reason, requiredAccess),
+    upcoming: [],
+  };
+}
+
+export async function getCompanionPlayerState(userId: string): Promise<CompanionPlayerStateResponse> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const owner = await companionSessionUser(userId);
+  if (!owner) throw errors.notFound("User");
+  if (owner.isDemo) {
+    // Demo identities cannot hold Companion tokens (issuance-blocked);
+    // defensive only — never surface simulated live data to a token.
+    return allSectionsUnavailable(nowSec, "demo_profile", null);
+  }
+  try {
+    const today = await getToday(owner);
+    const fetchedAt = today.fetchedAt;
+    const liveOrStale = <T>(data: T): CompanionPlayerSection<T> =>
+      today.stale ? { state: "stale", data, fetchedAt } : { state: "live", data, fetchedAt };
+    const anyBar = Object.values(today.bars).some((b) => b !== null);
+    const anyCooldown = Object.values(today.cooldowns).some((c) => c !== null);
+    return {
+      generatedAt: nowSec,
+      serverTime: today.serverTime,
+      bars: anyBar
+        ? liveOrStale(today.bars)
+        : unavailableSection(today.access.note ?? "bars_unavailable", today.access.note ? "User Bars" : null),
+      cooldowns: anyCooldown
+        ? liveOrStale(today.cooldowns)
+        : unavailableSection(today.access.note ?? "cooldowns_unavailable", today.access.note ? "User Cooldowns" : null),
+      travel:
+        today.travel.state === "unavailable"
+          ? unavailableSection(today.travel.unavailableReason ?? "travel_unavailable", today.travel.requiredAccess)
+          : liveOrStale(today.travel),
+      player:
+        today.player.name !== null || today.player.level !== null
+          ? liveOrStale({ name: today.player.name, level: today.player.level, status: today.player.status })
+          : unavailableSection("profile_unavailable", null),
+      upcoming: today.upcoming,
+    };
+  } catch (err) {
+    if ((err as { code?: string })?.code === "no_api_key") {
+      return allSectionsUnavailable(nowSec, "no_api_key", "Connect a Torn API key in TornScope Settings first.");
+    }
+    return directPlayerSections(userId, nowSec);
+  }
+}
+
+/** Fallback when Today fails globally for a non-key reason (e.g. profile):
+ *  bars/cooldowns resolve independently; travel needs the profile. */
+async function directPlayerSections(userId: string, nowSec: number): Promise<CompanionPlayerStateResponse> {
+  const ctx = getApiContext();
+  const db = ctx.db;
+  const credential = await db.apiCredential.findUnique({ where: { userId } });
+  if (!credential || credential.revokedAt) {
+    return allSectionsUnavailable(nowSec, "no_api_key", "Connect a Torn API key in TornScope Settings first.");
+  }
+  const caps = normalizeCapabilitiesWithFallback(credential.capabilities, credential.accessLevel);
+  const capAllowed = (capability: keyof KeyCapabilities | null, fallbackLevel: number): boolean => {
+    if (caps) return capability === null ? true : caps[capability];
+    return credential.accessLevel === null || credential.accessLevel >= fallbackLevel;
+  };
+  const torn = ctx.torn(ctx.decryptCredential(credential));
+  const fetchedAt = Date.now();
+  const live = <T>(data: T): CompanionPlayerSection<T> => ({ state: "live", data, fetchedAt });
+  const transient = (err: unknown): SectionFailure => ({
+    kind: "transient",
+    message: (err as Error)?.message ?? "Torn API error",
+    requiredAccess: null,
+  });
+
+  const barsPromise: Promise<CompanionPlayerSection<Record<string, unknown>>> = capAllowed(
+    "canReadUserBars",
+    TORN_ACCESS_LEVELS.minimal
+  )
+    ? torn
+        .userBars()
+        .then((b) => live(assembleBars(nowSec, b)) as CompanionPlayerSection<Record<string, unknown>>)
+        .catch((err) => unavailableSection<Record<string, unknown>>(transient(err).message ?? "bars_unavailable", null))
+    : Promise.resolve(unavailableSection<Record<string, unknown>>("User Bars permission required", "User Bars"));
+
+  const cooldownsPromise: Promise<CompanionPlayerSection<Record<string, unknown>>> = capAllowed(
+    "canReadUserCooldowns",
+    TORN_ACCESS_LEVELS.minimal
+  )
+    ? torn
+        .userCooldowns()
+        .then((c) => live(assembleCooldowns(nowSec, c)) as CompanionPlayerSection<Record<string, unknown>>)
+        .catch((err) => unavailableSection<Record<string, unknown>>(transient(err).message ?? "cooldowns_unavailable", null))
+    : Promise.resolve(unavailableSection<Record<string, unknown>>("User Cooldowns permission required", "User Cooldowns"));
+
+  const profilePromise = torn.userProfile().then(
+    (profile) => ({ ok: true as const, profile }),
+    (err: unknown) => ({ ok: false as const, err })
+  );
+
+  const [bars, cooldowns, profileRes] = await Promise.all([barsPromise, cooldownsPromise, profilePromise]);
+
+  type PlayerData = Extract<CompanionPlayerStateResponse["player"], { state: "live" }>["data"];
+  type TravelData = Extract<CompanionPlayerStateResponse["travel"], { state: "live" }>["data"];
+  let player: CompanionPlayerSection<PlayerData> = unavailableSection<PlayerData>("profile_unavailable", null);
+  let travel: CompanionPlayerSection<TravelData> = unavailableSection<TravelData>("profile_unavailable", null);
+  if (profileRes.ok) {
+    const profile = profileRes.profile;
+    player = live({
+      name: profile.profile.name ?? null,
+      level: profile.profile.level ?? null,
+      status: toPlayerStatus(profile),
+    });
+    if (!capAllowed("canReadUserTravel", TORN_ACCESS_LEVELS.minimal)) {
+      travel = unavailableSection("User Travel permission required", "User Travel");
+    } else {
+      try {
+        const [travelRes, openTripRow] = await Promise.all([
+          torn.userTravel().then(
+            (v) => ({ value: v, failure: null as SectionFailure | null }),
+            (err: unknown) => ({ value: null, failure: transient(err) })
+          ),
+          db.travelEvent.findFirst({ where: { userId, returnedAt: null }, orderBy: { departedAt: "desc" } }),
+        ]);
+        const assembled = assembleTravel(
+          nowSec,
+          profile,
+          travelRes.value,
+          travelRes.failure,
+          openTripRow ? { destination: openTripRow.destination, departedAt: openTripRow.departedAt } : null
+        );
+        travel =
+          assembled.state === "unavailable"
+            ? unavailableSection(assembled.unavailableReason ?? "travel_unavailable", assembled.requiredAccess)
+            : live(assembled);
+      } catch (err) {
+        travel = unavailableSection(transient(err).message ?? "travel_unavailable", null);
+      }
+    }
+  }
+
+  return {
+    generatedAt: nowSec,
+    serverTime: nowSec,
+    bars: bars as CompanionPlayerStateResponse["bars"],
+    cooldowns: cooldowns as CompanionPlayerStateResponse["cooldowns"],
+    travel,
+    player,
+    upcoming: [],
+  };
 }

@@ -39,3 +39,13 @@ gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
 - Collapse verbergt nav+body maar niet de strip (compacte samenvatting blijft).
 - Tests: bestaande harness 23/23 groen na wijziging (strip default verborgen, geen visuele verandering).
 
+
+## Fase 2.3/2.4 — Backend player/state + scope (stand)
+
+- `POST /api/companion/player/state` (Bearer, `player:read`) in `routes.ts` + padpredicaat uitgebreid;
+  service `getCompanionPlayerState`: primair `getToday()`-mapping (cache intact), `no_api_key` →
+  alle secties unavailable (HTTP 200), profielfout → directe per-sectie fallback (bars/cooldowns onafhankelijk).
+- Shared: `player:read` toegevoegd aan `COMPANION_SCOPES`; `COMPANION_DEFAULT_SCOPES` expliciet
+  `["context:read","watchlist:write"]` (geen impliciete grants). DTO's in `shared/companion.ts` hergebruiken Today-schema's.
+- Tests: scope-gating + degradatie in `companion.test.ts` (DB-gated; lokaal typecheck/unit groen, volledige run in Fase 2.8/CI).
+- Commit: `feat(api): add companion player state endpoint` (incl. scope-enforcement per plan-atomiciteit; web-preset volgt in Fase 2.7-slice).

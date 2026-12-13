@@ -9,6 +9,7 @@ import {
   createCompanionToken,
   getCompanionBazaarContext,
   getCompanionItemContexts,
+  getCompanionPlayerState,
   getCompanionTradeContext,
   listCompanionTokens,
   resolveCompanionToken,
@@ -427,7 +428,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
         method: "POST",
         url: "/api/companion/tokens",
         headers,
-        payload: JSON.stringify({ scopes: ["player:read"] }),
+        payload: JSON.stringify({ scopes: ["admin:all"] }),
       });
       expect(badScope.statusCode).toBe(400);
       const emptyScopes = await app.inject({
@@ -441,6 +442,69 @@ suite("companion HTTP surface (token-only context, session token management)", (
       // Omitted scopes keep the legacy default (both scopes) — existing clients unaffected.
       const legacy = await createCompanionToken(userA, { label: "legacy default" });
       expect(legacy.scopes).toEqual(["context:read", "watchlist:write"]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("player/state (2.15.1): player:read gates access; no-key profiles degrade per section, never 500", async () => {
+    const app = await buildServer();
+    try {
+      const headersFor = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+      const payload = JSON.stringify({});
+
+      // Tokens without player:read (read-only and legacy-default) are refused.
+      const readOnly = await createCompanionToken(userA, { label: "hud-denied", scopes: ["context:read"] });
+      const denied = await app.inject({ method: "POST", url: "/api/companion/player/state", headers: headersFor(readOnly.token), payload });
+      expect(denied.statusCode).toBe(403);
+      expect(JSON.stringify(denied.json())).toContain("player:read");
+
+      const legacyDefault = await createCompanionToken(userA, { label: "hud-legacy" });
+      expect(legacyDefault.scopes).not.toContain("player:read");
+      const legacyDenied = await app.inject({
+        method: "POST",
+        url: "/api/companion/player/state",
+        headers: headersFor(legacyDefault.token),
+        payload,
+      });
+      expect(legacyDenied.statusCode).toBe(403);
+      // …while that same legacy token still works for the original context surface.
+      const legacyCtx = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: headersFor(legacyDefault.token),
+        payload: JSON.stringify({ itemIds: [STRONG] }),
+      });
+      expect(legacyCtx.statusCode).toBe(200);
+
+      // player:read token: userA has no Torn credential → every section
+      // degrades honestly (200 + unavailable/no_api_key), never fabricated.
+      const hud = await createCompanionToken(userA, { label: "hud-ok", scopes: ["context:read", "player:read"] });
+      const ok = await app.inject({ method: "POST", url: "/api/companion/player/state", headers: headersFor(hud.token), payload });
+      expect(ok.statusCode).toBe(200);
+      const body = ok.json();
+      expect(body.bars.state).toBe("unavailable");
+      expect(body.bars.data).toBeNull();
+      expect(body.bars.reason).toBe("no_api_key");
+      expect(body.cooldowns.state).toBe("unavailable");
+      expect(body.travel.state).toBe("unavailable");
+      expect(body.player.state).toBe("unavailable");
+      expect(body.upcoming).toEqual([]);
+      expect(typeof body.generatedAt).toBe("number");
+      expect(typeof body.serverTime).toBe("number");
+
+      // Session cookie alone never authenticates the token surface.
+      const withCookie = await app.inject({
+        method: "POST",
+        url: "/api/companion/player/state",
+        headers: { cookie: cookieA, "content-type": "application/json" },
+        payload,
+      });
+      expect(withCookie.statusCode).toBe(403);
+
+      // Service-level: same degradation without HTTP.
+      const direct = await getCompanionPlayerState(userA);
+      expect(direct.bars.state).toBe("unavailable");
     } finally {
       await app.close();
     }

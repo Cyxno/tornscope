@@ -79,6 +79,7 @@ import {
   getCompanionItemContexts,
   getCompanionTradeContext,
   getCompanionBazaarContext,
+  getCompanionPlayerState,
   addCompanionWatchlistItem,
   type ResolvedCompanionToken,
 } from "./services/companion.js";
@@ -87,6 +88,7 @@ import {
   CompanionItemContextRequestSchema,
   CompanionTradeContextRequestSchema,
   CompanionBazaarContextRequestSchema,
+  CompanionPlayerStateRequestSchema,
   CompanionWatchlistAddRequestSchema,
 } from "@tornscope/shared";
 import {
@@ -177,7 +179,11 @@ function currentUser(req: FastifyRequest): SessionUser {
  * MANAGEMENT (`/api/companion/tokens*`) stays on the session path below.
  */
 function isCompanionTokenPath(url: string): boolean {
-  return url.startsWith("/api/companion/context") || url === "/api/companion/watchlist";
+  return (
+    url.startsWith("/api/companion/context") ||
+    url.startsWith("/api/companion/player") ||
+    url === "/api/companion/watchlist"
+  );
 }
 
 function currentCompanion(req: FastifyRequest): ResolvedCompanionToken {
@@ -911,6 +917,13 @@ export function registerRoutes(app: FastifyInstance): void {
     const body = CompanionBazaarContextRequestSchema.safeParse(req.body);
     if (!body.success) throw errors.validation(body.error.flatten());
     return getCompanionBazaarContext(currentUser(req).id, body.data.stock);
+  });
+
+  app.post("/api/companion/player/state", async (req) => {
+    assertCompanionScope(currentCompanion(req), "player:read");
+    const body = CompanionPlayerStateRequestSchema.safeParse(req.body ?? {});
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return getCompanionPlayerState(currentUser(req).id);
   });
 
   app.post("/api/companion/watchlist", async (req) => {
