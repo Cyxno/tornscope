@@ -334,4 +334,93 @@ Tampermonkey/Violentmonkey/Greasemonkey-installatie is uitgevoerd.
 
 ---
 
-*Einde Fase 1.5. STOP — geen push, PR, merge, tag, release, GHCR of deployment zonder afzonderlijke expliciete toestemming.*
+## 11. Fase 1.6 — Remote Reconciliation & CI Readiness (13 december 2026)
+
+Uitsluitend verificatie via de geauthenticeerde Unraid-omgeving (SSH-host `Homelab`); geen
+push/PR/merge/rebase/bump. Productiecontainers op Unraid zijn niet aangeraakt (alleen lezende
+`docker ps`-inspectie).
+
+### 11.1 GitHub-authenticatie — afwijkende bevinding t.o.v. de opdrachtpremis
+
+- **`gh` is op Unraid níét geïnstalleerd** (geen binary in PATH; zoekactie in `/usr`, `/opt`,
+  `/home`, `/root`, `/mnt/user` tot diepte 6 leverde niets op). `gh auth status` was daardoor
+  niet uitvoerbaar. De veronderstelling "gh beschikbaar" klopt dus niet voor de huidige staat.
+- **SSH-authenticatie naar GitHub werkt wel:** vanaf Unraid (`homeserver`, root) authenticeert
+  `/root/.ssh/config` Host `github.com` met key `gh_arr_health_dashboard` als account **Cyxno**
+  ("Hi Cyxno! You've successfully authenticated"). Alle git-feiten hieronder komen uit
+  `git ls-remote` over deze SSH-verbinding; PR-/CI-/releasefeiten uit de (publieke,
+  unauthenticated) GitHub REST API — uitsluitend-lezen, geen secrets getoond of gebruikt.
+- Eerdere faalpogingen vanaf de lokale container (permission denied) kwamen door het ontbreken
+  van die key/config in díe omgeving, niet door een accountprobleem.
+
+### 11.2 Remote Git-status (gemeten 2026-12-13)
+
+| Ref | SHA |
+|---|---|
+| Remote `HEAD` / `refs/heads/main` | `06dd1ef6c3e18b05f4ee76502e79992abdf55b08` |
+| Lokaal `main` / `origin/main` (remote-tracking) | `06dd1ef6c3e18b05f4ee76502e79992abdf55b08` |
+| Feature-branch HEAD (lokaal, vóór deze rapportage-commit) | `e4c0bd50d095c17fcebfc9a584fb3dfc081fc8d5` |
+| Merge-base feature ↔ remote `main` | `06dd1ef6c3e18b05f4ee76502e79992abdf55b08` |
+| Tag `v2.14.3` (annotated, remote-only) | `ad2bbaf49b72f19f03613414a3b56950870ca20d` → commit `06dd1ef…` |
+
+- **`main` is niet verschoven:** remote `main` is byte-identiek aan de basis `06dd1ef`.
+  `06dd1ef` blijft dus de juiste basis; er zijn geen onbekende commits op `main`.
+- **Feature-branch bestaat remote nog niet** (geen `feat/companion-2.15.0-foundation` in
+  `ls-remote --heads`) — er is nooit gepusht, conform de grenzen.
+- Remote branches (15): `main`, `develop` (`fd025c31…`, aantoonbaar ancestor van `main`,
+  151 commits achter — stale, geen reconciliatie-impact), `docs/2.14.3-release-notes-final`
+  en diverse reeds-gemergde feature-branches die nog remote staan.
+- **Tags:** remote 50 tagnamen vs lokaal 49 — het enige verschil is **`v2.14.3`**, remote-only
+  (wijst naar `06dd1ef`). Lokaal ophalen bij de eerstvolgende fetch/push; inhoudelijk geen verrassing.
+- **Releases:** `v2.14.3` is gepubliceerd (2026-12-12, niet-draft); laatste 5 releases gecontroleerd.
+- **PR's:** 8 in totaal (#1–#8), allen gesloten/gemerged; **geen open PR's** en geen PR voor
+  deze feature (branch is nooit gepusht).
+
+### 11.3 CI-readiness (read-only, remote `main` @ `06dd1ef`)
+
+- **Workflow aanwezig:** `.github/workflows/ci.yml` op remote `main` bevat twee jobs:
+  `verify` (Postgres 16- + Redis 7-services, migraties, demo-seed, lint, typecheck,
+  svelte-check, route-integrity, `pnpm test` mét expliciete "DB-suites actually ran"-assert,
+  productiebuild, compose-config-validatie) en `docker` (compose-build van alle images +
+  smoke-test met productie-non-interferentiebewijs).
+- **DB-gated tests worden daadwerkelijk uitgevoerd** in CI (services + guard-stap); de laatste
+  CI-run op `main@06dd1ef` (2026-12-12T21:25Z) is `completed / success` — dus mét groene
+  verify- én docker-job. Lokale disposable pariteit uit Fase 1.5 (2687/2687) sluit hierop aan.
+- **Companion-specifieke stappen** (bundle-check, Playwright-browserharness, docker-smoke-probe
+  op het userscript-endpoint) bestaan alleen in de `ci.yml` van déze feature-branch. Hun eerste
+  echte CI-uitvoering kan pas na push van de branch plaatsvinden; er wordt hier **geen**
+  CI-resultaat voor de feature-branch geclaimd.
+- **Recente mislukte runs:** "Publish GitHub Release" faalde twee keer op eerdere SHA's en één
+  keer op `06dd1ef` (21:25Z), daarna succesvol op dezelfde SHA (23:40Z) — release-flow-retries,
+  geen CI-failures. Alle geobserveerde CI-runs zijn `success`.
+- **Secrets/permissions:** de workflows refereren uitsluitend aan de ingebouwde
+  `secrets.GITHUB_TOKEN` (3× in publish-workflows; geen custom secrets in beeld). Een inventaris
+  van repo-secret-namen vereist admin-authenticatie (`gh` ontbreekt) en is hier niet
+  geverifieerd; de geslaagde publish-runs bewijzen dat de tokenrechten in de praktijk werken.
+
+### 11.4 Handmatige managercheck — voorbereiding
+
+`docs/COMPANION-LIVE-TEST.md` heeft een compacte Fase-1.6-procedure gekregen (13 stappen,
+menselijke browseracties gemarkeerd 👤): installatie via de instance-URL, versiecontrole in de
+manager, pairing, live market/bazaar/trade, watchlist-klik, persistentie na reload, token-/
+http-foutpaden, consolecontrole en een gecontroleerde update-test met een wegwerp-versiebump
+op een dev-instance (nooit productie). Klasse-indeling blijft zoals in §10.5: fixture-bewijs ≠
+managerbewijs; de updatecheck is volledig onbewezen tot een mens dit uitvoert.
+
+### 11.5 Oordeel
+
+## **SAFE**
+
+De feature-branch is gebaseerd op de actuele remote `main` (`06dd1ef` = remote HEAD, merge-base
+identiek). Er is geen reconciliatie nodig; er kan geen conflict uit `main`-beweging ontstaan
+omdat `main` niet is bewogen. Kanttekeningen (geen blokkades voor de git-basis): (1) `gh`
+ontbreekt op Unraid — verificatie liep via SSH-git + publieke API; (2) de remote-only tag
+`v2.14.3` ontbreekt lokaal; (3) CI-bewijs voor díéze branch bestaat pas na push.
+
+**Aanbevolen volgende stap:** na expliciete toestemming de branch pushen (of PR openen), waarmee
+CI (incl. browserharness + docker-smoke-probe) alsnog het ontbrekende bewijs levert; parallel de
+handmatige managerchecklist uitvoeren. Rebase/cherry-pick is niet nodig.
+
+---
+
+*Einde Fase 1.6. STOP — geen push, PR, merge, tag, release, GHCR of deployment zonder afzonderlijke expliciete toestemming.*

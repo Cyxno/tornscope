@@ -14,6 +14,44 @@ it when done (Settings → TornScope Companion → Revoke). Your Torn API
 key is never entered into the userscript — pairing uses only the
 `tsc_…` token TornScope issues.
 
+## Compact procedure (Fase 1.6) — 👤 = human browser action required
+
+Fixture tests in CI cannot prove real manager behavior; every step
+below needs a person in a real browser. Do not substitute mocks.
+
+1. 👤 Install Tampermonkey, Violentmonkey or Greasemonkey 4 in a
+   throwaway browser profile.
+2. 👤 On a **dev/test instance** (never production), open
+   `https://<instance>/companion/tornscope-companion.user.js` and
+   install via the manager dialog. Note the offered `@version`.
+3. 👤 In the manager dashboard confirm the script name + version match
+   the instance's offered version (Settings → TornScope Companion).
+4. 👤 Pair with a temporary token (Settings → TornScope Companion;
+   instance URL over HTTPS) and click Test connection.
+5. 👤 Open live `imarket.php`: panel mounts, item detected, score only
+   when gates pass (detailed checks below).
+6. 👤 Open your live `bazaar.php`: quantities correct; a price-editor
+   input is never read as quantity; unknown cost shows `unknown`.
+7. 👤 Open a live `trade.php` you are part of (view only): sided or
+   explicitly unlabelled receipt; never act on the trade.
+8. 👤 Click "+ Add to TornScope watchlist" once; verify in TornScope;
+   verify the Watchlist chip replaces the button.
+9. 👤 Collapse the panel, reload the Torn page: still collapsed.
+   Change panel position in ⚙, reload: position persisted.
+10. 👤 Forced token errors: revoke the token (panel stops within one
+    reload); try an `http://` instance URL in ⚙ (rejected unless the
+    override is ticked, and warned when ticked); paste a wrong token.
+11. 👤 DevTools console on a market page: no token text, no Companion
+    errors.
+12. 👤 **Update test:** on the dev instance only, build a throwaway
+    bundle with `@version` bumped (e.g. +0.0.1) in the Companion
+    manifest — never on a production instance — and serve it from the
+    same instance path after backing up the previous bundle. Trigger
+    the manager's update check: the new version must be offered from
+    this instance's origin; install it and re-run step 5. Restore.
+13. 👤 Revoke the temporary token; note ✅/❌ per detailed section
+    below (screenshots for every ❌).
+
 ## Setup (once)
 
 1. Install the script from your instance:
