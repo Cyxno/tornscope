@@ -3,6 +3,7 @@ import type { CatalogEntry } from "@tornscope/database";
 import {
   PRICE_SNAPSHOT_QUALITY_OBSERVED,
   PRICE_SNAPSHOT_SOURCE,
+  parseCatalogMarketPrice,
   recordCatalogPriceSnapshots,
   selectPriceSnapshotRows,
   utcDayStart,
@@ -155,5 +156,32 @@ describe("recordCatalogPriceSnapshots", () => {
     const result = await recordCatalogPriceSnapshots(db, [], AT);
     expect(result).toEqual({ inserted: 0, skippedAlreadyObservedToday: 0, skippedNoPositivePrice: 0 });
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("parseCatalogMarketPrice (2.15.2 writer integrity)", () => {
+  it("accepts positive integers within safe range", () => {
+    expect(parseCatalogMarketPrice(1)).toBe(1n);
+    expect(parseCatalogMarketPrice(850_000)).toBe(850_000n);
+    expect(parseCatalogMarketPrice(Number.MAX_SAFE_INTEGER)).toBe(BigInt(Number.MAX_SAFE_INTEGER));
+  });
+
+  it("rejects zero and negatives as no-usable-price", () => {
+    expect(parseCatalogMarketPrice(0)).toBeNull();
+    expect(parseCatalogMarketPrice(-5)).toBeNull();
+  });
+
+  it("rejects fractional, non-finite and oversized values without rounding", () => {
+    expect(parseCatalogMarketPrice(12.5)).toBeNull();
+    expect(parseCatalogMarketPrice(Number.NaN)).toBeNull();
+    expect(parseCatalogMarketPrice(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(parseCatalogMarketPrice(Number.MAX_SAFE_INTEGER + 2)).toBeNull();
+  });
+
+  it("rejects missing and non-number input", () => {
+    expect(parseCatalogMarketPrice(null)).toBeNull();
+    expect(parseCatalogMarketPrice(undefined)).toBeNull();
+    expect(parseCatalogMarketPrice("1000")).toBeNull();
+    expect(parseCatalogMarketPrice({})).toBeNull();
   });
 });

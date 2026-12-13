@@ -28,6 +28,16 @@ suite("catalog price integrity", () => {
     expect(row?.marketPrice).toBe(850_000n);
   });
 
+  it("2.15.2: a zero or negative source price never wipes a stored market price", async () => {
+    await upsertCatalogEntries(db, [{ itemId: TEST_ITEM, name: "Valuation Test Item", type: "Other", marketPrice: BigInt(850_000) }]);
+    await upsertCatalogEntries(db, [{ itemId: TEST_ITEM, name: "Valuation Test Item", type: "Other", marketPrice: 0n }]);
+    let row = await db.tornItemCatalog.findUnique({ where: { itemId: TEST_ITEM } });
+    expect(row?.marketPrice).toBe(850_000n);
+    await upsertCatalogEntries(db, [{ itemId: TEST_ITEM, name: "Valuation Test Item", type: "Other", marketPrice: -5n }]);
+    row = await db.tornItemCatalog.findUnique({ where: { itemId: TEST_ITEM } });
+    expect(row?.marketPrice).toBe(850_000n);
+  });
+
   it("a fresh source price replaces the stored one and bumps freshness", async () => {
     const before = await db.tornItemCatalog.findUnique({ where: { itemId: TEST_ITEM } });
     await new Promise((r) => setTimeout(r, 20));

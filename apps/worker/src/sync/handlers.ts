@@ -46,7 +46,7 @@ import {
 } from "@tornscope/database";
 import { parseArmoryNews } from "@tornscope/database";
 import { isCategoryDue, nextCategorySchedule, SCHEDULE_THRESHOLDS } from "./schedule.js";
-import { recordCatalogPriceSnapshots } from "./priceSnapshots.js";
+import { parseCatalogMarketPrice, recordCatalogPriceSnapshots } from "./priceSnapshots.js";
 import { getWorkerContext } from "../context.js";
 import { logger } from "../env.js";
 
@@ -128,7 +128,9 @@ export const syncTornCatalog: SyncHandler = async ({ torn }) => {
     itemId: item.id,
     name: item.name,
     type: item.type,
-    marketPrice: item.value?.market_price !== undefined ? BigInt(item.value.market_price) : null,
+    // 2.15.2: guarded conversion — 0/malformed/fractional readings become
+    // null (preserve stored price) instead of wiping it or throwing.
+    marketPrice: parseCatalogMarketPrice(item.value?.market_price),
   }));
   await upsertCatalogEntries(ctx.db, entries);
   records += catalog.length;
