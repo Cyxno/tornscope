@@ -487,3 +487,60 @@ pushen ervan is pas nodig zodra de PR geopend wordt, zodat de PR de definitieve 
 
 *Addendum Fase 1.7 (eerste publicatie): branch gepusht als `23eac712…`; CI bewust niet gestart
 (push-trigger dekt deze branch niet) — PR openen vereist afzonderlijke toestemming. STOP.*
+
+## 13. Fase 1.7B — Pull Request & CI Validation (13 december 2026)
+
+### PR
+
+- **PR:** [#9](https://github.com/Cyxno/tornscope/pull/9) —
+  `feat(companion): Companion Foundation 2.15.0 — modular Core, GM adapter, instance update endpoint, Settings tab`
+- **Base/head:** `main` @ `06dd1ef6c3e18b05f4ee76502e79992abdf55b08` ←
+  `feat/companion-2.15.0-foundation` @ `87d92b9361562ce7104b3cdc162348a2bbea062b`
+  (13 commits, mergeable: clean). Aangemaakt via geauthenticeerde `gh` op GamePC
+  (Unraid heeft geen `gh`, zie §11.1); de ontbrekende rapportagecommit `a541af4` is vooraf
+  gepusht. **Niet gemerged.**
+
+### CI-resultaten (GitHub Actions, workflow `CI`)
+
+| Run | SHA | verify | docker | Opmerking |
+|---|---|---|---|---|
+| `49124025580` attempt 1 | `a541af4` | ✅ PASS | ❌ FAIL | Smoke-probe: eigen grep-bug (zie fixes) |
+| `49125055139` attempt 1 | `87d92b9` | ❌ FAIL | ⏭️ SKIPPED | 1 flake in `walk-resume.test.ts` (49≠50) |
+| `49125055139` attempt 2 (`rerun --failed`) | `87d92b9` | ✅ PASS | ✅ PASS | Definitief groen |
+
+Verify-job (groen in run 1 én rerun): lint, typecheck, svelte-check, route-integrity,
+volledige testsuite mét PostgreSQL/Redis-services (incl. "DB-backed suites actually ran"-assert),
+productiebuild, Companion bundle-check, **Playwright browserharness**, compose-config.
+Docker-job (groen in rerun): productie-images gebouwd (api/worker/web) en smoke-test volledig
+groen — inclusief de nieuwe endpoint-probe op `/companion/tornscope-companion.user.js`
+(status 200, JavaScript-content-type, update-channelheader, `@version` == manifest) en de
+bestaan-de productie-non-interferentiechecks.
+
+### Fixes
+
+1. **`87d92b9` — smoke-probe grep (codeprobleem in eigen CI-script, 1 regel):** het
+   `@version`-patroon `[[:space:]]` matchte exact één spatie terwijl de userscript-banner
+   meerdere spaties gebruikt; daardoor faalde alleen de nieuwe Companion-probe in de
+   docker-job. Gefixt naar `-E` met `[[:space:]]+…[[:space:]]*`, lokaal end-to-end
+   gereproduceerd en geverifieerd (compose-default `ORIGIN`-condities) vóór push.
+2. **Geen codefix voor de walk-resume-flake:** `apps/worker/tests/walk-resume.test.ts` en de
+   worker-synccode worden door deze branch niet aangeraakt (`git diff` leeg); dezelfde suite
+   was groen in run `49124025580` (verify) en in de lokale disposable volledige run
+   (§10.3, 2687/2687). Classificatie: timing-gevoelige bestaande test onder CI-load
+   (overblijvende telling 49/50 in een walk met een 119 s durende C2-voorloper). Geadresseerd
+   via `gh run rerun --failed` → attempt 2 volledig groen. Als de flake terugkeert hoort hij
+   in een aparte hardening-issue thuis, niet in deze PR.
+
+### Resterende blokkades & readiness-oordeel
+
+- **CI: groen voor de definitieve code-SHA `87d92b9`** (verify + docker, na één rerun).
+  Deze §13-commit is docs-only en triggert een laatste rerun op de PR; codepaden zijn ongewijzigd.
+- **Nog open vóór release:** handmatige managerchecklist met echte Tampermonkey/Violentmonkey/
+  Greasemonkey (install + updatecheck + live Torn-markup, §10.5/§11.4), versie-bump naar 2.15.0
+  met changelog/release-notes, en de merge-beslissing zelf (expliciete toestemming vereist).
+- **Oordeel:** PR #9 is CI-green en mergeable; release-readiness vereist nog de managercheck +
+  versie-bump. **Niet gemerged.**
+
+---
+
+*Einde Fase 1.7B. STOP — geen merge, tag, release of deployment zonder afzonderlijke expliciete toestemming.*
