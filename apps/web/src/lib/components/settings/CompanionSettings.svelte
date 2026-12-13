@@ -1,17 +1,19 @@
 <script lang="ts">
-  import type { CompanionTokenCreatedView, CompanionTokenView } from "@tornscope/shared";
+  import type { CompanionScope, CompanionTokenCreatedView, CompanionTokenView } from "@tornscope/shared";
   import { onMount } from "svelte";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
 
   /**
-   * Trading Companion pairing management (2.14.3). Tokens are shown in
-   * plaintext exactly once at creation; afterwards only metadata exists
-   * server-side. Revocation is immediate and kills the userscript's
-   * access without touching the Torn API key or browser sessions.
+   * TornScope Companion settings (2.15.0 dedicated tab). Pairing tokens
+   * are shown in plaintext exactly once at creation; afterwards only
+   * metadata exists server-side. Revocation is immediate and kills the
+   * userscript's access without touching the Torn API key or browser
+   * sessions. Browser install state cannot be detected from here — see
+   * the explicit note below.
    */
 
-  const INSTALL_URL = "/companion/tornscope-companion.user.js";
+  const INSTALL_PATH = "/companion/tornscope-companion.user.js";
 
   let tokens = $state<CompanionTokenView[]>([]);
   let loading = $state(true);
@@ -19,10 +21,33 @@
   let error = $state<string | null>(null);
   let label = $state("");
   let expiresDays = $state("");
+  let scopeChoice = $state<"readonly" | "current">("current");
   let creating = $state(false);
   let fresh = $state<CompanionTokenCreatedView | null>(null);
   let copied = $state(false);
   let confirmRevokeId = $state<string | null>(null);
+
+  // What this instance actually offers at the install/update URL right
+  // now (fetched, not assumed): version from the metadata banner, and
+  // whether the instance-specific update channel is configured.
+  let offeredVersion = $state<string | null>(null);
+  let updateChannel = $state<"instance" | "unconfigured" | "unknown">("unknown");
+  const instanceOrigin = $derived(typeof window !== "undefined" ? window.location.origin : "");
+  const installUrl = $derived(`${instanceOrigin}${INSTALL_PATH}`);
+  const insecureInstance = $derived(typeof window !== "undefined" && window.location.protocol === "http:");
+
+  async function loadOfferedUserscript(): Promise<void> {
+    try {
+      const res = await fetch(INSTALL_PATH, { headers: { accept: "application/javascript" } });
+      updateChannel = res.headers.get("x-tornscope-update-channel") === "instance" ? "instance" : "unconfigured";
+      const text = await res.text();
+      const m = text.match(/^\/\/\s*@version\s+(\S+)/m);
+      offeredVersion = m?.[1] ?? null;
+    } catch {
+      offeredVersion = null;
+      updateChannel = "unknown";
+    }
+  }
 
   async function load(): Promise<void> {
     try {
@@ -40,16 +65,21 @@
     }
   }
 
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    void loadOfferedUserscript();
+  });
 
   async function create(): Promise<void> {
     creating = true;
     error = null;
     copied = false;
     try {
+      const scopes: CompanionScope[] = scopeChoice === "readonly" ? ["context:read"] : ["context:read", "watchlist:write"];
       fresh = await endpoints.createCompanionToken(
         label.trim() ? label.trim() : undefined,
-        expiresDays ? Number(expiresDays) : undefined
+        expiresDays ? Number(expiresDays) : undefined,
+        scopes
       );
       label = "";
       await load();
@@ -80,25 +110,87 @@
       copied = false;
     }
   }
+
+  function expiryLabel(tok: CompanionTokenView): string {
+    if (tok.expiresAt === null) return "never expires";
+    const at = new Date(tok.expiresAt * 1000);
+    const expired = tok.expiresAt * 1000 <= Date.now();
+    return expired ? `expired ${formatRelative(tok.expiresAt)}` : `expires ${at.toLocaleDateString()}`;
+  }
 </script>
 
-<section aria-labelledby="companion-heading" class="border-t border-border px-5 py-5 sm:px-6 sm:py-6">
-  <h2 id="companion-heading" class="kicker text-accent">Trading Companion</h2>
+<section aria-labelledby="companion-heading">
+  <h2 id="companion-heading" class="kicker text-accent">TornScope Companion</h2>
   <p class="mt-2 max-w-2xl text-[13px] leading-relaxed text-fg-muted">
     The Companion is a read-only userscript overlay on Torn.com (Item Market, Bazaar, Trade). It shows your
     TornScope reference prices, scores and price targets in context — it never sends, accepts or changes trades,
-    and it never sees your Torn API key. Pair it with a token below: the token grants read access plus
-    watchlist-add only, and can be revoked here at any time.
+    and it never sees your Torn API key. Pair it with a token below; tokens grant only the scopes you choose here,
+    and can be revoked at any time.
   </p>
+
+  {#if insecureInstance}
+    <div class="mt-3 max-w-2xl rounded-tile border border-warning/30 bg-warning/5 p-4 text-[13px] leading-relaxed text-fg-muted" role="alert">
+      <span class="font-semibold text-warning">This instance is served over unencrypted HTTP.</span>
+      Pairing tokens authenticate to this origin — anyone on the network path can read them in transit.
+      Put TornScope behind HTTPS before pairing, or use the Companion's explicit insecure-HTTP override only on networks you fully trust.
+    </div>
+  {/if}
+
+  <!-- Status -->
+  <div class="mt-4 max-w-2xl rounded-tile border border-border bg-bg-raise p-4 text-[13px] leading-relaxed text-fg-muted">
+    <p>
+      <span class="font-medium text-fg">Instance status:</span>
+      {#if disabled}
+        disabled (<span class="font-mono">COMPANION_ENABLED=false</span>)
+      {:else if loading}
+        loading…
+      {:else}
+        enabled
+      {/if}
+    </p>
+    <p class="mt-1">
+      <span class="font-medium text-fg">Userscript offered at this instance:</span>
+      {offeredVersion ? `version ${offeredVersion}` : "not reachable right now"}
+      · update channel:
+      {#if updateChannel === "instance"}
+        instance-specific (absolute update/download URLs baked into this instance's install)
+      {:else if updateChannel === "unconfigured"}
+        <span class="text-warning">not configured on this instance</span> — installs work, but automatic updates will not until the operator sets a canonical
+        <span class="font-mono">ORIGIN</span>/<span class="font-mono">APP_BASE_URL</span>
+      {:else}
+        unknown
+      {/if}
+    </p>
+    <p class="mt-1 text-fg-faint">
+      TornScope Settings cannot reliably detect whether (or which version of) the Companion is installed in your
+      browser — script managers do not report installation back to websites. Check the manager's own dashboard for
+      install/update state.
+    </p>
+  </div>
 
   {#if disabled}
     <p class="mt-3 rounded-tile border border-border bg-bg-raise p-4 text-[13px] text-fg-muted">
-      The Trading Companion is disabled on this instance (<span class="font-mono">COMPANION_ENABLED=false</span>).
+      The TornScope Companion is disabled on this instance (<span class="font-mono">COMPANION_ENABLED=false</span>).
     </p>
   {:else if loading}
     <p class="mt-3 text-[13px] text-fg-muted">Loading pairing tokens…</p>
   {:else}
-    <div class="mt-4 flex max-w-xl flex-wrap items-center gap-2.5">
+    <!-- Install -->
+    <div class="mt-5 max-w-2xl">
+      <h3 class="text-[13px] font-semibold text-fg">Install (once per browser)</h3>
+      <ol class="mt-1.5 list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-fg-muted">
+        <li>Install a userscript manager: <span class="font-medium text-fg">Tampermonkey</span>, <span class="font-medium text-fg">Violentmonkey</span>, or <span class="font-medium text-fg">Greasemonkey 4</span>.</li>
+        <li>Open the instance-specific install URL (it carries this instance's absolute update/download URLs):
+          <span class="mt-1 block break-all font-mono text-xs">
+            <a class="text-accent underline" href={INSTALL_PATH} target="_blank" rel="noreferrer">{installUrl}</a>
+          </span>
+        </li>
+        <li>Confirm the install in your manager, then open any Torn.com market page and use the Companion's ⚙ settings to paste the TornScope URL and a pairing token from below.</li>
+      </ol>
+    </div>
+
+    <!-- Pairing / creation -->
+    <div class="mt-5 flex max-w-xl flex-wrap items-center gap-2.5">
       <input
         id="companion-label"
         type="text"
@@ -114,6 +206,10 @@
         <option value="90">Expires in 90 days</option>
         <option value="365">Expires in 365 days</option>
       </select>
+      <select bind:value={scopeChoice} class="input" aria-label="Token scopes">
+        <option value="readonly">Read-only (context:read)</option>
+        <option value="current">Current Companion (read + watchlist-add)</option>
+      </select>
       <button
         class="btn btn-primary"
         disabled={creating ||
@@ -123,11 +219,9 @@
         {creating ? "Creating…" : "Create pairing token"}
       </button>
     </div>
-    <p class="mt-2 text-xs text-fg-faint">
-      Install the userscript:
-      <a class="text-accent underline" href={INSTALL_URL} target="_blank" rel="noreferrer">tornscope-companion.user.js</a>
-      (needs Tampermonkey/Greasemonkey/Violentmonkey), then paste the token into its ⚙ settings together with this
-      instance's URL.
+    <p class="mt-2 max-w-xl text-xs leading-relaxed text-fg-faint">
+      Read-only tokens can display all Companion context but cannot add to your watchlist from Torn.com.
+      The full option matches the pre-2.15.0 default. Existing tokens keep their current rights unchanged.
     </p>
 
     {#if error}
@@ -143,8 +237,8 @@
           <button class="btn btn-sm" onclick={() => (fresh = null)}>Done</button>
         </div>
         <p class="mt-2 text-xs leading-relaxed text-fg-muted">
-          Paste it into the Companion's settings on Torn.com. If you lose it, revoke this token and create a new one —
-          the plaintext cannot be recovered.
+          Paste it into the Companion's ⚙ settings on Torn.com together with this instance's URL ({instanceOrigin}).
+          If you lose it, revoke this token and create a new one — the plaintext cannot be recovered.
         </p>
       </div>
     {/if}
@@ -160,11 +254,14 @@
                 {tok.label ?? "Unlabelled token"}
                 {#if tok.revokedAt !== null}
                   <span class="ml-2 rounded-full border border-negative/40 px-2 py-0.5 text-[11px] text-negative">revoked</span>
+                {:else if tok.expiresAt !== null && tok.expiresAt * 1000 <= Date.now()}
+                  <span class="ml-2 rounded-full border border-warning/40 px-2 py-0.5 text-[11px] text-warning">expired</span>
                 {/if}
               </p>
               <p class="mt-0.5 text-xs text-fg-faint">
                 Created {formatRelative(tok.createdAt)}
                 · last used {tok.lastUsedAt === null ? "never" : formatRelative(tok.lastUsedAt)}
+                · {expiryLabel(tok)}
                 · scopes {tok.scopes.join(", ")}
               </p>
             </div>
@@ -182,5 +279,38 @@
         {/each}
       </ul>
     {/if}
+
+    <!-- Modules -->
+    <div class="mt-6 max-w-2xl">
+      <h3 class="text-[13px] font-semibold text-fg">Modules</h3>
+      <ul class="mt-1.5 space-y-1.5 text-[13px] leading-relaxed text-fg-muted">
+        <li>
+          <span class="font-medium text-fg">Market</span> — item/bazaar/trade context on Torn.com.
+          Needs <span class="font-mono text-xs">context:read</span>; the watchlist-add button also needs
+          <span class="font-mono text-xs">watchlist:write</span>. Available now; toggle it in the Companion's ⚙ settings.
+        </li>
+        <li class="text-fg-faint">
+          Player HUD, Travel Assistant, Faction Intelligence and Smart Notifications are planned for later
+          releases (future <span class="font-mono text-xs">player:read</span> / <span class="font-mono text-xs">faction:read</span> /
+          <span class="font-mono text-xs">notify:read</span> scopes) and cannot be granted yet — they are intentionally not issuable in this version.
+        </li>
+      </ul>
+      <p class="mt-2 text-xs leading-relaxed text-fg-faint">
+        Server-side notification preferences live under the Notifications tab; dashboard look-and-feel lives in the
+        Companion's own ⚙ settings. They are deliberately not duplicated here.
+      </p>
+    </div>
+
+    <!-- Troubleshooting -->
+    <details class="mt-5 max-w-2xl text-[13px] leading-relaxed text-fg-muted">
+      <summary class="cursor-pointer font-medium text-fg">Troubleshooting</summary>
+      <ul class="mt-2 list-disc space-y-1 pl-5">
+        <li><span class="font-medium text-fg">“Pairing token rejected”</span> — the token was revoked/expired, or belongs to a different TornScope instance. Revoke it here and create a fresh one for this instance.</li>
+        <li><span class="font-medium text-fg">Companion says “disabled on this instance”</span> — this instance runs with <span class="font-mono">COMPANION_ENABLED=false</span>; ask the operator to enable it.</li>
+        <li><span class="font-medium text-fg">No context on a market page</span> — the page layout may have changed; check the skipped-rows note in the panel, then hard-refresh. TornScope data (not Torn page figures) drives every number shown.</li>
+        <li><span class="font-medium text-fg">Updates are not arriving</span> — confirm the script was installed from this instance's install URL above (not a copied file), and that the update channel reports “instance-specific”.</li>
+        <li><span class="font-medium text-fg">Wrong instance URL</span> — the ⚙ settings in the panel must point at the TornScope origin where you created the token, over HTTPS (HTTP only with the explicit insecure override).</li>
+      </ul>
+    </details>
   {/if}
 </section>

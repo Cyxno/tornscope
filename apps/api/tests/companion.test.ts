@@ -385,4 +385,64 @@ suite("companion HTTP surface (token-only context, session token management)", (
       await app.close();
     }
   });
+
+  it("scope choice at creation (2.15.0): read-only token reads context but cannot write the watchlist; invalid scopes rejected", async () => {
+    const app = await buildServer();
+    try {
+      const boot = await app.inject({
+        method: "GET",
+        url: "/api/me",
+        headers: { "x-forwarded-for": `10.7.5.${(randomBytes(1)[0]! % 200) + 2}` },
+      });
+      const cookie = setCookieOf(boot)!;
+      const headers = { cookie, origin: "http://localhost:5173", host: "localhost:5173", "content-type": "application/json" };
+
+      const ro = await app.inject({
+        method: "POST",
+        url: "/api/companion/tokens",
+        headers,
+        payload: JSON.stringify({ label: "read only", scopes: ["context:read"] }),
+      });
+      expect(ro.statusCode).toBe(200);
+      expect(ro.json().scopes).toEqual(["context:read"]);
+
+      const read = await app.inject({
+        method: "POST",
+        url: "/api/companion/context/items",
+        headers: { authorization: `Bearer ${ro.json().token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ itemIds: [STRONG] }),
+      });
+      expect(read.statusCode).toBe(200);
+
+      const write = await app.inject({
+        method: "POST",
+        url: "/api/companion/watchlist",
+        headers: { authorization: `Bearer ${ro.json().token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ itemId: THIN }),
+      });
+      expect(write.statusCode).toBe(403);
+
+      // Unknown scope and empty scope list are validation errors, not silent defaults.
+      const badScope = await app.inject({
+        method: "POST",
+        url: "/api/companion/tokens",
+        headers,
+        payload: JSON.stringify({ scopes: ["player:read"] }),
+      });
+      expect(badScope.statusCode).toBe(400);
+      const emptyScopes = await app.inject({
+        method: "POST",
+        url: "/api/companion/tokens",
+        headers,
+        payload: JSON.stringify({ scopes: [] }),
+      });
+      expect(emptyScopes.statusCode).toBe(400);
+
+      // Omitted scopes keep the legacy default (both scopes) — existing clients unaffected.
+      const legacy = await createCompanionToken(userA, { label: "legacy default" });
+      expect(legacy.scopes).toEqual(["context:read", "watchlist:write"]);
+    } finally {
+      await app.close();
+    }
+  });
 });

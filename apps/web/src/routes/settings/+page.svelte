@@ -203,6 +203,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     { id: "appearance", label: "Appearance" },
     { id: "notifications", label: "Notifications" },
     { id: "api", label: "API & Data" },
+    { id: "companion", label: "TornScope Companion" },
     { id: "devices", label: "Devices" },
     { id: "advanced", label: "Advanced" },
   ] as const;
@@ -677,6 +678,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
       <li>• Disconnecting the key stops all Torn syncing; collected history is kept unless you delete it.</li>
       <li>• Deleting this TornScope profile removes that profile's stored data permanently.</li>
       <li>• Clearing this site's cookies detaches the browser from its profile; a valid API key for the same Torn account can link this browser to the existing profile again.</li>
+      <li>• <span class="text-fg">Companion pairing tokens</span> (Settings → TornScope Companion) are stored server-side only as SHA-256 hashes, are scoped and revocable, and never grant access to your Torn API key or browser session. Plaintext is shown once at creation.</li>
     </ul>
   </Panel>
 
@@ -687,7 +689,10 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     </p>
   </Panel>
 
-  <CompanionSettings />
+  <p class="max-w-2xl text-[13px] leading-relaxed text-fg-muted">
+    The browser Companion (install, pairing tokens and scopes) lives under
+    <button type="button" class="font-medium text-accent underline" onclick={() => switchTab("companion")}>Settings → TornScope Companion</button>.
+  </p>
 
   <!-- ── Danger zone: destructive account actions, clearly separated ── -->
   <section aria-labelledby="danger-zone" class="border-t-2 border-negative/50 bg-negative/5 px-5 py-5 sm:px-6 sm:py-6">
@@ -712,6 +717,8 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     </div>
   </section>
 
+  {:else if activeTab === "companion"}
+  <CompanionSettings />
   {/if}
 
   {#if activeTab === "advanced"}

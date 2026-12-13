@@ -78,8 +78,20 @@ function toTokenView(row: {
 
 export async function createCompanionToken(
   userId: string,
-  input: { label?: string; expiresInDays?: number }
+  input: { label?: string; expiresInDays?: number; scopes?: CompanionScope[] }
 ): Promise<CompanionTokenCreatedView> {
+  // Scope choice (2.15.0): omitted = legacy default (all scopes, so
+  // existing clients/tokens are unaffected). Provided = sanitized
+  // non-empty subset; the JSON column needs no migration for new scopes.
+  let grantedScopes: CompanionScope[];
+  if (input.scopes === undefined) {
+    grantedScopes = [...COMPANION_DEFAULT_SCOPES];
+  } else {
+    grantedScopes = [...new Set(sanitizeScopes(input.scopes))];
+    if (grantedScopes.length === 0) {
+      throw errors.validation("At least one valid Companion scope is required.");
+    }
+  }
   const db = getPrismaClient();
   // Defense in depth (the session route already blocks demo mutations):
   // the synthetic demo identity never holds Companion tokens.
@@ -101,7 +113,7 @@ export async function createCompanionToken(
       userId,
       label: input.label?.trim() ? input.label.trim() : null,
       tokenHash: hashToken(token),
-      scopes: [...COMPANION_DEFAULT_SCOPES],
+      scopes: grantedScopes,
       expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000) : null,
     },
   });

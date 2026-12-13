@@ -40,6 +40,14 @@ export const CompanionTokenCreateInputSchema = z
     label: z.string().trim().min(1).max(60).optional(),
     /** Optional lifetime in days (1–365); omitted = never expires (revoke to end it). */
     expiresInDays: z.number().int().min(1).max(365).optional(),
+    /**
+     * Granted scopes (2.15.0): a non-empty subset of COMPANION_SCOPES,
+     * e.g. ["context:read"] for a read-only token. Omitted = the legacy
+     * default (all scopes), so pre-2.15.0 clients keep working and
+     * existing tokens retain their current rights unchanged. Future
+     * scopes are added to COMPANION_SCOPES only when their feature ships.
+     */
+    scopes: z.array(z.enum(COMPANION_SCOPES)).min(1).max(COMPANION_SCOPES.length).optional(),
   })
   .strict();
 export type CompanionTokenCreateInput = z.infer<typeof CompanionTokenCreateInputSchema>;
