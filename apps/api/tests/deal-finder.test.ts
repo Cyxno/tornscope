@@ -254,7 +254,10 @@ suite("deal finder service", () => {
     const OVERFLOW2 = 980_008;
     const MAX = BigInt(Number.MAX_SAFE_INTEGER);
     const flat10: readonly (readonly [number, bigint])[] = Array.from({ length: 10 }, (_, i) => [9 - i, 1000n] as const);
-    const maxSeries: readonly (readonly [number, bigint])[] = Array.from({ length: 16 }, (_, i) => [29 - i * 2, MAX] as const);
+    const maxSeries: readonly (readonly [number, bigint])[] = [
+      [29, MAX], [27, MAX], [25, MAX], [23, MAX], [21, MAX], [19, MAX], [17, MAX], [15, MAX],
+      [13, MAX], [11, MAX], [9, MAX], [7, MAX], [5, MAX], [3, MAX], [1, MAX], [0, MAX],
+    ] as const;
     for (const [id, name, price] of [
       [PARTIAL, "Deal Partial", 600n],
       [OVERFLOW, "Deal Overflow", MAX],
@@ -273,6 +276,9 @@ suite("deal finder service", () => {
     expect(partialItem!.dataConfidence).toBe("partial");
     expect(partialItem!.opportunityScore).toBe(59); // coverage 10/30 → partial cap
 
+    const overflowAnalysis = await getItemAnalysis(userA, OVERFLOW);
+    expect(overflowAnalysis.gatesPassed).toBe(true);
+    expect(overflowAnalysis.theoreticalNetPct).toBeNull();
     const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete" });
     expect(completeOnly.items.map((i) => i.itemId)).not.toContain(PARTIAL);
     expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);

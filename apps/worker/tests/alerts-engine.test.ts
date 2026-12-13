@@ -944,7 +944,9 @@ suite("proactive alerts engine", () => {
       });
       const snapRows: Array<{ itemId: number; price: bigint; observedAt: Date; observedDay: Date; source: string; quality: string }> = [];
       for (let i = 0; i < COUNT; i++) {
-        for (const daysAgo of [6, 5, 4, 3, 2, 1, 0]) {
+        // 2.15.2: ≥15 distinct days so coverage is uncapped (score ≥ rule minScore 50);
+        // the cap under test here is the 200-item evaluator cap, not scoring.
+        for (const daysAgo of [29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3, 1, 0]) {
           const observedAt = new Date(now - daysAgo * DAY_MS);
           snapRows.push({
             itemId: BASE + i,

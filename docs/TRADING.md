@@ -3,9 +3,13 @@
 Status: 2.14.0 implemented on `feat/trading-2.14.0-foundation` (in production
 since 2026-12-12, merge `4ae0a30b`); 2.14.1 implemented on
 `feat/trading-2.14.1-market-intelligence` (base: `main` @ `4978399`).
-Scope guard: Deal Finder (2.14.2), the browser userscript (2.14.3) and Trading
-Intelligence (2.14.4) are explicitly *not* built here; the data model is shaped
-so each can land additively later. §7–8 document the 2.14.1 additions.
+Scope guard (historical, at time of writing §1–6): Deal Finder (2.14.2), the
+browser userscript (2.14.3) and Trading Intelligence (2.14.4) were explicitly
+*not* built in this foundation; the data model was shaped so each could land
+additively later. **All three have since shipped** — §9–10 document Deal
+Finder and the Trading Companion, and 2.15.2 P0 adds scoring-integrity fixes,
+writer-integrity guards and a Market Overview (see
+`docs/roadmap/2.15.2-P0-IMPLEMENTATION-REPORT.md`). §7–8 document the 2.14.1 additions.
 
 ## 1. Repository audit (summary)
 
