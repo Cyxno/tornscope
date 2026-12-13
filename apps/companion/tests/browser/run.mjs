@@ -1,0 +1,477 @@
+#!/usr/bin/env node
+/**
+ * Companion browser fixture harness (2.15.0 / F4).
+ *
+ * Runs the REAL built userscript bundle in a REAL Chromium against
+ * SIMULATED Torn.com pages served by a local fixture server, with the
+ * userscript-manager APIs stubbed in their two real shapes (legacy
+ * callback globals and modern Promise `GM.*`). This proves the bundle,
+ * the GM compatibility adapter, shadow-DOM mounting, SPA lifecycle and
+ * settings persistence in a browser.
+ *
+ * It does NOT prove real Tampermonkey/Violentmonkey/Greasemonkey
+ * integration or live Torn.com markup — those remain manual checks
+ * (docs/COMPANION-LIVE-TEST.md). No claim is made beyond fixtures.
+ *
+ * Prereqs: bundle built (`pnpm --filter @tornscope/companion build`).
+ * Browser: playwright-core's chromium (CI installs it with deps; local
+ * dev may point PLAYWRIGHT_CHROMIUM at any Chromium binary and needs
+ * its system libraries loadable, e.g. via LD_LIBRARY_PATH).
+ * Run: pnpm --filter @tornscope/companion test:browser
+ */
+import { createServer } from "node:http";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, "..", "..", "..", "..");
+const bundlePath = join(repoRoot, "apps", "web", "companion-dist", "tornscope-companion.user.js");
+if (!existsSync(bundlePath)) {
+  console.error(`FAIL bundle missing at ${bundlePath} — run: pnpm --filter @tornscope/companion build`);
+  process.exit(1);
+}
+const bundle = readFileSync(bundlePath, "utf8");
+
+/* ------------------------------------------------------------------ */
+/* Fixture TornScope API (same origin as the fixture pages)            */
+/* ------------------------------------------------------------------ */
+
+const control = { failNextItems: false };
+
+function itemContext(itemId) {
+  return {
+    itemId,
+    name: itemId === 206 ? "Xanax" : `Item ${itemId}`,
+    currentPrice: 950_000,
+    referencePrice: 1_000_000,
+    deviationPct: -5,
+    theoreticalNetPerUnit: 25_000,
+    theoreticalNetPct: 2.5,
+    points30d: 28,
+    lastObservedAt: Math.floor(Date.now() / 1000) - 3600,
+    opportunityScore: itemId === 206 ? 72 : null,
+    dataConfidence: "complete",
+    liquidityTier: "strong",
+    gateReasons: itemId === 206 ? [] : ["insufficient_observations"],
+    onWatchlist: false,
+    priceTargets: [],
+  };
+}
+
+function valuedLine(line) {
+  const ctx = itemContext(line.itemId);
+  return {
+    ...line,
+    name: ctx.name,
+    marketValue: 950_000 * line.quantity,
+    purchaseValue: 900_000 * line.quantity,
+    estimatedNetProceeds: 975_000 * line.quantity,
+    context: ctx,
+  };
+}
+
+function sideView(lines) {
+  const valued = lines.map(valuedLine);
+  const sum = (key) => valued.reduce((a, l) => a + (l[key] ?? 0), 0);
+  return {
+    lines: valued,
+    marketValueTotal: sum("marketValue"),
+    marketValueComplete: true,
+    purchaseValueTotal: sum("purchaseValue"),
+    purchaseValueComplete: true,
+    estimatedNetTotal: sum("estimatedNetProceeds"),
+    estimatedNetComplete: true,
+  };
+}
+
+async function handleApi(req, res, body) {
+  const json = (status, obj) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(obj));
+  };
+  if (!/^Bearer tsc_fixture/.test(req.headers.authorization ?? "")) {
+    return json(403, { error: "unauthorized" });
+  }
+  const parsed = JSON.parse(body || "{}");
+  const now = Math.floor(Date.now() / 1000);
+  if (req.url === "/api/companion/context/items") {
+    if (control.failNextItems) {
+      control.failNextItems = false;
+      return json(403, { error: "rejected once (fixture)" });
+    }
+    const ids = Array.isArray(parsed.itemIds) ? parsed.itemIds : [];
+    return json(200, { items: ids.map(itemContext), generatedAt: now });
+  }
+  if (req.url === "/api/companion/context/bazaar") {
+    const lines = (parsed.stock ?? []).map((l) => ({ ...valuedLine(l), knownCostBasis: 900_000 * l.quantity }));
+    const total = lines.reduce((a, l) => a + l.marketValue, 0);
+    return json(200, {
+      lines,
+      stockMarketValueTotal: total,
+      stockMarketValueComplete: true,
+      knownCostBasisTotal: lines.reduce((a, l) => a + l.knownCostBasis, 0),
+      knownCostBasisComplete: true,
+      estimatedNetTotal: lines.reduce((a, l) => a + l.estimatedNetProceeds, 0),
+      estimatedNetComplete: true,
+      feeBps: 0,
+      generatedAt: now,
+    });
+  }
+  if (req.url === "/api/companion/context/trade") {
+    return json(200, {
+      own: parsed.own ? sideView(parsed.own) : null,
+      counterparty: parsed.counterparty ? sideView(parsed.counterparty) : null,
+      unlabeled: parsed.unlabeled ? sideView(parsed.unlabeled) : null,
+      feeBps: 500,
+      generatedAt: now,
+    });
+  }
+  if (req.url === "/api/companion/watchlist") {
+    return json(200, { itemId: parsed.itemId, onWatchlist: true, reactivated: false });
+  }
+  return json(404, { error: "unknown fixture route" });
+}
+
+/* ------------------------------------------------------------------ */
+/* Fixture Torn pages                                                  */
+/* ------------------------------------------------------------------ */
+
+const ITEM_ROWS = `<tr><td><a href="imarket.php?item=206"><span class="name">Xanax</span></a></td><td>$950,000</td></tr>
+<tr><td><a href="imarket.php?item=207"><span class="name">Merits</span></a></td><td>$10</td></tr>`;
+
+function page(title, body, extraHeaders = {}) {
+  return {
+    headers: { "content-type": "text/html; charset=utf-8", ...extraHeaders },
+    body: `<!doctype html><html><head><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`,
+  };
+}
+
+const PAGES = {
+  "/imarket.php": () =>
+    page("Item Market", `<table>${ITEM_ROWS}</table>`),
+  "/bazaar.php": () =>
+    page(
+      "Bazaar",
+      `<table><tr><td><a href="bazaar.php?item=206"><span class="name">Xanax</span></a> 3 in stock</td></tr></table>`
+    ),
+  "/trade.php": () =>
+    page(
+      "Trade",
+      `<div><h3>Your items</h3><a href="trade.php?item=206">Xanax</a> x2</div>
+       <div><h3>Their items</h3><a href="trade.php?item=207">Merits</a> x1</div>`
+    ),
+  "/trade-unlabeled.php": () =>
+    page("Trade", `<div><a href="trade.php?item=206">Xanax</a> x2</div>`),
+  "/csp.php": () =>
+    page("CSP fixture", `<p>assistant ignores style-src for structure</p>`, {
+      // No unsafe-inline: panel styles may be blocked, structure must survive.
+      "content-security-policy": "default-src 'none'; style-src 'self'",
+    }),
+  "/index.php": () => page("Home", `<p>not a market page</p>`),
+};
+
+/* ------------------------------------------------------------------ */
+/* GM stubs (injected before the bundle runs)                          */
+/* ------------------------------------------------------------------ */
+
+function gmStubScript(kind, baseUrl) {
+  return `
+  (() => {
+    const storeKey = "__gmfixture_store__";
+    const load = () => { try { return JSON.parse(window.localStorage.getItem(storeKey) ?? "{}"); } catch { return {}; } };
+    const save = (s) => { try { window.localStorage.setItem(storeKey, JSON.stringify(s)); } catch {} };
+    const seed = () => JSON.stringify({
+      schemaVersion: 2,
+      apiBase: ${JSON.stringify(baseUrl)},
+      token: "tsc_fixturetoken",
+      theme: "graphite",
+      allowInsecureHttp: true,
+      modules: { market: true },
+      activeModule: "market",
+      collapsed: false,
+      panelPosition: "bottom-right"
+    });
+    let store = load();
+    if (!store["ts_companion_v2"]) { store["ts_companion_v2"] = seed(); save(store); }
+    const doFetch = async (details) => {
+      const r = await window.fetch(details.url, {
+        method: details.method ?? "GET",
+        headers: details.headers ?? {},
+        body: details.data ?? undefined,
+      });
+      return { status: r.status, responseText: await r.text() };
+    };
+    if (${JSON.stringify(kind)} === "legacy") {
+      window.GM_getValue = (k, dflt) => (k in store ? store[k] : dflt);
+      window.GM_setValue = (k, v) => { store[k] = v; save(store); };
+      window.GM_deleteValue = (k) => { delete store[k]; save(store); };
+      window.GM_registerMenuCommand = () => 1;
+      window.GM_xmlhttpRequest = (details) => {
+        doFetch(details).then(details.onload).catch((e) => details.onerror?.(e));
+      };
+    } else if (${JSON.stringify(kind)} === "modern") {
+      window.GM = {
+        getValue: async (k, dflt) => (k in store ? store[k] : dflt),
+        setValue: async (k, v) => { store[k] = v; save(store); },
+        deleteValue: async (k) => { delete store[k]; save(store); },
+        xmlHttpRequest: async (details) => doFetch(details),
+        registerMenuCommand: async () => 1,
+      };
+    }
+  })();
+  `;
+}
+
+/* ------------------------------------------------------------------ */
+/* Runner                                                              */
+/*                                                                     */
+/* The panel uses a CLOSED shadow root (deliberate: Torn page scripts  */
+/* must not read the token input). Playwright locators cannot pierce   */
+/* closed roots, so content assertions use CDP DOM.performSearch,     */
+/* which searches text/attribute content across shadow trees. Mount   */
+/* assertions use the light-DOM host element.                          */
+/* ------------------------------------------------------------------ */
+
+let passed = 0;
+let failed = 0;
+function check(name, cond, detail = "") {
+  if (cond) {
+    passed += 1;
+    console.log(`ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+async function cdpFor(ctx, page) {
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("DOM.enable");
+  return cdp;
+}
+
+async function searchText(cdp, query) {
+  const r = await cdp.send("DOM.performSearch", { query });
+  await cdp.send("DOM.discardSearchResults", { searchId: r.searchId }).catch(() => undefined);
+  return r.resultCount;
+}
+
+async function waitForText(cdp, text, timeoutMs = 9000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await searchText(cdp, text)) > 0) return true;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+/** Walk the CDP DOM tree (incl. shadow roots) collecting container nodeIds, then query inside each. */
+async function findSelectorNodeId(cdp, selector) {
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+  const queue = [root];
+  const seen = new Set();
+  const containers = [];
+  while (queue.length > 0) {
+    const node = queue.shift();
+    if (!node || seen.has(node.nodeId)) continue;
+    seen.add(node.nodeId);
+    containers.push(node.nodeId);
+    for (const child of node.children ?? []) queue.push(child);
+    for (const shadow of node.shadowRoots ?? []) queue.push(shadow);
+    for (const tmpl of node.templateContent?.children ?? []) queue.push(tmpl);
+  }
+  for (const id of containers) {
+    try {
+      const r = await cdp.send("DOM.querySelector", { nodeId: id, selector });
+      if (r.nodeId) return r.nodeId;
+    } catch { /* not a container */ }
+  }
+  return null;
+}
+
+async function classOfSelector(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return "";
+  const { attributes } = await cdp.send("DOM.getAttributes", { nodeId });
+  const idx = attributes.indexOf("class");
+  return idx >= 0 ? attributes[idx + 1] : "";
+}
+
+async function clickSelector(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return false;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId });
+  await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function() { this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }",
+  });
+  return true;
+}
+
+async function injectBundle(page) {
+  await page.addScriptTag({ content: bundle });
+  await page.waitForSelector("#ts-companion-host", { state: "attached", timeout: 9000 });
+}
+
+async function main() {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://fixture.local");
+    if (url.pathname.startsWith("/api/companion/")) {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      await handleApi(req, res, body);
+      return;
+    }
+    if (url.pathname === "/__control/fail-next-items") {
+      control.failNextItems = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const route = PAGES[url.pathname];
+    if (route) {
+      const { headers, body } = route();
+      res.writeHead(200, headers);
+      res.end(body);
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("fixture 404");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  console.log(`fixture server ${base}; bundle ${bundlePath}`);
+
+  const executablePath = process.env.PLAYWRIGHT_CHROMIUM || undefined;
+  const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
+  const newScenarioPage = async (kind) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    if (kind) await page.addInitScript(gmStubScript(kind, base));
+    const cdp = await cdpFor(ctx, page);
+    return { ctx, page, cdp };
+  };
+  try {
+    /* S1 — legacy GM globals on Item Market */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S1 legacy GM: panel mounts", (await searchText(cdp, "TornScope")) > 0);
+      check("S1 legacy GM: item card renders Xanax", await waitForText(cdp, "Xanax"));
+      check("S1 legacy GM: score chip renders", await waitForText(cdp, "Score 72"));
+      await ctx.close();
+    }
+
+    /* S2 — modern GM.* on Bazaar */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("modern");
+      await page.goto(`${base}/bazaar.php`);
+      await injectBundle(page);
+      check("S2 modern GM: bazaar section renders", await waitForText(cdp, "Your bazaar"));
+      check("S2 modern GM: bazaar totals render", await waitForText(cdp, "Stock market value"));
+      await ctx.close();
+    }
+
+    /* S3 — trade sides attribution + unlabeled fallback */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/trade.php`);
+      await injectBundle(page);
+      check("S3 trade: own side renders", await waitForText(cdp, "Your items"));
+      check("S3 trade: counterparty side renders", await waitForText(cdp, "Counterparty items"));
+      await page.goto(`${base}/trade-unlabeled.php`);
+      await injectBundle(page);
+      check("S3 trade: ambiguous structure stays unlabeled", await waitForText(cdp, "side not recognised"));
+      await ctx.close();
+    }
+
+    /* S4 — restrictive CSP: structure survives even if styles are blocked.
+       Real managers inject outside page CSP; CDP evaluation mirrors that
+       delivery path (inline addScriptTag would be blocked by the fixture
+       CSP itself, which proves nothing about the bundle). This also
+       exercises the delayed-<body> lifecycle path (document-start). */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/csp.php`);
+      await cdp.send("Runtime.evaluate", { expression: bundle });
+      await page.waitForSelector("#ts-companion-host", { state: "attached", timeout: 9000 });
+      check("S4 CSP: panel structure mounts under strict CSP", (await searchText(cdp, "TornScope")) > 0);
+      await ctx.close();
+    }
+
+    /* S5 — collapsed state persists across reload (settings v2) */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("modern");
+      await page.goto(`${base}/index.php`);
+      await injectBundle(page);
+      const before = await classOfSelector(cdp, ".ts-body");
+      check("S5 persistence: starts expanded", !before.includes("ts-hidden"), before);
+      check("S5 persistence: header click issued via CDP", await clickSelector(cdp, ".ts-head"));
+      const stored = await page.waitForFunction(() => {
+        try {
+          const store = JSON.parse(window.localStorage.getItem("__gmfixture_store__") ?? "{}");
+          return JSON.parse(store["ts_companion_v2"] ?? "{}").collapsed === true;
+        } catch { return false; }
+      }, null, { timeout: 6000 }).then(() => true).catch(() => false);
+      check("S5 persistence: collapse written to manager storage", stored);
+      await page.reload();
+      await injectBundle(page);
+      const after = await classOfSelector(cdp, ".ts-body");
+      check("S5 persistence: reload restores collapsed state", after.includes("ts-hidden"), after);
+      await ctx.close();
+    }
+
+    /* S6 — API failure shows error, then in-place retry recovers (F5) */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php`);
+      await page.evaluate(() => fetch("/__control/fail-next-items").catch(() => undefined));
+      await injectBundle(page);
+      check("S6 recovery: failed fetch shows typed error", await waitForText(cdp, "token rejected"));
+      await page.waitForTimeout(5_400); // failure backoff (bounded retry, F5)
+      await page.evaluate(() => document.body.appendChild(document.createElement("div")));
+      check("S6 recovery: retry after backoff renders items", await waitForText(cdp, "Xanax", 10000));
+      await ctx.close();
+    }
+
+    /* S7 — SPA pushState navigation re-dispatches without reload */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("modern");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S7 SPA: market renders first", await waitForText(cdp, "Xanax"));
+      await page.evaluate(() => {
+        document.body.innerHTML = `<h1>Bazaar</h1><table><tr><td><a href="bazaar.php?item=206"><span class="name">Xanax</span></a> 3 in stock</td></tr></table>`;
+        window.history.pushState({}, "", "/bazaar.php");
+      });
+      check("S7 SPA: pushState to bazaar re-renders bazaar", await waitForText(cdp, "Your bazaar"));
+      await ctx.close();
+    }
+
+    /* S8 — managerless page: panel mounts, pairing prompt, no crash */
+    {
+      const { ctx, page, cdp } = await newScenarioPage(null);
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S8 managerless: pairing prompt rendered", await waitForText(cdp, "Pair this Companion first"));
+      const h1 = await page.textContent("h1");
+      check("S8 managerless: Torn fixture page untouched", h1 === "Item Market", h1 ?? "");
+      await ctx.close();
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+    server.close();
+  }
+
+  console.log(`\nbrowser fixture harness: ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error("FAIL harness error:", err?.message ?? err);
+  process.exit(1);
+});
