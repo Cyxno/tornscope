@@ -100,6 +100,20 @@ function itemContext(itemId) {
     points30d: 28,
     lastObservedAt: Math.floor(Date.now() / 1000) - 3600,
     opportunityScore: itemId === 206 ? 72 : null,
+    scoreFactors: [
+      { key: "deviation", label: "Price below 30d median", points: 6, max: 30 },
+      { key: "margin", label: "Theoretical net margin", points: 3, max: 25 },
+      { key: "confidence", label: "Data confidence", points: 15, max: 15 },
+      { key: "freshness", label: "Observation freshness", points: 10, max: 10 },
+      { key: "liquidity", label: "Liquidity evidence", points: 10, max: 10 },
+      { key: "volatility", label: "Price stability", points: 10, max: 10 },
+    ],
+    signals: itemId === 206 ? ["sharp_7d_drop"] : [],
+    confidenceReasons: [],
+    min30d: 900_000,
+    max30d: 1_100_000,
+    average30d: 1_000_000,
+    volatilityCv30d: 0.05,
     dataConfidence: "complete",
     liquidityTier: "strong",
     gateReasons: itemId === 206 ? [] : ["insufficient_observations"],
@@ -703,6 +717,24 @@ async function main() {
         await page.waitForTimeout(200);
       }
       check("S12 visibility: immediate poll on return to visible", control.playerStateCalls > callsBefore, `calls=${control.playerStateCalls} before=${callsBefore}`);
+      await ctx.close();
+    }
+
+    /* S13 — 2.15.2 P0.4: item card renders factors/signals/range; trade line shows score suffix */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php#/item/206`);
+      await injectBundle(page);
+      check("S13 P0.4: score factors rendered", await waitForText(cdp, "Score factors"));
+      check("S13 P0.4: 30d range rendered", await waitForText(cdp, "30d range"));
+      check("S13 P0.4: sharp-drop signal rendered", await waitForText(cdp, "Sharp 7d drop"));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/trade.php`);
+      await injectBundle(page);
+      check("S13 P0.4: trade line shows score suffix", await waitForText(cdp, "(Score 72)"));
       await ctx.close();
     }
 
