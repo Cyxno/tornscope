@@ -5,7 +5,7 @@ import {
   extractItemIdFromParams,
   pageSignature,
   parsePage,
-} from "../src/parsers.js";
+} from "../src/parsers/parsers.js";
 import { FakeEl, h } from "./fake-dom.js";
 
 const LOC = { hash: "", search: "" };

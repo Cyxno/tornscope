@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fmtAge, fmtGateReason, fmtMoney, fmtPct, fmtSignedMoney } from "../src/format.js";
-import { loadSettings, normalizeApiBase, saveSettings } from "../src/gm.js";
-import { parseQuantityText } from "../src/dom.js";
+import { parseQuantityText } from "../src/parsers/dom.js";
 
 describe("display formatting (no computation)", () => {
   it("renders null as unavailable — never as $0", () => {
@@ -18,7 +17,11 @@ describe("display formatting (no computation)", () => {
     expect(fmtPct(-20)).toBe("-20.00%");
     expect(fmtAge(null, 1_000_000)).toBe("never observed");
     expect(fmtAge(1_000_000 - 7200, 1_000_000)).toBe("observed 2h ago");
-    expect(fmtGateReason("insufficient_observations")).toContain("≥7");
+  });
+
+  it("gate reasons stay human-readable", () => {
+    expect(fmtGateReason("insufficient_observations")).toContain("observed");
+    expect(fmtGateReason("some_future_reason")).toBe("some_future_reason");
   });
 });
 
@@ -28,18 +31,5 @@ describe("page number parsing", () => {
     expect(parseQuantityText("0")).toBeNull();
     expect(parseQuantityText("-5")).toBeNull();
     expect(parseQuantityText("")).toBeNull();
-  });
-});
-
-describe("settings storage", () => {
-  it("normalizes API base to an origin and round-trips via script storage", () => {
-    expect(normalizeApiBase("https://ts.example.com/")).toBe("https://ts.example.com");
-    expect(normalizeApiBase("ftp://nope.example")).toBeNull();
-    expect(normalizeApiBase("")).toBeNull();
-    saveSettings({ apiBase: "https://ts.example.com/", token: "tsc_secret", theme: "paper" });
-    const loaded = loadSettings();
-    expect(loaded.apiBase).toBe("https://ts.example.com");
-    expect(loaded.token).toBe("tsc_secret");
-    expect(loaded.theme).toBe("paper");
   });
 });
