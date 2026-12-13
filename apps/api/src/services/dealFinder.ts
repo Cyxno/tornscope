@@ -13,6 +13,7 @@ import {
   dealFeePreset,
   type DealChannel,
   type DealEvaluationView,
+  type MarketOverviewResponse,
   type DealItemAnalysis,
   type SavedDealCreateInput,
   type SavedDealUpdateInput,
@@ -261,6 +262,108 @@ export async function getOpportunities(
 /* -------------------------------------------------------------------------- */
 /* Item analysis                                                                */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * 2.15.2 Market Overview: global coverage/health aggregates + catalog-wide
+ * 7d movers (≥7 distinct days in 30d, ≥2 points in 7d) + the viewer's top
+ * gated opportunities. Read-only over catalog/snapshots; the movers scan
+ * reuses the same summarizeDealObservations as every other surface.
+ */
+export async function getMarketOverview(userId: string): Promise<MarketOverviewResponse> {
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const since30 = new Date(Date.now() - 30 * 86_400_000);
+
+  const [catalogTotal, catalogPriced] = await Promise.all([
+    db.tornItemCatalog.count(),
+    db.tornItemCatalog.count({ where: { marketPrice: { gt: 0n } } }),
+  ]);
+
+  const aggRows = await db.$queryRaw<Array<{ items: bigint; days: bigint; first_day: Date | null; last_day: Date | null }>>`
+    SELECT count(DISTINCT "itemId") AS items, count(DISTINCT "observedDay") AS days,
+           min("observedDay") AS first_day, max("observedDay") AS last_day
+    FROM "TornItemPriceSnapshot"`;
+  const bucketRows = await db.$queryRaw<Array<{ cand7: bigint; cand14: bigint }>>`
+    SELECT
+      count(*) FILTER (WHERE d >= 7) AS cand7,
+      count(*) FILTER (WHERE d >= 14) AS cand14
+    FROM (SELECT count(DISTINCT "observedDay") AS d FROM "TornItemPriceSnapshot" GROUP BY "itemId") per_item`;
+  const agg = aggRows[0];
+  const buckets = bucketRows[0];
+
+  const candidateRows = await db.$queryRaw<Array<{ itemId: number }>>`
+    SELECT "itemId" FROM "TornItemPriceSnapshot"
+    WHERE "observedDay" >= ${since30.toISOString().slice(0, 10)}::date
+    GROUP BY "itemId" HAVING count(DISTINCT "observedDay") >= 7
+    LIMIT 500`;
+  const candidateIds = candidateRows.map((r) => r.itemId);
+
+  const [catalogById, pointsRows] =
+    candidateIds.length === 0
+      ? [new Map<number, CatalogRow>(), [] as Array<{ itemId: number; price: bigint; observedAt: Date }>]
+      : await Promise.all([
+          loadCatalogByIds(db, candidateIds),
+          db.tornItemPriceSnapshot.findMany({
+            where: { itemId: { in: candidateIds }, observedAt: { gte: since30 } },
+            select: { itemId: true, price: true, observedAt: true },
+            orderBy: { observedAt: "asc" },
+          }),
+        ]);
+  const pointsByItem = new Map<number, TradingPricePoint[]>();
+  for (const row of pointsRows) {
+    const arr = pointsByItem.get(row.itemId) ?? [];
+    arr.push({ t: sec(row.observedAt)!, price: Number(row.price) });
+    pointsByItem.set(row.itemId, arr);
+  }
+
+  const movers: MarketOverviewResponse["topMovers7d"] = [];
+  for (const itemId of candidateIds) {
+    const summary = summarizeDealObservations({
+      points: pointsByItem.get(itemId) ?? [],
+      currentPrice: num(catalogById.get(itemId)?.marketPrice),
+      nowSec,
+    });
+    if (summary.change7dPct == null) continue;
+    const points7d = (pointsByItem.get(itemId) ?? []).filter((p) => p.t >= nowSec - 7 * 86_400).length;
+    if (points7d < 2) continue;
+    movers.push({
+      itemId,
+      name: catalogById.get(itemId)?.name ?? null,
+      currentPrice: summary.currentPrice,
+      change7dPct: summary.change7dPct,
+      points7d,
+    });
+  }
+  movers.sort((a, b) => Math.abs(b.change7dPct) - Math.abs(a.change7dPct) || a.itemId - b.itemId);
+
+  const top = await getOpportunities(userId, { limit: 5 });
+  const dayStr = (d: Date | null | undefined): string | null => (d ? d.toISOString().slice(0, 10) : null);
+
+  return {
+    generatedAt: nowSec,
+    coverage: {
+      catalogTotal,
+      catalogPriced,
+      itemsWithSnapshots: Number(agg?.items ?? 0),
+      distinctSnapshotDays: Number(agg?.days ?? 0),
+      itemsWith7DistinctDays: Number(buckets?.cand7 ?? 0),
+      itemsWith14DistinctDays: Number(buckets?.cand14 ?? 0),
+      firstObservedDay: dayStr(agg?.first_day),
+      lastObservedDay: dayStr(agg?.last_day),
+    },
+    topMovers7d: movers.slice(0, 5),
+    topSignals: top.items.map((i) => ({
+      itemId: i.itemId,
+      name: i.name,
+      currentPrice: i.currentPrice,
+      referencePrice: i.referencePrice,
+      deviationPct: i.deviationPct,
+      opportunityScore: i.opportunityScore!,
+      dataConfidence: i.dataConfidence,
+      liquidityTier: i.liquidityTier,
+    })),
+  };
+}
 
 export async function getItemAnalysis(userId: string, itemId: number): Promise<DealItemAnalysis> {
   const db = getPrismaClient();

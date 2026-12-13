@@ -5,6 +5,7 @@ import {
   createSavedDeal,
   deleteSavedDeal,
   getItemAnalysis,
+  getMarketOverview,
   getOpportunities,
   listSavedDeals,
   updateSavedDeal,
@@ -285,6 +286,27 @@ suite("deal finder service", () => {
     expect(page1.nextCursor).not.toBeNull();
     const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", cursor: page1.nextCursor! });
     expect(page2.items.map((i) => i.itemId)).toEqual([OVERFLOW2]);
+  });
+
+  it("2.15.2 market overview: coverage aggregates, catalog-wide mover, top signals", async () => {
+    const MOVER = 980_010;
+    await clearItem(MOVER);
+    await upsertCatalog(MOVER, "Deal Mover", 820n);
+    await seedSnapshots(MOVER, [
+      [9, 1000n], [8, 980n], [7, 960n], [6, 940n], [5, 920n], [4, 900n], [3, 880n], [2, 860n], [1, 840n], [0, 820n],
+    ]);
+    const overview = await getMarketOverview(userA);
+    expect(overview.coverage.catalogTotal).toBeGreaterThanOrEqual(5);
+    expect(overview.coverage.catalogPriced).toBeGreaterThanOrEqual(5);
+    expect(overview.coverage.itemsWith7DistinctDays).toBeGreaterThanOrEqual(1);
+    expect(overview.coverage.distinctSnapshotDays).toBeGreaterThanOrEqual(10);
+    expect(overview.coverage.lastObservedDay).not.toBeNull();
+    const mover = overview.topMovers7d.find((m) => m.itemId === MOVER);
+    expect(mover).toBeDefined();
+    expect(mover!.change7dPct).toBeLessThan(0);
+    expect(mover!.points7d).toBeGreaterThanOrEqual(7);
+    expect(overview.topSignals.map((s) => s.itemId)).toContain(STRONG);
+    expect(overview.topSignals[0]!.opportunityScore).toBeGreaterThan(0);
   });
 
   it("opportunities: q filter, deviation sort order, and cursor paging over two strong items", async () => {

@@ -318,6 +318,48 @@ export interface TradingOpportunitiesResponse {
   nextCursor: string | null;
 }
 
+/** 2.15.2 Market Overview mover row (7d change over observed snapshots). */
+export interface MarketMoverView {
+  itemId: number;
+  name: string | null;
+  currentPrice: number | null;
+  change7dPct: number;
+  points7d: number;
+}
+
+/** 2.15.2 Market Overview strongest-signal row (subset of the evaluation view). */
+export interface MarketTopSignalView {
+  itemId: number;
+  name: string | null;
+  currentPrice: number | null;
+  referencePrice: number | null;
+  deviationPct: number | null;
+  opportunityScore: number;
+  dataConfidence: DealDataConfidence;
+  liquidityTier: DealLiquidityTier;
+}
+
+/**
+ * 2.15.2 Market Overview: global coverage/health + catalog-wide movers +
+ * the viewer's top gated opportunities. All figures derive from stored
+ * snapshots/catalog only — no listings, volumes or invented values.
+ */
+export interface MarketOverviewResponse {
+  generatedAt: number;
+  coverage: {
+    catalogTotal: number;
+    catalogPriced: number;
+    itemsWithSnapshots: number;
+    distinctSnapshotDays: number;
+    itemsWith7DistinctDays: number;
+    itemsWith14DistinctDays: number;
+    firstObservedDay: string | null;
+    lastObservedDay: string | null;
+  };
+  topMovers7d: MarketMoverView[];
+  topSignals: MarketTopSignalView[];
+}
+
 export interface DealItemAnalysis extends DealEvaluationView {
   /** 7-day window statistics over observations (nulls when empty). */
   window7d: {
