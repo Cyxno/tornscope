@@ -258,7 +258,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
 
       const payload = JSON.stringify({ itemIds: [STRONG] });
       const noAuth = await app.inject({ method: "POST", url: "/api/companion/context/items", headers: { "content-type": "application/json" }, payload });
-      expect(noAuth.statusCode).toBe(403);
+      expect(noAuth.statusCode).toBe(401); // unauthenticated (2.11: invalid/missing token is 401, scope denial stays 403)
 
       // Bootstrap a real session cookie: it must NOT authenticate the context surface.
       const boot = await app.inject({
@@ -274,7 +274,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
         headers: { cookie: cookieA, "content-type": "application/json" },
         payload,
       });
-      expect(withCookie.statusCode).toBe(403);
+      expect(withCookie.statusCode).toBe(401);
 
       const ok = await app.inject({
         method: "POST",
@@ -302,7 +302,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
         headers: { authorization: `Bearer ${created.token}`, "content-type": "application/json" },
         payload,
       });
-      expect(afterRevoke.statusCode).toBe(403);
+      expect(afterRevoke.statusCode).toBe(401);
     } finally {
       await app.close();
     }
@@ -381,7 +381,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
         headers: { authorization: `Bearer ${body.token}`, "content-type": "application/json" },
         payload: JSON.stringify({ itemIds: [STRONG] }),
       });
-      expect(ctx.statusCode).toBe(403);
+      expect(ctx.statusCode).toBe(401);
     } finally {
       await app.close();
     }
@@ -500,7 +500,21 @@ suite("companion HTTP surface (token-only context, session token management)", (
         headers: { cookie: cookieA, "content-type": "application/json" },
         payload,
       });
-      expect(withCookie.statusCode).toBe(403);
+      expect(withCookie.statusCode).toBe(401);
+
+      // Expired token → 401 as well (unauthenticated, indistinguishable).
+      const expired = await createCompanionToken(userA, { label: "hud-expired", scopes: ["player:read"] });
+      await db.companionToken.update({
+        where: { id: expired.id },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+      const expiredRes = await app.inject({
+        method: "POST",
+        url: "/api/companion/player/state",
+        headers: headersFor(expired.token),
+        payload,
+      });
+      expect(expiredRes.statusCode).toBe(401);
 
       // Service-level: same degradation without HTTP.
       const direct = await getCompanionPlayerState(userA);

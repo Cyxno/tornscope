@@ -218,7 +218,9 @@ export function registerRoutes(app: FastifyInstance): void {
       const raw = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
       const resolved = await resolveCompanionToken(raw);
       const user = resolved ? await companionSessionUser(resolved.userId) : null;
-      if (!resolved || !user) throw errors.accessDenied("A valid Trading Companion token is required.");
+      // Unauthenticated (missing/invalid/expired/revoked token) is 401;
+      // authenticated-but-wrong-scope stays 403 via assertCompanionScope.
+      if (!resolved || !user) throw errors.unauthorized("A valid Trading Companion token is required.");
       (req as unknown as { currentUserValue: SessionUser; companionTokenValue: ResolvedCompanionToken }).currentUserValue = user;
       (req as unknown as { companionTokenValue: ResolvedCompanionToken }).companionTokenValue = resolved;
       const rl = checkRateLimit("companion", resolved.tokenId, 120, 60_000);
