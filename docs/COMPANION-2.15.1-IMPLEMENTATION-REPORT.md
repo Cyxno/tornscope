@@ -101,3 +101,100 @@ Volledig gedraaid met disposable PostgreSQL 15 + Redis 7 (lokale extractie, TZ=U
   browser-geautomatiseerd bewezen (S10/S11 Chromium-fixtures); handmatig te testen door
   gebruiker (echte TM-installatie van HUD-build, updategang, visuele states op live Torn);
   nog niet bewezen (gevulde bazaar live, trade live, Violentmonkey/Greasemonkey live).
+
+## Eindrapport — Fase 2.10 (13 december 2026)
+
+### 1. Samenvatting
+
+Player HUD (2.15.1) geïmplementeerd als globale module naast Market: live bars,
+cooldowns, travel, status en upcoming via één nieuw companion-endpoint
+(`player:read`-scope), met per-sectie degradatie, 45 s zichtbaarheids-poll en
+lokale 1 s-countdowns uit absolute timestamps. Geen migratie, geen extra Torn-calls,
+geen DOM-scraping, Market/Settings/tokenmodel ongewijzigd.
+
+### 2. Geïmplementeerde onderdelen
+
+- Shell-strip-slot (`#ts-hud-strip`) buiten moduleBody/settingsBody.
+- `POST /api/companion/player/state` met degradatiecontract (§2.2 plan), hergebruik van
+  Today-cache/assemblers; directe per-sectie fallback bij globale Today-fouten.
+- Scope `player:read` (enum + enforcement + expliciete defaults; web-preset toegevoegd).
+- Player HUD-module: strip + Player-tab, polling/tick/backoff/visibility-lifecycle,
+  scope-stopgedrag, opt-in browsermeldingen via bestaande notifier.
+- HUD-settings in schema v2 (`hudStrip`, `hudAlerts`) + ⚙-checkboxes.
+
+### 3. Architectuurwijzigingen t.o.v. plan
+
+- Backend hergebruikt `getToday()` als primaire pad i.p.v. `fetchToday` te refactoren
+  (preflight-beslissing, §0): nul Today-regressierisico, cache/single-flight intact;
+  directe fallback dekt profielfouten per sectie.
+- Commit-volgorde 2.5/2.6 samengevoegd qua timers (module + lifecycle in twee commits,
+  harness S10/S11 bij de lifecyclecommit) — gedrag/acceptatie ongewijzigd.
+
+### 4–5. Backend/frontend
+
+Zie Fase 2.2/2.3/2.5/2.6/2.7-secties hierboven (bestanden, functies, contracten).
+
+### 6. Scope- en beveiligingswijzigingen
+
+- Nieuwe scope `player:read` uitsluitend op het player/state-endpoint; geen impliciete
+  grants (defaults expliciet), bestaande tokens ongewijzigd, geen migratie.
+- Geen Torn-key in de bundle; geen gameplay-acties; HTTP-opt-in-model ongewijzigd;
+  geen payload-logging in de nieuwe service.
+
+### 7. Cache- en pollinggedrag
+
+Server: bestaande Today-cache (30 s TTL, 15 s refetch-floor, single-flight, last-known SWR).
+Client: 45 s poll alleen bij zichtbaar tabblad + ingeschakelde module, 1 s lokale tick,
+skew-correctie via `serverTime`, dedupe op `generatedAt`, backoff 5/15/45/90 s,
+volledige cleanup in `destroy()`.
+
+### 8–9. Test- en browser-validatieresultaten
+
+- Volledige suite (disposable DB): **2694/2694 passed**, 0 skipped.
+- Lint/typecheck/svelte-check/productiebuild/bundle-check/version-check: groen.
+- Browserharness: **33/33** (S1–S9 regressie + S10 strip/tick/tab/settings + S11 degradatie/scope-stop).
+- Testinstance: HUD-bundle live gedeployed en endpoint-geverifieerd; menselijke live-check
+  (echte TM-installatie van deze build, visuele states) staat nog open — zie checklist.
+
+### 10. Gewijzigde bestanden (t.o.v. `b5650da`)
+
+18 bestanden, +1595/−17: shell/settings/api-client/main, nieuwe `modules/player-hud.ts`,
+shared companion-DTO/scope, API-service+routes, web-proxy ongewijzigd, Settings-preset,
+tests (api/companion/web/harness), documentatie.
+
+### 11. Commitoverzicht (Fase 2.x, lokaal)
+
+`c92cf4c` strip-slot · `b0ffa7b` endpoint · `9e8341c` HUD-module · `cc89feb` polling/lifecycle ·
+`48f5508` settings · `18cc6f8` regressiematrix/docs · (deze eindrapportage). Niet gepusht.
+
+### 12. Bekende beperkingen
+
+- Nerve/life: alleen live (geen historie) — HUD toont bewust geen delta's daarvoor.
+- Geen live chain-data (bestaat niet in de bron); events-feed zit niet in Today → geen events in HUD v1.
+- Snapshot-delta's (`deltas`-veld) zijn conform plan optioneel/fase-2 en nog niet geïmplementeerd.
+- HUD op een instance zonder Torn-key toont per-sectie unavailable-hints (by design).
+
+### 13. Openstaande punten
+
+- Menselijke live-validatie op de testinstance (checklist `COMPANION-LIVE-TEST.md`, HUD-sectie):
+  installatie van deze build in TM, strip/tab visueel, toggles, scopefouten, console.
+- Updategang daarna pas valideren (gestagede v2.14.4-bundle dateert van vóór de HUD-code;
+  voor een schone updateproef is een nieuwe testbundel vanaf deze HEAD nodig).
+- Gevulde-bazaar-herkenning live (zie Fase 1.9-classificatie).
+
+### 14. Productierisico's
+
+- Web-proxywijziging zit níét in deze fase (Authorization-forwarding was 1.8C, al live-getest).
+- Endpoint is additief; Today-pad ongewijzigd; shell-strip default verborgen tot module-data
+  aankomt. Risico concentreert zich in shell-refactor — gedekt door volledige harness + CI.
+
+### 15. Definitief advies: **GO-WITH-FIXES**
+
+Code, contracten, tests en CI-basis zijn groen; de resterende "fixes" zijn validatie- en
+release-stappen, geen codecorrecties: (1) menselijke live-check op de testinstance,
+(2) schone updateproef met bundle vanaf deze HEAD, (3) versie-bump 2.15.1 + notes bij release,
+(4) push/PR-CI op deze commits. Merge/release blijft expliciete toestemming vereist.
+
+---
+
+*Einde Fase 2.10. STOP — PR #9 blijft open en ongemerged; geen push in Fase 2.x uitgevoerd.*
