@@ -215,4 +215,123 @@ documentatie eerlijk over bewezen vs. onbewezen gedrag.
 
 ---
 
-*Einde Fase 1. STOP — geen push, PR, merge, tag, release, GHCR of deployment zonder afzonderlijke expliciete toestemming.*
+## 10. Fase 1.5 — Verification & Reconciliation (13 december 2026)
+
+Uitsluitend verificatie; geen nieuwe functionaliteit, geen versie-bump, geen push/PR/merge/tag/release.
+
+### 10.1 Git-baseline en discrepantieverklaring
+
+- Branch: `feat/companion-2.15.0-foundation`; HEAD bij aanvang: `944360d`; werkboom schoon.
+- `merge-base HEAD main` = `06dd1ef6c3e…` en `merge-base HEAD origin/main` = eveneens `06dd1ef…`:
+  de branch is een lineaire reeks van 9 commits boven de exacte 2.14.3-basis.
+- Lokale `main` en `origin/main` (remote-tracking ref) staan beiden op `06dd1ef`.
+  Een verse `git fetch origin main` was in deze omgeving **niet mogelijk** (SSH:
+  "Please make sure you have the correct access rights" — deze omgeving heeft geen
+  repo-toegang). Of de GitHub-`main` buiten deze omgevingen om is verplaatst, kan hier
+  dus niet worden uitgesloten; er is niets gerebased of gecherry-pickt. Vóór een eventuele
+  merge moet de actuele remote-`main` vanaf een geauthenticeerde omgeving worden gecontroleerd.
+- **De 8-vs-9 / 51-vs-52 discrepantie is volledig verklaard en inhoudelijk onschadelijk:**
+  dit rapport (§hoofding) is geschreven toen HEAD `7968689` was — 8 commits, diff
+  `06dd1ef..HEAD~1` = **51 bestanden, +4407/−942** (nageverifieerd). De commit die het
+  rapport zelf vastlegt (`944360d`) voegt exact **1 bestand / +218 regels** toe
+  (`git show --stat HEAD`), waarmee de eindstand **9 commits, 52 bestanden, +4625/−942**
+  wordt — exact de in de Fase-1-samenvatting gerapporteerde cijfers. Het rapport beschreef
+  dus correct de boom van vóór zijn eigen commit; er is geen verdwenen of extra werk.
+
+### 10.2 Docker-validatie — blokkade + equivalent bewijs
+
+Een letterlijke `docker build` was in deze omgeving **niet uitvoerbaar**: er is geen
+container-runtime geïnstalleerd (`docker`/`podman`/`buildah`/`nerdctl`: geen binaries gevonden;
+apt-install vereist root dat deze omgeving niet heeft). Een rootless Podman-stack uit losse
+`.deb`-extracties is in deze sandbox niet betrouwbaar op te bouwen en is niet geprobeerd als
+bewijsroute. In plaats daarvan is het exacte runtimepad van de web-image nagebootst en geprobed:
+
+- `docker/web.Dockerfile` geïnspecteerd: build-stage draait `shared build && companion build &&
+  web build` (bundle → `apps/web/companion-dist/`), runtime-stage kopieert volledige `/app`,
+  `WORKDIR /app/apps/web`, `CMD ["node", "build/index.js"]`, read-only rootfs.
+- Diezelfde layout + CMD/cwd zijn lokaal gestart en geprobed:
+  1. **Geconfigureerd** (`ORIGIN=https://ts.example.com`): `200`,
+     `application/javascript; charset=utf-8`, `cache-control: no-cache`, `nosniff`,
+     `x-tornscope-update-channel: instance`, `@version 2.14.3` (== manifest),
+     `@updateURL`/`@downloadURL` = `https://ts.example.com/companion/tornscope-companion.user.js`.
+  2. **Ongeconfigureerd** (geen `ORIGIN`/`APP_BASE_URL`): `200`, channel `unconfigured`,
+     0× `@updateURL` in de body.
+  3. **Host-spoofing** (`Host: evil.example.com`): update-URL's blijven naar de
+     geconfigureerde canonieke origin wijzen.
+- Resterend docker-bewijs voor CI: de docker-job bouwt de images en de smoke-test probeert nu
+  status/content-type/channel/`@version` op dit endpoint. Er zijn geen containers of images
+  aangemaakt in deze fase (er kon geen runtime starten); productie is niet aangeraakt.
+
+### 10.3 Databasevalidatie (disposable omgeving)
+
+Omdat er geen Docker/Postgres-binary in de omgeving aanwezig was, zijn PostgreSQL 15.20 en
+Redis 7.0.15 als Debian-`.deb`s naar een lokale map geëxtraheerd en disposable gedraaid in
+`/tmp` (poorten 55432/6379, trust-auth, daarna volledig opgeruimd). `vitest.setup.ts` forceert
+`REDIS_URL=redis://127.0.0.1:6379/15` — de disposable Redis is daarom op 6379 gezet (CI-pariteit).
+Er is geen productie-Postgres benaderd; testdata is deterministisch gereset via de bestaande
+global-setup (schema-drop → migratie → demo-seed), dus geen externe gegevens.
+
+Resultaten:
+
+- **Volledige suite mét DB: 214 bestanden, 2687 tests — allemaal passed, 0 skipped, exit 0.**
+  Inclusief `apps/api/tests/companion.test.ts` (13 tests): tokenhash-eenmalig, expiry,
+  revoke/foreign-404, honesty-nulls, **nieuwe scope-creatietest** (read-only token leest context
+  maar krijgt 403 op watchlist-add; ongeldige/leeg scopes → 400; weggelaten scopes → beide
+  legacy-scopes), Bearer≠sessie, killswitch-404. Oude tokens blijven backward-compatible;
+  **geen migratie nodig** (scopes-JSON-kolom ongewijzigd).
+- Eerste DB-run had 4 failures die allen als **omgevingsartefacten** zijn geïsoleerd en daarna
+  groen zijn:
+  1. `privacy-rehab` xanax-freshness (−8h): disposable Postgres draaide in systeem-TZ
+     `Asia/Shanghai` terwijl de testrunner UTC parst (naive-timestamp-kolommen). Met
+     `timezone=UTC` groen — geen branchcode betrokken.
+  2./3. `privacy-rehab` validateApiKey + `sync-operational` retryNow timeouts: vitest forceert
+     Redis op poort 6379; de eerste disposable Redis stond op 56379 → BullMQ-connectie hangt.
+     Standalone reproductie van `validateApiKey` slaagde in <0,5 s; na poortcorrectie groen.
+  4. `snapshot-trigger-db` TTL-claim: load-flake onder volledige parallelle suite; geïsoleerd
+     tweemaal groen.
+
+### 10.4 Volledige kwaliteitsgates (opnieuw gedraaid)
+
+| Gate | Resultaat (Fase 1.5) |
+|---|---|
+| `pnpm test` (met disposable DB+Redis) | exit 0 — 2687 passed, 0 skipped |
+| `pnpm test` (zonder DB, Fase 1-ter vergelijking) | exit 0 — 2265 passed, 422 skipped |
+| `pnpm lint` | exit 0 — 0 errors, 49 pre-existente warnings |
+| `pnpm typecheck` | exit 0 |
+| `svelte-check` | 0 errors, 0 warnings |
+| `pnpm build` (productie) | exit 0, incl. companion bundle-check |
+| `version-check` | exit 0 (alle manifests 2.14.3) |
+| `route-integrity` | PASS |
+| Browserharness (Playwright) | 19/19 checks passed (3e volledige run) |
+| Endpoint-probes (zie 10.2) | geconfigureerd / ongeconfigureerd / Host-spoof allemaal als verwacht |
+
+### 10.5 Managerchecklist — bewijsclassificatie (`docs/COMPANION-LIVE-TEST.md`)
+
+| Checklistitem | Fixture/unit bewezen | Echte manager bewezen | Nog niet bewezen |
+|---|---|---|---|
+| Paneel mount, verstoort Torn-pagina niet | ✅ (S1/S8 Chromium-fixtures, closed shadow) | ❌ | Echte Torn-markup + echte manager |
+| Itemdetectie + score-gate-presentatie | ✅ (S1 + parser-unit) | ❌ | Live imarket-markup |
+| Watchlist-knop | API ✅ (DB-suite), knop-render ✅ (S1) | ❌ | Klik end-to-end in echte manager |
+| Bazaar-hoeveelheden (incl. prijs-editor-val) | ✅ (S2 + parser-unit M1) | ❌ | Live bazaar-markup |
+| Trade-zijden / unlabeled | ✅ (S3) | ❌ | Live trade-markup |
+| Updatecheck per manager + versie in manager | ❌ | ❌ | **Volledig onbewezen** — handmatig uit te voeren |
+| Collapse/positie persistent over reload | ✅ (S5 Chromium, GM-stub) | ❌ | Persistentie via echte manager-storage |
+| Wrong-token afwijzing | ✅ unit + DB-suite (401/403) | ❌ | Paneelweergave in echte manager |
+| http-weigering zonder opt-in | ✅ unit (normalize) | ❌ | ⚙-flow in echte manager |
+| Console vrij van token/fouten | ✅ code-inspectie (geen `console.*` in src) | ❌ | Live consolesessie |
+
+Geen enkel item wordt op basis van mocks als echte managervalidatie gepresenteerd; alle
+manageritems blijven openstaand tot de handmatige checklist met een echte
+Tampermonkey/Violentmonkey/Greasemonkey-installatie is uitgevoerd.
+
+### 10.6 Resterende blokkades voor release
+
+1. **Docker-buildbewijs** moet in CI geleverd worden (deze omgeving heeft geen runtime).
+2. **Echte-managerchecklist** (install + updatecheck + live Torn-markup) is niet uitgevoerd.
+3. **Remote `main` verifiëren** vanaf een geauthenticeerde omgeving (hier fetch onmogelijk);
+   bij verschuiving eerst reconciliëren vóór merge.
+4. **Versie-bump naar 2.15.0** (+ changelog/release notes) bewust nog niet gedaan.
+
+---
+
+*Einde Fase 1.5. STOP — geen push, PR, merge, tag, release, GHCR of deployment zonder afzonderlijke expliciete toestemming.*
