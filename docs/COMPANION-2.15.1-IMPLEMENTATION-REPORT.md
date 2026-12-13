@@ -1,0 +1,41 @@
+# TornScope Companion 2.15.1 — Player HUD Implementation Report
+
+| | |
+|---|---|
+| **Branch / PR** | `feat/companion-2.15.0-foundation` / PR #9 (open, niet gemerged) |
+| **Basis** | `2ba46d8` (Fase 1.9 plan, lokaal) op remote `b5650da` |
+| **Plannen** | `docs/COMPANION-2.15.1-PLAYER-HUD-PLAN.md`, `docs/COMPANION-2.15.1-IMPLEMENTATION-PLAN.md` |
+| **Push** | Geen push in deze fase (alleen lokale commits; CI volgt later met toestemming) |
+
+## 0. Preflight (Fase 2.1)
+
+Geverifieerd tegen actuele code vóór wijzigingen:
+
+- Branch/boom: schoon op `2ba46d8`; beide plandocumenten volledig gelezen.
+- Shell: `panel.append(head, nav, body)`; body splitst in `moduleBody`/`settingsBody`
+  (1.8A-fix); collapse togglet nav+body; registry-disptach naar alle enabled modules.
+- Market-module: refresh-flow + signature/backoff-patroon als referentie voor HUD-polling.
+- Today: `fetchToday` faalt globaal bij geen key/profielfout; secties via
+  `Promise.all` + `sectionFailure` per sectie; assemblers `assembleBars` (:510),
+  `assembleCooldowns` (:520), `assembleTravel` (:596), `collectUpcoming` (:786) zijn pure herbruikbare functies.
+- Tokenpad-predicaat `isCompanionTokenPath` dekt alleen context/watchlist — uitbreiding vereist.
+- `COMPANION_DEFAULT_SCOPES` is een spread over `COMPANION_SCOPES` — moet expliciet worden vóór `player:read` bestaat.
+- Harness: S1–S9 (23 checks) als regressievangnet.
+
+**Bestandenplan:** nieuw `modules/player-hud.ts`; wijzigingen in `ui/shell.ts` (strip),
+`core/settings.ts` (hud-velden), `core/api-client.ts` (fetchPlayerState), `main.ts` (registratie+notify-gate);
+`packages/shared/src/companion.ts` (scope+DTO); `apps/api/src/services/companion.ts` (player-state),
+`apps/api/src/routes.ts` (predicaat+route), `apps/web` (scope-preset); tests in api/companion/harness.
+
+**Bewuste afwijking van het plan §3.1:** `fetchToday` wordt **niet** gerefactord; de player-service
+roept eerst `getToday()` aan (cache/single-flight intact) en valt bij globale fouten terug op
+per-sectie directe calls met dezelfde assemblers. Motief: nul regressierisico op Today; de
+gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
+
+## Fase 2.2 — Shell-strip
+
+- Nieuw `#ts-hud-strip` tussen nav en body (`shell.ts`): zusterelement van body, nooit kind van
+  moduleBody/settingsBody; `hudStripEl()`/`setHudStripVisible()`; CSS strip/chips.
+- Collapse verbergt nav+body maar niet de strip (compacte samenvatting blijft).
+- Tests: bestaande harness 23/23 groen na wijziging (strip default verborgen, geen visuele verandering).
+

@@ -66,6 +66,15 @@ const CSS = `
 }
 .ts-navbtn.active { color: var(--ink); border-color: var(--accent); background: var(--accent-dim); }
 .ts-body { overflow-y: auto; padding: 10px 12px 12px; }
+.ts-hud-strip {
+  display: flex; flex-wrap: wrap; gap: 3px 12px; align-items: center;
+  padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--bg);
+  font-size: 12px; line-height: 1.4;
+}
+.ts-hud-item { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ts-hud-dim { color: var(--muted); }
+.ts-hud-warn { color: var(--warn); }
+.ts-hud-bad { color: var(--bad); }
 .ts-btn {
   background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
   border-radius: 7px; padding: 3px 9px; font-size: 12px; cursor: pointer;
@@ -127,6 +136,7 @@ export class CompanionShell {
   private readonly body: HTMLElement;
   private readonly moduleBody: HTMLElement;
   private readonly settingsBody: HTMLElement;
+  private readonly hudStrip: HTMLElement;
   private settingsOpen = false;
   private readonly nav: HTMLElement;
   private readonly statusDot: HTMLElement;
@@ -190,7 +200,13 @@ export class CompanionShell {
     this.moduleBody = el("div", "ts-module-body");
     this.settingsBody = el("div", "ts-settings-body ts-hidden");
     this.body.append(this.moduleBody, this.settingsBody);
-    this.panel.append(head, this.nav, this.body);
+    // Player HUD strip (2.15.1): sibling of body, NEVER inside
+    // moduleBody/settingsBody — module and settings renders can
+    // therefore never destroy it, and it survives collapse (compact
+    // summary) and module switches by construction.
+    this.hudStrip = el("div", "ts-hud-strip ts-hidden");
+    this.hudStrip.id = "ts-hud-strip";
+    this.panel.append(head, this.nav, this.hudStrip, this.body);
     this.root.appendChild(this.panel);
     shadow.append(style, this.root);
     document.documentElement.appendChild(host);
@@ -257,6 +273,15 @@ export class CompanionShell {
   /** Content area access for modules (never touches the settings form). */
   contentEl(): HTMLElement {
     return this.moduleBody;
+  }
+
+  /** Player HUD strip element (owned by the HUD module; shell only hosts it). */
+  hudStripEl(): HTMLElement {
+    return this.hudStrip;
+  }
+
+  setHudStripVisible(visible: boolean): void {
+    this.hudStrip.classList.toggle("ts-hidden", !visible);
   }
 
   clearBody(): HTMLElement {
