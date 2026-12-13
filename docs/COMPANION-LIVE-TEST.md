@@ -52,6 +52,20 @@ below needs a person in a real browser. Do not substitute mocks.
 13. 👤 Revoke the temporary token; note ✅/❌ per detailed section
     below (screenshots for every ❌).
 
+## Player HUD checks (2.15.1)
+
+Prerequisite: paired with a token that includes `player:read`
+(Settings → TornScope Companion → “Current + Player HUD” preset).
+
+- [ ] Strip zichtbaar onder de paneelheader: 4 bars met waarden, cooldown-chips, eventuele travel-regel.
+- [ ] Countdowns lopen per seconde af (zonder netwerkverkeer in DevTools → Network).
+- [ ] Player-tab: detailrijen per sectie; ontbrekende secties tonen eerlijke unavailable-tekst (geen 0-waarden, geen lege kaarten).
+- [ ] Settings openen/sluiten beïnvloedt de strip niet; ⚙-toggles (strip aan/uit, meldingen) werken en blijven na reload bewaard.
+- [ ] Tabblad verbergen/vertoont: geen polling op achtergrond, directe verversing bij terugkeer.
+- [ ] Token zonder `player:read`: strip toont scope-hint en stopt met pollen; met de juiste scope werkt alles.
+- [ ] Market blijft tegelijk werken (itemkaart + strip naast elkaar); geen dubbele panelen na SPA-navigatie.
+- [ ] Console: geen Companion-errors, geen tokenwaarden.
+
 ## Setup (once)
 
 1. Install the script from your instance:

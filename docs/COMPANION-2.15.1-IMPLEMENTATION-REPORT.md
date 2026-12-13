@@ -74,3 +74,30 @@ gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
 - BrowserNotifier-gate leest nu `hudAlerts` (was hard `false`); meldingen blijven opt-in + permissie-gated.
 - Web: derde scope-preset „Current + Player HUD" (`player:read`); module-overzicht bijgewerkt.
   Bestaande tokens/presets ongewijzigd.
+
+## Fase 2.8 — Regressie- en kwaliteitsmatrix (stand)
+
+Volledig gedraaid met disposable PostgreSQL 15 + Redis 7 (lokale extractie, TZ=UTC):
+
+- `pnpm test`: **2694 passed / 0 failed / 0 skipped** (216 bestanden; DB-suites incl. nieuwe
+  player/state-scope- en degradatietests daadwerkelijk uitgevoerd) — exit 0.
+- `pnpm lint`: exit 0 (0 errors; 49 pre-existente warnings).
+- `pnpm typecheck` + svelte-check: 0 errors.
+- `pnpm build` (productie, incl. companion bundle-check): exit 0. Eerste poging via
+  `corepack pnpm` faalde op `ERR_PNPM_BAD_PM_VERSION` (omgevingsartefact, geen codefout);
+  herhaald met repo-gepinnee pnpm groen.
+- Browserharness: **33/33** (S10 strip/tick/tab/settings-coexistence, S11 degradatie/scope-stop).
+- Version-check: coherent (alle manifests 2.14.3 — geen bump in deze fase).
+
+## Fase 2.9 — Testinstance-validatievoorbereiding (stand)
+
+- HUD-bundle (huidige code) gedeployed op de geïsoleerde testinstance
+  (`tornscope-companion-test`, poort 15173): endpoint serveert `@name TornScope Companion`
+  incl. strip-code; productie onaangeroerd. Instance blijft bewust draaien voor de
+  menselijke validatie.
+- `COMPANION-LIVE-TEST.md` uitgebreid met HUD-checksectie (strip, tick-zonder-netwerk,
+  tab, toggles, scopefouten, console).
+- Status per laag: geautomatiseerd bewezen (unit/API/harness zoals hierboven);
+  browser-geautomatiseerd bewezen (S10/S11 Chromium-fixtures); handmatig te testen door
+  gebruiker (echte TM-installatie van HUD-build, updategang, visuele states op live Torn);
+  nog niet bewezen (gevulde bazaar live, trade live, Violentmonkey/Greasemonkey live).
