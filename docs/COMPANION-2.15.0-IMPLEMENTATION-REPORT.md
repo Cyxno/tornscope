@@ -708,4 +708,45 @@ of herinstallatie) in Fase 1.8D; daarna updategang (v2.14.4 gestaged) en volledi
 
 ---
 
-*Einde Fase 1.8C. STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
+## 18. Fase 1.8D — Final Live Validation (13 december 2026)
+
+PR #9 open (`head c5bcc1e…`, mergeable, CI groen op die SHA), testinstance
+`tornscope-companion-test` (Unraid, poort 15173) live en bereikbaar. Server-side bewijs
+verzameld t/m 18:40 UTC; menselijke GUI-stappen zijn expliciet als zodanig gemarkeerd —
+er is niets als PASS gemarkeerd dat alleen de gebruiker kan waarnemen.
+
+| # | Test | Status | Bewijs / notitie |
+|---|---|---|---|
+| A1 | Token resolveert via proxy (`lastUsedAt`) | ✅ PASS | `live-test-18b` lastUsedAt 18:36:18 UTC (vóór 1.8C altijd leeg) |
+| A2 | Succesvolle context-requests | ✅ PASS | 2× `POST /api/companion/context/items` → 200 (alle 403's van vóór de proxyfix) |
+| A3 | Proxy forwardt Authorization | ✅ PASS | Echo-repro pre/post fix (§17) + live 200's door de proxy |
+| A4 | Geen plaintext tokens in logs | ✅ PASS | API-logs bevatten alleen paden/statusen; header-redactie actief |
+| B1 | Item Market live | ✅ PASS (server-side) | items-200's vanuit echte browser; catalogusdata aanwezig (1514 items/947 snapshots) |
+| B2 | Bazaar live | NOT TESTED | Nog geen bazaar-calls in logs — pagina nog niet bezocht in testsessie |
+| B3 | Trade live | NOT TESTED | Idem |
+| B4 | Unlabeled trade | NOT TESTED | Idem (fixture-dekking S3 staat) |
+| B5 | Navigatie/duplicaten | NOT TESTED | Visueel; geen calls die het tegenspreken |
+| C1 | Settings blijft open | NOT TESTED (live) | Fixture S9 groen; live hertest vereist (oude installatie in TM) |
+| C2 | Collapse/positie persistentie | NOT TESTED (live) | Fixture S5 groen; visueel te bevestigen |
+| C3 | Pairing blijft behouden | NOT TESTED | Hgbruik van herinstallatie/update af |
+| C4 | Ongeldig-tokenmelding | NOT TESTED (live) | Server/envelope + unit-tests bewezen (`d958d5b`) |
+| C5 | Scopeweigering-melding | NOT TESTED (live) | Idem; read-only token nog aan te maken door gebruiker |
+| C6 | HTTP-opt-in | ✅ PASS (impliciet) | Pairing op de HTTP-testinstance werkt alleen mét de opt-in (vóór fix onmogelijk, nu 200's) |
+| D1 | Updatecheck in Tampermonkey | NOT TESTED | v2.14.4-testbundel is gedeployed en wordt door het endpoint geserveerd; TM-klik + dialoogresultaat vereist |
+| D2 | Instellingen/pairing na update | NOT TESTED | Volgt uit D1 (observatie gebruiker + `lastUsedAt`-controle daarna) |
+
+### Oordeel: GO-WITH-FIXES (validatie-resterend)
+
+Code, CI en authenticatieketen zijn bewezen; er zijn geen openstaande code-defecten uit
+deze validatie. Wat resteert is de menselijke live-check (D1-updategang, B2–B5, C1–C5-visueel)
+— geen merge-/release-kwalificatie tot die zijn uitgevoerd. De testinstance blijft bewust
+staan tot dat bewijs compleet is; productie is in alle fasen onaangeroerd gebleven
+(alleen de productie-images op Unraid kregen een bijkomende `:latest`-tag door de
+testbuild — productie draait gepind op `2.14.3`).
+
+**Volgende stap:** gebruiker voert de resterende GUI-checks uit (instructies in de
+1.8D-samenvatting), daarna §18-finalisatie + teardown van de testinstance.
+
+---
+
+*Einde Fase 1.8D (tussenstand). STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
