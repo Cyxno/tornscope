@@ -423,4 +423,67 @@ handmatige managerchecklist uitvoeren. Rebase/cherry-pick is niet nodig.
 
 ---
 
-*Einde Fase 1.6. STOP — geen push, PR, merge, tag, release, GHCR of deployment zonder afzonderlijke expliciete toestemming.*
+## 12. Fase 1.7 — GitHub Push & CI Validation (13 december 2026)
+
+Eerste expliciet toegestane publicatiestap. Pre-pushcontrole (Fase A) volledig groen:
+branch `feat/companion-2.15.0-foundation`, schone werkboom, 11 commits boven `06dd1ef`,
+remote `main` ongewijzigd (`06dd1ef…`, via Unraid-SSH opnieuw bevestigd), feature-branch
+bestond remote nog niet, geen secrets/`env`-bestanden/artefacten in de diff (generates zijn
+gitignored; scan op sleutelmateriaal-patronen leeg).
+
+### Pushresultaat
+
+- **Gepushte branch:** `feat/companion-2.15.0-foundation`
+- **Remote HEAD na push:** `23eac7128dc44376960d358ac7bec2a73717d2e0` — byte-identiek aan de
+  lokale HEAD vóór push (geverifieerd via `git ls-remote`).
+- **Remote `main`:** ongewijzigd `06dd1ef6c3e18b05f4ee76502e79992abdf55b08`.
+- **Methode:** uitsluitend deze branch, geen force-push, geen tags. De push liep via
+  SSH-authenticatie vanaf Unraid (deze omgeving heeft geen GitHub-key; `gh` is op Unraid
+  afwezig, zie §11.1): een `git bundle` (122.623 bytes, SHA-256 lokaal/remotelijk identiek
+  gecontroleerd) is overgebracht, in een blobless clone op Unraid gefetcht en als
+  `feat/companion-2.15.0-foundation` gepusht. Tijdelijke clone/bundle op Unraid en de lokale
+  HTTP-bron zijn daarna verwijderd. Productiecontainers zijn niet aangeraakt.
+
+### PR- en CI-status
+
+- **PR:** geen (bewust niet aangemaakt — vereist afzonderlijke toestemming).
+  Compare-URL: `https://github.com/Cyxno/tornscope/compare/main...feat/companion-2.15.0-foundation`
+  Voorgestelde PR-titel: `feat(companion): Companion Foundation 2.15.0 — modular Core, GM adapter, instance update endpoint, Settings tab`
+- **CI-triggers (geverifieerd in beide workflowversies):** `push: branches: [main, develop]`
+  plus een ongefilterde `pull_request`-trigger. Een push op deze feature-branch triggert dus
+  **geen** CI — bevestigd via de API: `total_count: 0` runs voor deze branch na de push.
+
+| CI-onderdeel | GitHub-status voor deze branch |
+|---|---|
+| verify-job (lint/typecheck/svelte-check/tests/build) | **NOT RUN** |
+| PostgreSQL/Redis-gated tests | **NOT RUN** (lokaal disposable bewezen, §10.3) |
+| Companion bundle-check | **NOT RUN** (lokaal groen, §10.4) |
+| Playwright browserharness | **NOT RUN** (lokaal 19/19, §10.4) |
+| Docker web-image build | **NOT RUN** |
+| Docker smoke-test (incl. endpoint-probe) | **NOT RUN** |
+| Route-integrity / version-check | **NOT RUN** (lokaal PASS) |
+
+Niets hiervan wordt als PASS geclaimd: er is voor deze branch nog geen GitHub Actions-run
+uitgevoerd. De eerstvolgende bewijsbron is een PR-run (zelfde workflow, `pull_request`-trigger).
+
+### Fixes tijdens Fase 1.7
+
+Geen. Er waren geen CI-failures om te analyseren (er is geen run gestart) en er zijn geen
+codewijzigingen gemaakt. Deze §12-rapportagecommit is bewust **alleen lokaal** vastgelegd;
+pushen ervan is pas nodig zodra de PR geopend wordt, zodat de PR de definitieve branch bevat.
+
+### Resterende blokkades & oordeel
+
+- **CI-readiness: NOT YET PROVEN op GitHub.** Push is gelukt en de branch staat correct remote;
+  alle resterende bewijslast (verify + docker + browserharness in CI) hangt aan het openen van
+  de PR — daarvoor is afzonderlijke toestemming nodig.
+- Daarna: eventuele CI-failures lokaal reproduceren en gericht fixen (Fase D-procedure), de
+  handmatige managerchecklist uitvoeren, versie-bump 2.15.0 vóór release, en remote-only tag
+  `v2.14.3` lokaal ophalen bij de eerstvolgende fetch.
+- **Oordeel:** push ✓ (exacte SHA), CI = **NOT RUN** (trigger vereist PR). STOP in afwachting
+  van PR-toestemming.
+
+---
+
+*Addendum Fase 1.7 (eerste publicatie): branch gepusht als `23eac712…`; CI bewust niet gestart
+(push-trigger dekt deze branch niet) — PR openen vereist afzonderlijke toestemming. STOP.*
