@@ -50,6 +50,7 @@ export default tseslint.config(
         window: "readonly",
         document: "readonly",
         fetch: "readonly",
+        Event: "readonly",
       },
     },
   }
