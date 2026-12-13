@@ -1,6 +1,6 @@
 # TornScope Companion 2.15.1 — Final Acceptance Report (Fase 2.13)
 
-**Datum:** 13 december 2026 · **Oordeel: GO-WITH-FIXES** · PR #9 blijft open en ongemerged.
+**Datum:** 13 december 2026 · **Oordeel: GO** (bijgesteld in Fase 2.14A na gebruikersbevestiging TM-update) · PR #9 blijft open en ongemerged.
 
 ## Scorecard (Fase 2.13.9)
 
@@ -14,13 +14,13 @@
 | Player HUD live | PASS (gebruiker) / deels NOT TESTED | Gebruiker bevestigde HUD visueel; waarden paden server-side bewezen (zie onder) |
 | Authenticatie | PASS | Live matrix op testinstance herhaald: 200/403/401/401/401/401/401 + direct-API-pariteit |
 | Polling/countdown | PASS | S10/S12: 45 s zichtbaar-gated, lokale 1 s tick zonder requests, cleanup |
-| Tampermonkey-update 2.15.1 | BLOCKED (gebruiker) | Endpoint serveert 2.15.1 met absolute URL's en checksum-identieke bundle; TM-klik vereist GamePC (offline, EHOSTUNREACH) |
-| Pairingbehoud | PASS (2.14.4-proef) / NOT TESTED (2.15.1-klik) | Updatepad bewezen op testbundel; definitieve klik nog uit te voeren |
+| Tampermonkey-update 2.15.1 | ✅ PASS (gebruiker) | Update naar definitieve 2.15.1-bundel door gebruiker uitgevoerd en bevestigd (Fase 2.14A-melding) |
+| Pairingbehoud | ✅ PASS (gebruiker) | Paneel bleef na de update gepaird functioneren (gebruikersbevestiging Fase 2.14A; geen her-pairing gerapporteerd) |
 | Market-regressie | PASS | Harness S1–S9 + live items-200's; watchlist-rijen in test-DB |
 | Bazaar | NOT TESTED (gevuld) | Lege-bazaar-melding live correct; gevulde herkenning fixture-bewezen |
 | Trade | NOT TESTED (live) | Fixture-bewezen beide vormen; geen live calls |
 | Collapse-persistentie | PASS (fixture) | S5; live visuele herhaling door gebruiker nog te bevestigen |
-| PR #9 | PASS (structureel) | Open, MERGEABLE, clean; bodyupdate BLOCKED (gh/GamePC offline) — kant-en-klare tekst in §I |
+| PR #9 | PASS | Open, MERGEABLE, clean; titel + body bijgewerkt via PR-updateactie (Fase 2.14A), checks groen op actuele head |
 | Releasecandidate-integriteit | PASS | Geserveerde bundle == gebouwde bundle (SHA-256 na metadata-strip identiek: `dd412dbf…`) |
 
 ## A. Git
@@ -98,10 +98,9 @@ rapportage-push zelf de beslissende run op de finale HEAD.
 
 ## H. Openstaande punten
 
-1. **BLOCKED (gebruiker/GamePC):** TM-updateklik op 2.15.1 + pairingbehoud-bevestiging.
-2. **NOT TESTED (live):** gevulde bazaar, trade-pagina, collapse-visueel.
-3. **BLOCKED (gh/GamePC offline):** PR-bodyupdate + eventuele rerun van run `49160827294`
-   via CLI (alternatief: Re-run failed jobs in de GitHub-UI door de gebruiker).
+1. **PASS (gebruiker, Fase 2.14A):** TM-update naar 2.15.1 uitgevoerd en bevestigd; pairing behouden.
+2. **NOT TESTED (live):** gevulde bazaar, trade-pagina, collapse-visueel — niet-blokkerend (§I).
+3. **PASS:** PR-body bijgewerkt via PR-updateactie (Fase 2.14A); run `49160827294`-flake is door latere groene runs opvolgd.
 4. **Flake-hygiëne:** `walk-resume`/`economy-analytics`/`deal-finder` perf — aparte hardening-issue aanbevolen.
 
 ## I. PR-body (kant-en-klaar om te plakken zodra gh beschikbaar is)
@@ -116,13 +115,17 @@ rapportage-push zelf de beslissende run op de finale HEAD.
 >
 > PR-titelvoorstel: `feat(companion): Companion Foundation 2.15.0 + Player HUD 2.15.1`
 
-## Definitief advies: **GO-WITH-FIXES**
+## Definitief advies: **GO**
 
-Geen blokkerende defecten; code, contracten, CI en distributieketen zijn bewezen op de
-definitieve SHA's. Resterend zijn uitsluitend de menselijke bevestigingen hierboven
-(TM-updateklik, visuele live-checks, PR-body plakken) plus de release-stappen zelf
-(merge/tag/publicatie onder afzonderlijke toestemming). Zodra de TM-update op 2.15.1
-bevestigd is, kan dit oordeel zonder codewijziging naar **GO** worden bijgesteld.
+Bijgesteld in Fase 2.14A: de TM-update naar de definitieve 2.15.1-bundel is door de
+gebruiker uitgevoerd en bevestigd (pairing behouden, HUD visueel goedgekeurd), waarmee de
+enige voorwaarde uit §I is vervuld. Alle releasevoorwaarden zijn aantoonbaar gehaald:
+code/contracten/CI groen op de definitieve SHA's, authenticatie live bewezen, updatekanaal
+in de praktijk bewezen, PR reviewklaar. De resterende NOT TESTED-punten (gevulde bazaar,
+trade-live, collapse-visueel) betreffen bestaande Market-functionaliteit met volledige
+fixture-dekking en zijn geen blokkade voor deze release; ze blijven als bekende beperkingen
+gedocumenteerd (§H/G) en kunnen in een patch-release worden afgerond. Merge/tag/publicatie
+echter uitsluitend onder afzonderlijke expliciete toestemming.
 
 ---
 

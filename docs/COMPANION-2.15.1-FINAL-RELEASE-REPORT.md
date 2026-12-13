@@ -68,7 +68,7 @@ vóór elke push geverifieerd).
 | Bazaar gevuld | 🟡 **Niet volledig gevalideerd** — fixture-bewezen; live-account heeft lege bazaar (correcte leeg-staat-melding is wél live gezien) |
 | Trade live | 🟡 Niet live getest (fixture-bewezen beide vormen) |
 | Collapse-persistentie visueel | 🟡 Fixture-bewezen (S5); live visuele bevestiging nog te doen |
-| Update naar definitieve 2.15.1-bundel | 🟡 Endpoint serveert 2.15.1; TM-updateklik door gebruiker nog te bevestigen |
+| Update naar definitieve 2.15.1-bundel | ✅ PASS (gebruiker, Fase 2.14A) | TM-update uitgevoerd en bevestigd; pairing behouden |
 
 ## F. Versiebeheer
 
