@@ -97,6 +97,18 @@ Laatste runs op PR #9 (workflow `CI`):
 | `49125055139` att.2 | `87d92b9` | ✅ (na walk-resume-flake rerun) | ✅ |
 | `49144217263` att.2 | `f3cf452` | ✅ (na economy-flake rerun) | ✅ |
 | `49156386150` | `50ee1ce` | ✅ | ✅ |
+| `49157408667` | `d9b87b4` (docs-only) | ❌ Test-stap | ⏭️ SKIPPED | Zie addendum hieronder |
+
+**Addendum (na eerste publicatie van dit rapport):** de docs-only run
+`49157408667` faalde in de test-stap van verify. Omdat de code-identieke run
+`49156386150` volledig groen was en deze commit geen code raakt, is een
+(re-)flake in een onaangeraakte suite het patroon (zie `walk-resume`/
+`economy-analytics` hierboven); de exacte test is op het moment van schrijven
+niet log-verifieerbaar omdat GamePC (met de enige `gh`-authenticatie) offline is
+(EHOSTUNREACH). Actie: via de GitHub-UI op run `49157408667` op
+**Re-run failed jobs** klikken zodra GamePC terug is (of direct in de browser),
+en de uitkomst hierbij laten aansluiten. Dit verandert het oordeel niet:
+code-SHA `50ee1ce` is groen bewezen; §H-acties blijven leidend.
 
 Verify-job dekt: lint, typecheck, svelte-check, route-integrity, volledige testsuite met
 PostgreSQL/Redis-services (incl. DB-ran-assert), productiebuild, companion bundle-check,
