@@ -69,3 +69,15 @@ geen productieconfiguratie/-database/-containers gewijzigd in deze fase.
 
 *Fase 2.15 — STOP. Merge en tag zijn uitgevoerd; release-object wacht op één gh-commando
 zodra GamePC terug is. Geen productie-deployment.*
+
+## Addendum — GitHub Release gepubliceerd (Fase 2.15-vervolg)
+
+- **Release:** https://github.com/Cyxno/tornscope/releases/tag/companion-v2.15.1
+  (gepubliceerd 2026-12-13T22:34:00Z, niet-draft, niet-prerelease)
+- **Aanmaak:** workflow `Publish Companion Release` (dispatch vanaf `main`, gate-SHA-controle,
+  draft→upload→download-verificatie→publicatie in één run), run `49173180356` — success.
+- **Asset:** `tornscope-companion.user.js`, 85.558 bytes, SHA-256
+  `dd412dbf532c4c7c21a66130e08cbe76993b1884f8d9c642e162ae1d562f4ca3` — onafhankelijk
+  gedownload uit de release en byte-identiek bevonden aan de gevalideerde bundle.
+- **Tag** wijst naar mergecommit `3d395027…`; PR #10 squash-gemerged als `ed75e06…`;
+  post-merge CI (`49172402821`) groen. Productie op Unraid onaangeroerd.
