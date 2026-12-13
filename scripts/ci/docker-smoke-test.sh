@@ -143,7 +143,7 @@ elif [[ "$companion_ct" != *"javascript"* ]]; then
   fail "Companion userscript content-type is not JavaScript (got: $companion_ct)"
 elif [[ "$companion_channel" != "instance" && "$companion_channel" != "unconfigured" ]]; then
   fail "Companion update-channel header missing/illegal (got: '$companion_channel')"
-elif [[ -n "$EXPECTED_COMPANION_VERSION" ]] && ! grep -q "^// @version[[:space:]]${EXPECTED_COMPANION_VERSION}$" /tmp/smoke-companion.user.js; then
+elif [[ -n "$EXPECTED_COMPANION_VERSION" ]] && ! grep -Eq "^// @version[[:space:]]+${EXPECTED_COMPANION_VERSION}[[:space:]]*$" /tmp/smoke-companion.user.js; then
   fail "Companion @version != apps/companion/package.json version ($EXPECTED_COMPANION_VERSION)"
 else
   echo "==> Companion endpoint OK (200, JS content-type, channel=$companion_channel, @version=$EXPECTED_COMPANION_VERSION)"
