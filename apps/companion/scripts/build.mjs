@@ -1,9 +1,19 @@
 /**
  * Userscript build: bundles apps/companion/src/main.ts into ONE .user.js
- * file served by TornScope itself at /companion/tornscope-companion.user.js
- * (apps/web/static/companion/). Userscripts must be single files with a
- * ==UserScript== metadata block — esbuild injects @version from the root
- * package.json so installs/updates stay coherent with the release.
+ * file at apps/web/companion-dist/tornscope-companion.user.js.
+ *
+ * The bundle is deliberately NOT placed in apps/web/static/: the web
+ * server exposes it through the instance-specific install/update
+ * endpoint (apps/web/src/routes/companion/tornscope-companion.user.js),
+ * which injects absolute @updateURL/@downloadURL metadata derived from
+ * the operator-configured canonical origin (ORIGIN/APP_BASE_URL) at
+ * serve time — never from the request Host header. A build-time static
+ * file cannot carry instance-correct absolute update URLs.
+ *
+ * Userscripts must be single files with a ==UserScript== metadata
+ * block — esbuild injects @version from the Companion manifest so
+ * installs/updates stay coherent with the release (workspace version
+ * coherence is enforced by scripts/version-check.mjs).
  */
 import { build } from "esbuild";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -41,7 +51,7 @@ const banner = `// ==UserScript==
 // @noframes
 // ==/UserScript==`;
 
-const outdir = join(repoRoot, "apps", "web", "static", "companion");
+const outdir = join(repoRoot, "apps", "web", "companion-dist");
 mkdirSync(outdir, { recursive: true });
 
 await build({
@@ -55,4 +65,4 @@ await build({
   logLevel: "warning",
 });
 
-stdout.write(`companion userscript ${version} built -> apps/web/static/companion/tornscope-companion.user.js\n`);
+stdout.write(`companion userscript ${version} built -> apps/web/companion-dist/tornscope-companion.user.js\n`);

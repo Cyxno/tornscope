@@ -18,8 +18,8 @@
     ]
   },
   "scripts": {
-    "build": "tsc -b && pnpm --filter @tornscope/web build",
-    "dev": "concurrently -k -n tsc,api,worker,web -c gray,cyan,magenta,blue \"tsc -b --watch\" \"pnpm --filter @tornscope/api dev\" \"pnpm --filter @tornscope/worker dev\" \"pnpm --filter @tornscope/web dev\"",
+    "build": "tsc -b && pnpm --filter @tornscope/companion build && node scripts/ci/companion-bundle-check.mjs && pnpm --filter @tornscope/web build",
+    "dev": "pnpm --filter @tornscope/companion build && concurrently -k -n tsc,api,worker,web -c gray,cyan,magenta,blue \"tsc -b --watch\" \"pnpm --filter @tornscope/api dev\" \"pnpm --filter @tornscope/worker dev\" \"pnpm --filter @tornscope/web dev\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -b",

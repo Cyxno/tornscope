@@ -103,6 +103,10 @@ jobs:
           fi
       - name: Build
         run: pnpm build
+      - name: Companion bundle metadata check
+        # Root build already bundles + checks; re-assert explicitly so a
+        # future build-script refactor cannot silently drop the bundle.
+        run: node scripts/ci/companion-bundle-check.mjs
       - name: Docker compose config
         run: docker compose config --quiet
       - name: Docker compose config (dev stack)
