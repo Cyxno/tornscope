@@ -295,6 +295,7 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
     SELECT "itemId" FROM "TornItemPriceSnapshot"
     WHERE "observedDay" >= ${since30.toISOString().slice(0, 10)}::date
     GROUP BY "itemId" HAVING count(DISTINCT "observedDay") >= 7
+    ORDER BY "itemId"
     LIMIT 500`;
   const candidateIds = candidateRows.map((r) => r.itemId);
 

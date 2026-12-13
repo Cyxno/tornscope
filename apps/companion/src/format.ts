@@ -37,6 +37,8 @@ export function fmtGateReason(reason: string): string {
       return "no current Torn market price";
     case "no_reference_price":
       return "no historical reference price yet";
+    case "thin_coverage":
+      return "thin coverage (<15 distinct days in 30d)";
     default:
       return reason;
   }
