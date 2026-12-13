@@ -543,4 +543,68 @@ bestaan-de productie-non-interferentiechecks.
 
 ---
 
-*Einde Fase 1.7B. STOP — geen merge, tag, release of deployment zonder afzonderlijke expliciete toestemming.*
+## 15. Fase 1.8A — Live Browser Findings & Fixes (13 december 2026)
+
+Aanleiding: eerste echte-browserinstallatie (Firefox 157, Tampermonkey 5.5.1, GamePC) op de
+geïsoleerde testinstance `http://192.168.1.2:15173` (project
+`tornscope-companion-test` op Unraid; productie onaangeroerd). Twee afwijkingen; geen
+v2.14.4-updatebundel gedeployed vóór deze fixes.
+
+### 15.1 Naamverschil manager ↔ paneel — oorzaak vastgesteld
+
+- Bron (`apps/companion/scripts/build.mjs`), gebouwde bundle én live endpoint zijn consistent:
+  `@name TornScope Trading Companion` overal. Geen metadata-cache- of buildprobleem; Tampermonkey
+  toont simpelweg de `@name` die het script altijd had (sinds 2.14.3).
+- Het paneel zelf heet sinds 2.14.3 verkort “TornScope Companion” (shelltitel) en alle 2.15.0-
+  dragers (Settings-tab, docs) gebruiken “TornScope Companion”. De waargenomen mismatch is dus
+  een naamalign­ment-inconsistentie, geen verouderde installatie.
+- **Fix (`0729055`):** `@name` → `TornScope Companion` (identiek aan paneel/productnaam vóór
+  release, dus geen update-identiteitskosten voor nieuwe installaties). Bestaande 2.14.3-
+  installaties heten nog "TornScope Trading Companion" en hebben geen update-URL (handmatig
+  herinstalleren; oude entry verwijderen — gedocumenteerd in `COMPANION-INSTALL.md`).
+
+### 15.2 Settingsmenu sluit automatisch (~2 s) — oorzaak en fix
+
+**Reproductie (fixture, vóór fix):** nieuwe harness-scenario S9 faalde op beide paden —
+formulier verdween **~440 ms** na een DOM-mutatie (400 ms lifecycle-debounce + fetch/render;
+live Torn.com met echte latentie ≈ de gerapporteerde ~2 s).
+
+**Oorzaak:** settingsformulier en modulecontent deelden één container (`.ts-body`).
+Elke module-render (`clearBody()` + inhoud) vernietigde het open formulier:
+1. signature-wijziging → market-fetch → render (elke Torn-mutatie die de pagina-handtekening
+   wijzigt, bv. hoeveelheden/nieuwe items), en
+2. niet-marketpagina's → hint-dispatch in `main` overschreef het formulier bij elke mutatie.
+Typen in het formulier veranderde daar niets aan: Torn's eigen SPA-mutaties op de achtergrond
+volstonden.
+
+**Fix (`0729055`, `ui/shell.ts` + `main.ts`):** gesplitste containers — modules renderen in
+`moduleBody`, het formulier leeft in `settingsBody`; module-renders kunnen het formulier nooit
+meer wissen. Gear togglet nu open/dicht, er is een expliciete Close-knop, en save/test/unpair
+sluiten het formulier eerst terug naar de module-area vóór de resultaatmelding (behoudt de
+Fase-1-reviewfix tegen het gestrande "Saved…"-paneel).
+
+**Acceptatie, geverifieerd in de harness (S9 groen ná fix):** formulier blijft open over
+signature-refreshes én hint-dispatches, getypte invoer blijft behouden, market-render vindt
+parallel plaats in de module-area; geen regressie in S1–S8 (market/bazaar/trade/CSP/
+persistentie/recovery/SPA/managerless — 23/23).
+
+**Harness-integriteit mee gecorrigeerd:** CDP-tekstzoeken matchte óók de bundle-broncode zelf,
+waardoor S1–S3/S6-probes deels vacuüm groen waren. Probes zijn aangescherpt naar DOM-node-
+bestaan + gerenderde `textContent`; dat legde twee fixturefouten bloot (onlabelled-trade-fixturepad
+matchte `detectPageKind` niet; S6 verwachtte nog de oude 401-tekst i.p.v. de 403-scopefout) —
+beide in de harness hersteld, geen productcodewijziging.
+
+### 15.3 Validatie
+
+- Lokaal: companion+web unit suites 62/62; typecheck/lint schoon; productiebuild + bundle-check
+  groen; browserharness **23/23** (was 19).
+- CI: run `49133194667` op `0729055` — **verify ✅ + docker ✅** (incl. endpoint-probe).
+- De gefixte bundle is in de testinstance gedeployed (container `companion-dist` bijgewerkt;
+  endpoint serveert nu `@name TornScope Companion`). Hertest door gebruiker: oude TM-entry
+  verwijderen en opnieuw installeren vanaf het endpoint, daarna settings-open-proef herhalen.
+- **Nog open:** volledige live her-validatie (Fase 1.8B) incl. updategang met de gestagede
+  v2.14.4-testbundel; pas daarna oordeel over installatie/updates/kernfunctionaliteit.
+
+---
+
+*Einde Fase 1.8A. STOP — wacht op nieuwe toestemming voor hervatting van de live browsercheck.*
