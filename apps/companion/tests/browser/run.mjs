@@ -674,6 +674,38 @@ async function main() {
       await ctx.close();
     }
 
+    /* S12 — visibility lifecycle: timers pause hidden, resume + poll on visible (2.11.4) */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "ok";
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForNodeText(cdp, "#ts-hud-strip", "100/150");
+      const callsBefore = control.playerStateCalls;
+      const textBefore = await nodeText(cdp, "#ts-hud-strip");
+      // Simulate tab-hidden via the same document.hidden state + event the
+      // module's visibility handler consumes (CDP visibility override is
+      // unavailable in this Chromium build).
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForTimeout(1500);
+      const textHidden = await nodeText(cdp, "#ts-hud-strip");
+      check("S12 visibility: tick pauses while tab hidden", textHidden === textBefore, `before=${JSON.stringify(textBefore.slice(0, 60))} hidden=${JSON.stringify(textHidden.slice(0, 60))}`);
+      check("S12 visibility: no polls while hidden", control.playerStateCalls === callsBefore, `calls=${control.playerStateCalls} before=${callsBefore}`);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { value: false, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline && control.playerStateCalls <= callsBefore) {
+        await page.waitForTimeout(200);
+      }
+      check("S12 visibility: immediate poll on return to visible", control.playerStateCalls > callsBefore, `calls=${control.playerStateCalls} before=${callsBefore}`);
+      await ctx.close();
+    }
+
     /* S8 — managerless page: panel mounts, pairing prompt, no crash */
     {
       const { ctx, page, cdp } = await newScenarioPage(null);
