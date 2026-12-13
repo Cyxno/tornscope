@@ -32,6 +32,10 @@ export interface CompanionSettings {
   activeModule: string;
   collapsed: boolean;
   panelPosition: PanelPosition;
+  /** Player HUD strip visibility (2.15.1; default on). */
+  hudStrip: boolean;
+  /** Local browser notifications for HUD timers (2.15.1; default off). */
+  hudAlerts: boolean;
 }
 
 const V2_KEY = "ts_companion_v2";
@@ -49,6 +53,8 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
   activeModule: "market",
   collapsed: false,
   panelPosition: "bottom-right",
+  hudStrip: true,
+  hudAlerts: false,
 };
 
 const PANEL_POSITIONS: readonly PanelPosition[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
@@ -70,6 +76,8 @@ function sanitize(raw: unknown): CompanionSettings {
   }
   if (typeof r.activeModule === "string" && r.activeModule) base.activeModule = r.activeModule;
   if (typeof r.collapsed === "boolean") base.collapsed = r.collapsed;
+  if (typeof r.hudStrip === "boolean") base.hudStrip = r.hudStrip;
+  if (typeof r.hudAlerts === "boolean") base.hudAlerts = r.hudAlerts;
   if (typeof r.panelPosition === "string" && (PANEL_POSITIONS as readonly string[]).includes(r.panelPosition)) {
     base.panelPosition = r.panelPosition as PanelPosition;
   }

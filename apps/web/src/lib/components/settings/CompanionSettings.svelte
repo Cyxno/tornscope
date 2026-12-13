@@ -21,7 +21,7 @@
   let error = $state<string | null>(null);
   let label = $state("");
   let expiresDays = $state("");
-  let scopeChoice = $state<"readonly" | "current">("current");
+  let scopeChoice = $state<"readonly" | "current" | "with-player">("current");
   let creating = $state(false);
   let fresh = $state<CompanionTokenCreatedView | null>(null);
   let copied = $state(false);
@@ -79,7 +79,12 @@
     error = null;
     copied = false;
     try {
-      const scopes: CompanionScope[] = scopeChoice === "readonly" ? ["context:read"] : ["context:read", "watchlist:write"];
+      const scopes: CompanionScope[] =
+        scopeChoice === "readonly"
+          ? ["context:read"]
+          : scopeChoice === "with-player"
+            ? ["context:read", "watchlist:write", "player:read"]
+            : ["context:read", "watchlist:write"];
       fresh = await endpoints.createCompanionToken(
         label.trim() ? label.trim() : undefined,
         expiresDays ? Number(expiresDays) : undefined,
@@ -215,6 +220,7 @@
       <select bind:value={scopeChoice} class="input" aria-label="Token scopes">
         <option value="readonly">Read-only (context:read)</option>
         <option value="current">Current Companion (read + watchlist-add)</option>
+        <option value="with-player">Current + Player HUD (+ player:read)</option>
       </select>
       <button
         class="btn btn-primary"
@@ -295,10 +301,15 @@
           Needs <span class="font-mono text-xs">context:read</span>; the watchlist-add button also needs
           <span class="font-mono text-xs">watchlist:write</span>. Available now; toggle it in the Companion's ⚙ settings.
         </li>
+        <li>
+          <span class="font-medium text-fg">Player HUD</span> — energy/nerve/happy/life, cooldowns, travel and
+          upcoming timers. Needs <span class="font-mono text-xs">player:read</span> (choose the
+          “Current + Player HUD” preset above). Available now; toggle it and its strip in the Companion's ⚙ settings.
+        </li>
         <li class="text-fg-faint">
-          Player HUD, Travel Assistant, Faction Intelligence and Smart Notifications are planned for later
-          releases (future <span class="font-mono text-xs">player:read</span> / <span class="font-mono text-xs">faction:read</span> /
-          <span class="font-mono text-xs">notify:read</span> scopes) and cannot be granted yet — they are intentionally not issuable in this version.
+          Travel Assistant, Faction Intelligence and Smart Notifications remain planned for later releases
+          (future <span class="font-mono text-xs">faction:read</span> / <span class="font-mono text-xs">notify:read</span> scopes)
+          and cannot be granted yet.
         </li>
       </ul>
       <p class="mt-2 text-xs leading-relaxed text-fg-faint">

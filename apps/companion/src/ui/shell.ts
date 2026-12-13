@@ -349,6 +349,18 @@ export class CompanionShell {
     httpCheck.addEventListener("change", refreshHttpWarn);
     refreshHttpWarn();
 
+    const hudStripWrap = el("label", "ts-check");
+    const hudStripCheck = el("input") as HTMLInputElement;
+    hudStripCheck.type = "checkbox";
+    hudStripCheck.checked = current.hudStrip !== false;
+    hudStripWrap.append(hudStripCheck, el("span", undefined, "Show Player HUD strip"));
+
+    const hudAlertsWrap = el("label", "ts-check");
+    const hudAlertsCheck = el("input") as HTMLInputElement;
+    hudAlertsCheck.type = "checkbox";
+    hudAlertsCheck.checked = current.hudAlerts === true;
+    hudAlertsWrap.append(hudAlertsCheck, el("span", undefined, "Browser notifications for HUD timers (e.g. cooldown ready)"));
+
     const tokenLabel = el("label", "ts-label", "Pairing token");
     const tokenInput = el("input", "ts-input") as HTMLInputElement;
     tokenInput.placeholder = "tsc_… (from TornScope Settings → TornScope Companion)";
@@ -411,6 +423,8 @@ export class CompanionShell {
           theme: themeSelect.value,
           allowInsecureHttp: httpCheck.checked,
           panelPosition: posSelect.value as PanelPosition,
+          hudStrip: hudStripCheck.checked,
+          hudAlerts: hudAlertsCheck.checked,
           modules,
         });
         if (err) {
@@ -436,7 +450,7 @@ export class CompanionShell {
       "ts-note",
       "The token is stored only in your userscript manager (never in this page), is revocable in TornScope Settings, and grants the scopes shown there. Your Torn API key is never involved."
     );
-    b.append(baseLabel, baseInput, httpWarn, httpCheckWrap, tokenLabel, tokenInput, themeLabel, themeSelect, posLabel, posSelect, ...modulesSection, errorBox, btnRow, note);
+    b.append(baseLabel, baseInput, httpWarn, httpCheckWrap, hudStripWrap, hudAlertsWrap, tokenLabel, tokenInput, themeLabel, themeSelect, posLabel, posSelect, ...modulesSection, errorBox, btnRow, note);
     this.setCollapsed(false);
   }
 

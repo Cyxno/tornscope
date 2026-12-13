@@ -65,3 +65,12 @@ gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
   forceert alleen bij >20 s oude data.
 - Harness: player/state-fixture + S10 (strip/market-coexistence, lokale tick zonder
   extra polls, Player-tab, settings-open) en S11 (unavailable + scope-stop) — groen.
+
+## Fase 2.7 — HUD-settings (stand)
+
+- Schema v2 additief: `hudStrip` (default aan), `hudAlerts` (default uit) met sanitize/defaults;
+  bestaande documents migreren impliciet via defaults (geen versie-effect).
+- ⚙-formulier: twee checkboxes; module-toggle voor Player HUD bestond al generiek via registry-lijst.
+- BrowserNotifier-gate leest nu `hudAlerts` (was hard `false`); meldingen blijven opt-in + permissie-gated.
+- Web: derde scope-preset „Current + Player HUD" (`player:read`); module-overzicht bijgewerkt.
+  Bestaande tokens/presets ongewijzigd.

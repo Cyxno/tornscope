@@ -61,7 +61,7 @@ async function bootstrapInner(): Promise<void> {
   const shell = new CompanionShell();
   shellRef = shell;
   const api = createCompanionApi();
-  const notify = new BrowserNotifier(() => false);
+  const notify = new BrowserNotifier(() => getSettings().hudAlerts === true);
   const registry = new ModuleRegistry();
   registryRef = registry;
 

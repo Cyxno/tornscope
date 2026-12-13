@@ -137,10 +137,7 @@ export class PlayerHudModule implements CompanionModule {
     if (!ctx) return;
     const settings = ctx.settings();
     const enabled = settings.modules[this.id] !== false;
-    // hudStrip preference lands with the settings slice; until the
-    // field exists the strip follows module enablement.
-    const hudStrip = (settings as { hudStrip?: boolean }).hudStrip !== false;
-    ctx.shell.setHudStripVisible(enabled && hudStrip);
+    ctx.shell.setHudStripVisible(enabled && settings.hudStrip !== false);
   }
 
   async onSettingsSaved(ctx: ModuleContext): Promise<void> {

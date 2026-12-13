@@ -76,6 +76,9 @@ describe("settings schema v1 → v2 migration", () => {
     expect(settings.token).toBe("");
     expect(settings.theme).toBe("auto");
     expect(settings.allowInsecureHttp).toBe(false);
+    expect(settings.hudStrip).toBe(true);
+    expect(settings.hudAlerts).toBe(false);
+    expect(settings.modules.playerHud).toBeUndefined(); // enabled by default via registry semantics
   });
 
   it("valid v2 document wins over leftover v1 keys", async () => {
