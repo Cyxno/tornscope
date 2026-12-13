@@ -52,7 +52,7 @@ TornScope's identity is **Editorial Financial Intelligence**: a warm-paper editi
 - **Live resources and cooldown tracking** — Today shows bars with full-times, cooldowns, travel, bank maturity, education and Organized Crime as one compact dashboard; the same live state appears as a strip on every page.
 - **Daily and weekly summaries** — the account record for any day or week, preserved below Today's live dashboard.
 - **Alerts and notifications** — proactive alerts with provenance and episode semantics, an inbox with snooze and quiet hours that defer rather than drop, Discord delivery and Web Push (including iOS home-screen PWA).
-- **TornScope Companion** — an optional read-only userscript overlay on Torn.com (Item Market, Bazaar, Trade) showing your TornScope reference prices, scores, targets and watchlist in context, paired with scoped, revocable tokens; installable from your own instance and updated through it.
+- **TornScope Companion** — an optional read-only userscript overlay on Torn.com (Item Market, Bazaar, Trade) showing your TornScope reference prices, scores, targets and watchlist in context, paired with scoped, revocable tokens; installable from your own instance and updated through it. The Player HUD adds live bars, cooldowns, travel and upcoming timers on every Torn page.
 - **Paper and Ink themes** — light and dark editorial editions, system sync, chart palettes, density and motion preferences.
 - **Demo mode** — a synthetic profile with 180+ days of history to explore without an API key.
 
