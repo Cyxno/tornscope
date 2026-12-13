@@ -141,6 +141,66 @@ describe("summarizeDealObservations gates", () => {
   });
 });
 
+describe("2.15.2 scoring integrity", () => {
+  it("distinct-days gate: many points on ONE day never pass as sufficient history", () => {
+    const sameDay = Array.from({ length: 7 }, (_, i) => ({ t: NOW - i * 3600, price: 1000 }));
+    const s = summarizeDealObservations({ points: sameDay, currentPrice: 500, nowSec: NOW });
+    expect(s.gatesPassed).toBe(false);
+    expect(s.opportunityScore).toBeNull();
+    expect(s.gateReasons).toContain("insufficient_observations");
+  });
+
+  it("future points beyond tolerance are discarded (no freshness/liquidity credit)", () => {
+    const s = summarizeDealObservations({
+      points: [...strongSeries, { t: NOW + 86_400, price: 1 }],
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(s.median30d).toBe(1000);
+    expect(s.lastObservedAt).toBe(NOW);
+    // Series whose newest real point is stale must not be rescued by a future point.
+    const stale = summarizeDealObservations({
+      points: pts([[9, 1000], [8, 1000], [7, 1000], [6, 1000], [5, 1000], [4, 1000], [3, 1000]]),
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(s.gatesPassed).toBe(true);
+    expect(stale.gatesPassed).toBe(false);
+    expect(stale.gateReasons).toContain("stale_observation");
+    const futureRescue = summarizeDealObservations({
+      points: [...pts([[9, 1000], [8, 1000], [7, 1000], [6, 1000], [5, 1000], [4, 1000], [3, 1000]]), { t: NOW + 86_400, price: 500 }],
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(futureRescue.gatesPassed).toBe(false);
+    expect(futureRescue.gateReasons).toContain("stale_observation");
+  });
+
+  it("score caps by coverage: thin (<0.25) caps at 39, partial (<0.5) at 59, complete uncapped", () => {
+    const thin = summarizeDealObservations({
+      points: pts([[6, 1000], [5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 1000], [0, 1000]]),
+      currentPrice: 500,
+      nowSec: NOW,
+    });
+    expect(thin.gatesPassed).toBe(true);
+    const thinRaw = thin.scoreFactors.reduce((sum, f) => sum + f.points, 0);
+    expect(thinRaw).toBeGreaterThan(39);
+    expect(thin.opportunityScore).toBe(39);
+
+    const partial = summarizeDealObservations({
+      points: pts([[9, 1000], [8, 1000], [7, 1000], [6, 1000], [5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 1000], [0, 1000]]),
+      currentPrice: 600,
+      nowSec: NOW,
+    });
+    expect(partial.gatesPassed).toBe(true);
+    expect(partial.opportunityScore).toBe(59);
+
+    const complete = summarizeDealObservations({ points: strongSeries, currentPrice: 800, nowSec: NOW });
+    expect(complete.opportunityScore).not.toBeNull();
+    expect(complete.opportunityScore!).toBeGreaterThan(59);
+  });
+});
+
 describe("classifyLiquidity", () => {
   const base = { points30d: 16, distinctDays30d: 16, ageSeconds: 3600, volatilityCv30d: 0.2 };
   it("unknown: too few points or very stale", () => {

@@ -100,16 +100,26 @@ export interface OpportunityFilters {
   cursor?: string;
 }
 
+/**
+ * Sort keys must survive JSON cursor encoding: ±Infinity serializes to
+ * null, which the decoder rejects (2.15.2 cursor fix). Use finite
+ * sentinels beyond any real value (margin/deviation pcts are bounded by
+ * the theoretical range; scores by 0–100) so keyset paging never ends
+ * in a 400 on the page after an unscored/overflow item.
+ */
+const SORT_SENTINEL_LOW = -1e15;
+const SORT_SENTINEL_HIGH = 1e15;
+
 function sortValue(item: DealEvaluationView, sort: OpportunitySort): number {
   switch (sort) {
     case "margin":
-      return item.theoreticalNetPct ?? Number.NEGATIVE_INFINITY;
+      return item.theoreticalNetPct ?? SORT_SENTINEL_LOW;
     case "deviation":
-      return item.deviationPct ?? Number.POSITIVE_INFINITY;
+      return item.deviationPct ?? SORT_SENTINEL_HIGH;
     case "freshness":
       return item.lastObservedAt ?? 0;
     default:
-      return item.opportunityScore ?? Number.NEGATIVE_INFINITY;
+      return item.opportunityScore ?? SORT_SENTINEL_LOW;
   }
 }
 
@@ -206,7 +216,11 @@ export async function getOpportunities(
     if (filters.minScore != null && summary.opportunityScore < filters.minScore) continue;
     if (filters.minMarginPct != null && (summary.theoreticalNetPct == null || summary.theoreticalNetPct < filters.minMarginPct)) continue;
     if (filters.maxBuyPrice != null && (summary.currentPrice == null || summary.currentPrice > filters.maxBuyPrice)) continue;
+    // 2.15.2: "partial" is a real floor (partial or complete), not a no-op;
+    // gated items already exclude "unavailable" above, so this keeps
+    // exactly the items whose evidence is at least partial.
     if (filters.minConfidence === "complete" && summary.dataConfidence !== "complete") continue;
+    if (filters.minConfidence === "partial" && summary.dataConfidence === "unavailable") continue;
     const targets = targetsByItem.get(itemId) ?? [];
     const targetMatches = targets.some(
       (t) => evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice) === true

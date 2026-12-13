@@ -247,6 +247,46 @@ suite("deal finder service", () => {
     expect((await listSavedDeals(userA, { limit: 50 })).items.map((d) => d.id)).not.toContain(deal.id);
   });
 
+  it("2.15.2: minConfidence partial admits partial-confidence items; margin cursor survives null theoreticals", async () => {
+    const PARTIAL = 980_006;
+    const OVERFLOW = 980_007;
+    const OVERFLOW2 = 980_008;
+    const MAX = BigInt(Number.MAX_SAFE_INTEGER);
+    const flat10: readonly (readonly [number, bigint])[] = Array.from({ length: 10 }, (_, i) => [9 - i, 1000n] as const);
+    const maxSeries: readonly (readonly [number, bigint])[] = Array.from({ length: 16 }, (_, i) => [29 - i * 2, MAX] as const);
+    for (const [id, name, price] of [
+      [PARTIAL, "Deal Partial", 600n],
+      [OVERFLOW, "Deal Overflow", MAX],
+      [OVERFLOW2, "Deal Overflow Two", MAX],
+    ] as const) {
+      await clearItem(id);
+      await upsertCatalog(id, name, price);
+    }
+    await seedSnapshots(PARTIAL, flat10);
+    await seedSnapshots(OVERFLOW, maxSeries);
+    await seedSnapshots(OVERFLOW2, maxSeries);
+
+    const partialOnly = await getOpportunities(userA, { limit: 100, minConfidence: "partial" });
+    const partialItem = partialOnly.items.find((i) => i.itemId === PARTIAL);
+    expect(partialItem).toBeDefined();
+    expect(partialItem!.dataConfidence).toBe("partial");
+    expect(partialItem!.opportunityScore).toBe(59); // coverage 10/30 → partial cap
+
+    const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete" });
+    expect(completeOnly.items.map((i) => i.itemId)).not.toContain(PARTIAL);
+    expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);
+
+    // Margin sort: DIPPER (90%) > PARTIAL (58%) > STRONG (18.75%) > overflow items (null → sentinel).
+    // Page boundary lands on a null-margin item — the old -Infinity cursor
+    // encoded to JSON null and page 2 would 400; the sentinel must survive.
+    const page1 = await getOpportunities(userA, { limit: 4, sort: "margin" });
+    expect(page1.items).toHaveLength(4);
+    expect(page1.items[3]!.theoreticalNetPct).toBeNull();
+    expect(page1.nextCursor).not.toBeNull();
+    const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", cursor: page1.nextCursor! });
+    expect(page2.items.map((i) => i.itemId)).toEqual([OVERFLOW2]);
+  });
+
   it("opportunities: q filter, deviation sort order, and cursor paging over two strong items", async () => {
     const DIP2 = 980_005;
     const strongSeries: readonly (readonly [number, bigint])[] = [
