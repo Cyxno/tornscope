@@ -38,7 +38,55 @@ const bundle = readFileSync(bundlePath, "utf8");
 /* Fixture TornScope API (same origin as the fixture pages)            */
 /* ------------------------------------------------------------------ */
 
-const control = { failNextItems: false };
+const control = { failNextItems: false, playerMode: "ok", playerStateCalls: 0 };
+
+function fixturePlayerState(nowSec) {
+  const bar = (key, label, current, max, fullAt, regenState) => ({
+    key, label, current, max,
+    percent: Math.min(100, Math.round((current / max) * 100)),
+    overCap: Math.max(0, current - max),
+    increment: 25, intervalSeconds: 300,
+    fullAt, remainingSeconds: fullAt !== null ? Math.max(0, fullAt - nowSec) : null,
+    regenPerHour: 300, regenState, provenance: "exact",
+  });
+  const cd = (kind, label, endsAt) => ({
+    kind, label, state: endsAt === null ? "ready" : "active",
+    endsAt, remainingSeconds: endsAt === null ? null : Math.max(0, endsAt - nowSec),
+    provenance: "exact",
+  });
+  return {
+    generatedAt: nowSec,
+    serverTime: nowSec,
+    bars: {
+      state: "live", fetchedAt: nowSec * 1000,
+      data: {
+        energy: bar("energy", "Energy", 100, 150, nowSec + 125, "regenerating"),
+        nerve: bar("nerve", "Nerve", 100, 100, null, "full"),
+        happy: bar("happy", "Happy", 900, 1000, nowSec + 3600, "regenerating"),
+        life: bar("life", "Life", 800, 1000, null, "paused"),
+      },
+    },
+    cooldowns: {
+      state: "live", fetchedAt: nowSec * 1000,
+      data: { drug: cd("drug", "Drug", nowSec + 125), booster: cd("booster", "Booster", null), medical: cd("medical", "Medical", nowSec + 754) },
+    },
+    travel: {
+      state: "live", fetchedAt: nowSec * 1000,
+      data: {
+        state: "traveling", country: "Mexico", direction: "outbound", method: "Plane",
+        departedAt: nowSec - 1800, landsAt: nowSec + 600, remainingSeconds: 600,
+        durationSeconds: 2400, provenance: "exact", unavailableReason: null, requiredAccess: null,
+      },
+    },
+    player: {
+      state: "live", fetchedAt: nowSec * 1000,
+      data: { name: "FixturePlayer", level: 42, status: { state: "Okay", description: null, details: null, until: null } },
+    },
+    upcoming: [
+      { id: "cooldown:drug", category: "cooldown", title: "Drug cooldown ready", at: nowSec + 125, remainingSeconds: 125, severity: "info" },
+    ],
+  };
+}
 
 function itemContext(itemId) {
   return {
@@ -129,6 +177,17 @@ async function handleApi(req, res, body) {
       feeBps: 500,
       generatedAt: now,
     });
+  }
+  if (req.url === "/api/companion/player/state") {
+    control.playerStateCalls += 1;
+    if (control.playerMode === "scope403") {
+      return json(403, { error: { code: "access_denied", message: "This Companion token does not grant the 'player:read' scope." } });
+    }
+    if (control.playerMode === "unavailable") {
+      const un = { state: "unavailable", data: null, reason: "no_api_key", requiredAccess: "Connect a Torn API key in TornScope Settings first." };
+      return json(200, { generatedAt: now, serverTime: now, bars: un, cooldowns: un, travel: un, player: un, upcoming: [] });
+    }
+    return json(200, fixturePlayerState(now));
   }
   if (req.url === "/api/companion/watchlist") {
     return json(200, { itemId: parsed.itemId, onWatchlist: true, reactivated: false });
@@ -550,6 +609,68 @@ async function main() {
         await page.waitForTimeout(450);
       }
       check("S9 settings: survives non-market hint dispatches", Boolean(await findSelectorNodeId(cdp, 'input[type="password"]')));
+      await ctx.close();
+    }
+
+    /* S10 — Player HUD strip coexists with Market; local tick, no extra polls (2.15.1) */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "ok";
+      control.playerStateCalls = 0;
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S10 HUD: strip renders energy bar", await waitForNodeText(cdp, "#ts-hud-strip", "100/150"));
+      check("S10 HUD: market card still renders", await waitForText(cdp, "Score 72"));
+      const stripBefore = await nodeText(cdp, "#ts-hud-strip");
+      const remOf = (t) => { const m = t.match(/full (\d+):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+      const beforeSec = remOf(stripBefore);
+      let afterSec = beforeSec;
+      for (let i = 0; i < 30 && (afterSec === null || afterSec >= (beforeSec ?? 0)); i++) {
+        await page.waitForTimeout(200);
+        afterSec = remOf(await nodeText(cdp, "#ts-hud-strip"));
+      }
+      check("S10 HUD: countdown ticks locally", beforeSec !== null && afterSec !== null && afterSec < beforeSec, `before=${beforeSec} after=${afterSec}`);
+      check("S10 HUD: tick caused no extra player/state polls", control.playerStateCalls === 1, `calls=${control.playerStateCalls}`);
+      // Player tab via nav button (CDP click inside closed shadow).
+      const navNodeId = await findSelectorNodeId(cdp, ".ts-nav");
+      let tabClicked = false;
+      if (navNodeId) {
+        const { object } = await cdp.send("DOM.resolveNode", { nodeId: navNodeId });
+        const res = await cdp.send("Runtime.callFunctionOn", {
+          objectId: object.objectId,
+          functionDeclaration: "function() { const b = [...this.querySelectorAll('button')].find((x) => x.textContent.includes('Player')); if (b) { b.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; } return false; }",
+          returnByValue: true,
+        });
+        tabClicked = res.result?.value === true;
+      }
+      check("S10 HUD: Player nav button exists", tabClicked);
+      check("S10 HUD: Player tab renders cooldowns", await waitForNodeText(cdp, ".ts-body", "Medical"));
+      // Settings open: strip must survive alongside the form (1.8A split).
+      await clickSelector(cdp, ".ts-gear");
+      check("S10 HUD: settings open keeps strip", await waitForNode(cdp, 'input[type="password"]', 5000) && Boolean(await findSelectorNodeId(cdp, "#ts-hud-strip")));
+      await ctx.close();
+    }
+
+    /* S11 — Player HUD degraded + scope-denied states (2.15.1) */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "unavailable";
+      control.playerStateCalls = 0;
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S11 HUD: unavailable sections render honestly", await waitForNodeText(cdp, "#ts-hud-strip", "Bars unavailable"));
+      await ctx.close();
+    }
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "scope403";
+      const before = control.playerStateCalls;
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      check("S11 HUD: scope denial shows hint", await waitForNodeText(cdp, "#ts-hud-strip", "player:read scope"));
+      await page.waitForTimeout(2600);
+      check("S11 HUD: scope denial stops polling", control.playerStateCalls - before === 1, `delta=${control.playerStateCalls - before}`);
+      control.playerMode = "ok";
       await ctx.close();
     }
 

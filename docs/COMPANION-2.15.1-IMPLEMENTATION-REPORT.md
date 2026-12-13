@@ -57,3 +57,11 @@ gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
   skew-gecorrigeerde countdowns uit absolute timestamps, scope-denied stopgedrag.
 - `api-client.fetchPlayerState` toegevoegd; module in `main.ts` geregistreerd.
 - Pure helpers getest (`player-hud.test.ts`); renderpad volgt in Fase 2.6/2.8-harness (S10/S11).
+
+## Fase 2.6 — Polling & timer lifecycle (stand)
+
+- HUD-module: 45 s poll-timer + 1 s lokale tick (zichtbaar gated, skew-gecorrigeerd),
+  backoff-ladder, in-flight/dedupe, volledige cleanup in `destroy()`; nav-dispatch
+  forceert alleen bij >20 s oude data.
+- Harness: player/state-fixture + S10 (strip/market-coexistence, lokale tick zonder
+  extra polls, Player-tab, settings-open) en S11 (unavailable + scope-stop) — groen.

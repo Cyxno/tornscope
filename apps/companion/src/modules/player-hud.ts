@@ -74,17 +74,58 @@ export class PlayerHudModule implements CompanionModule {
   private backoffUntil = 0;
   private scopeDenied = false;
   private alertedKeys = new Set<string>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private onVisibilityChange = (): void => {
+    if (!this.ctx) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      this.stopTimers();
+    } else {
+      this.startTimers();
+      void this.poll(this.ctx);
+    }
+  };
 
   init(ctx: ModuleContext): void {
     this.ctx = ctx;
     this.updateStripVisibility();
+    this.startTimers();
     void this.poll(ctx);
   }
 
   destroy(): void {
+    this.stopTimers();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    this.ctx?.shell.setHudStripVisible(false);
     this.ctx = null;
     this.state = null;
     this.alertedKeys.clear();
+  }
+
+  private startTimers(): void {
+    if (!this.ctx || this.pollTimer !== null) return;
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    this.pollTimer = setInterval(() => {
+      if (this.ctx && !document.hidden) void this.poll(this.ctx);
+    }, 45_000);
+    this.tickTimer = setInterval(() => {
+      if (this.ctx && !document.hidden) this.render(this.ctx);
+    }, 1_000);
+  }
+
+  private stopTimers(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
   }
 
   private styledNowMs(): number {
@@ -109,14 +150,27 @@ export class PlayerHudModule implements CompanionModule {
     this.backoffUntil = 0;
     this.lastPollAt = 0;
     this.updateStripVisibility();
+    if (ctx.settings().modules[this.id] === false) {
+      this.stopTimers();
+      return;
+    }
+    this.startTimers();
     await this.poll(ctx);
   }
 
   async onPage(ctx: ModuleContext, _page: PageDispatchInfo): Promise<void> {
     this.ctx = ctx;
     this.updateStripVisibility();
-    if (ctx.settings().modules[this.id] === false) return;
-    if (Date.now() - this.lastPollAt > 20_000) await this.poll(ctx);
+    if (ctx.settings().modules[this.id] === false) {
+      this.stopTimers();
+      return;
+    }
+    this.startTimers();
+    if (Date.now() - this.lastPollAt > 20_000) {
+      await this.poll(ctx);
+    } else if (this.state) {
+      this.render(ctx);
+    }
   }
 
   private async poll(ctx: ModuleContext): Promise<void> {
