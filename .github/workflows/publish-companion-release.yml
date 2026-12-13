@@ -1,0 +1,182 @@
+name: Publish Companion Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Companion release tag (must be companion-v2.15.1)"
+        required: true
+        type: string
+        default: "companion-v2.15.1"
+      expected_sha256:
+        description: "Expected SHA-256 of the canonical Companion 2.15.1 bundle"
+        required: true
+        type: string
+        default: "dd412dbf532c4c7c21a66130e08cbe76993b1884f8d9c642e162ae1d562f4ca3"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-companion-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Cyxno/tornscope'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the immutable Companion release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Validate release identity and preconditions
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+
+          readonly expected_tag="companion-v2.15.1"
+          readonly expected_commit="3d395027546289e54b9e78fb9c472d4892efb600"
+          readonly expected_hash="dd412dbf532c4c7c21a66130e08cbe76993b1884f8d9c642e162ae1d562f4ca3"
+
+          [[ "$GITHUB_REPOSITORY" == "Cyxno/tornscope" ]] || {
+            echo "::error::Unexpected repository."
+            exit 1
+          }
+          [[ "$INPUT_TAG" == "$expected_tag" ]] || {
+            echo "::error::Only $expected_tag may be published by this workflow."
+            exit 1
+          }
+          [[ "$EXPECTED_SHA256" == "$expected_hash" ]] || {
+            echo "::error::The expected SHA-256 input must match the pinned release hash."
+            exit 1
+          }
+
+          actual_commit="$(git rev-parse HEAD)"
+          [[ "$actual_commit" == "$expected_commit" ]] || {
+            echo "::error::Tag resolves to $actual_commit, expected $expected_commit."
+            exit 1
+          }
+
+          manifest_version="$(node -p "require('./apps/companion/package.json').version")"
+          [[ "$manifest_version" == "2.15.1" ]] || {
+            echo "::error::Companion manifest version is $manifest_version, expected 2.15.1."
+            exit 1
+          }
+
+          test -f docs/RELEASE-NOTES-2.15.1.md
+          test -s docs/RELEASE-NOTES-2.15.1.md
+
+          echo "Validated $INPUT_TAG at $actual_commit (Companion $manifest_version)."
+
+      - name: Install locked workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build canonical Companion userscript
+        run: pnpm --filter @tornscope/companion build
+
+      - name: Enforce canonical bundle SHA-256
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+
+          asset="apps/web/companion-dist/tornscope-companion.user.js"
+          test -s "$asset"
+
+          actual_sha256="$(sha256sum "$asset" | awk '{print $1}')"
+          if [[ "$actual_sha256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::Bundle SHA-256 mismatch. Expected $EXPECTED_SHA256, got $actual_sha256."
+            exit 1
+          fi
+
+          grep -q '^// @name[[:space:]]*TornScope Companion$' "$asset"
+          grep -q '^// @version[[:space:]]*2\.15\.1$' "$asset"
+          echo "Canonical bundle verified: $actual_sha256"
+          echo "ASSET_PATH=$asset" >> "$GITHUB_ENV"
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$INPUT_TAG" >/dev/null 2>&1; then
+            echo "::error::A release for $INPUT_TAG already exists. Refusing to modify or overwrite it."
+            exit 1
+          fi
+
+          gh release create "$INPUT_TAG" \
+            --draft \
+            --title "TornScope Companion 2.15.1 — Player HUD" \
+            --notes-file docs/RELEASE-NOTES-2.15.1.md \
+            --verify-tag
+
+      - name: Upload the validated userscript
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$INPUT_TAG" "$ASSET_PATH"
+
+      - name: Download the draft asset and verify byte identity
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+
+          verify_dir="$RUNNER_TEMP/companion-release-verify"
+          mkdir -p "$verify_dir"
+          gh release download "$INPUT_TAG" \
+            --pattern "tornscope-companion.user.js" \
+            --dir "$verify_dir"
+
+          downloaded="$verify_dir/tornscope-companion.user.js"
+          test -s "$downloaded"
+          actual_sha256="$(sha256sum "$downloaded" | awk '{print $1}')"
+
+          if [[ "$actual_sha256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::Downloaded release asset SHA-256 mismatch. Expected $EXPECTED_SHA256, got $actual_sha256."
+            exit 1
+          fi
+
+          echo "Downloaded release asset verified: $actual_sha256"
+
+      - name: Publish only after successful asset verification
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$INPUT_TAG" --draft=false
+
+          release_json="$(gh release view "$INPUT_TAG" --json tagName,name,isDraft,isPrerelease,url,assets)"
+          echo "$release_json" | jq -e '
+            .tagName == "companion-v2.15.1" and
+            .name == "TornScope Companion 2.15.1 — Player HUD" and
+            .isDraft == false and
+            .isPrerelease == false and
+            any(.assets[]; .name == "tornscope-companion.user.js")
+          ' >/dev/null
+
+          echo "$release_json"
