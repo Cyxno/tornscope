@@ -103,6 +103,17 @@ jobs:
           fi
       - name: Build
         run: pnpm build
+      - name: Companion bundle metadata check
+        # Root build already bundles + checks; re-assert explicitly so a
+        # future build-script refactor cannot silently drop the bundle.
+        run: node scripts/ci/companion-bundle-check.mjs
+      - name: Companion browser fixture harness
+        # Real Chromium + simulated Torn pages + stubbed manager APIs
+        # (legacy and modern shapes). Fixtures only — this does not claim
+        # real manager/browser-extension integration; see the harness doc.
+        run: |
+          pnpm --filter @tornscope/companion exec playwright-core install --with-deps chromium
+          pnpm --filter @tornscope/companion test:browser
       - name: Docker compose config
         run: docker compose config --quiet
       - name: Docker compose config (dev stack)

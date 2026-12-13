@@ -17,6 +17,7 @@ export const errors = {
   noApiKey: () => new AppError("no_api_key", "No Torn API key is configured. Add one in Settings.", 409),
   invalidApiKey: (message: string) => new AppError("invalid_api_key", message, 400),
   accessDenied: (message: string) => new AppError("access_denied", message, 403),
+  unauthorized: (message: string) => new AppError("unauthorized", message, 401),
   tornUnavailable: (message: string) => new AppError("torn_unavailable", `Torn API is currently unavailable: ${message}`, 503),
   notFound: (what: string) => new AppError("not_found", `${what} not found`, 404),
   validation: (details: unknown) => new AppError("validation_error", "Request validation failed", 400, details),

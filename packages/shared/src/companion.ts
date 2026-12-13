@@ -19,16 +19,28 @@
  */
 import { z } from "zod";
 import type { DealEvaluationView } from "./deal.js";
+import {
+  CooldownStateSchema,
+  LiveBarSchema,
+  PlayerStatusSchema,
+  TravelStatusSchema,
+  UpcomingEventSchema,
+} from "./today.js";
 
 /* -------------------------------------------------------------------------- */
 /* Scopes                                                                      */
 /* -------------------------------------------------------------------------- */
 
-export const COMPANION_SCOPES = ["context:read", "watchlist:write"] as const;
+export const COMPANION_SCOPES = ["context:read", "watchlist:write", "player:read"] as const;
 export type CompanionScope = (typeof COMPANION_SCOPES)[number];
 
-/** Scopes every v1 Companion token receives (no per-token UI in v1). */
-export const COMPANION_DEFAULT_SCOPES: CompanionScope[] = [...COMPANION_SCOPES];
+/**
+ * Scopes a token receives when the caller omits `scopes` (legacy
+ * default, unchanged since 2.14.3). Deliberately NOT a spread of
+ * COMPANION_SCOPES: new scopes (e.g. player:read, 2.15.1) must never
+ * be granted implicitly to tokens created without an explicit choice.
+ */
+export const COMPANION_DEFAULT_SCOPES: CompanionScope[] = ["context:read", "watchlist:write"];
 
 /* -------------------------------------------------------------------------- */
 /* Token management inputs/views                                               */
@@ -40,6 +52,14 @@ export const CompanionTokenCreateInputSchema = z
     label: z.string().trim().min(1).max(60).optional(),
     /** Optional lifetime in days (1–365); omitted = never expires (revoke to end it). */
     expiresInDays: z.number().int().min(1).max(365).optional(),
+    /**
+     * Granted scopes (2.15.0): a non-empty subset of COMPANION_SCOPES,
+     * e.g. ["context:read"] for a read-only token. Omitted = the legacy
+     * default (all scopes), so pre-2.15.0 clients keep working and
+     * existing tokens retain their current rights unchanged. Future
+     * scopes are added to COMPANION_SCOPES only when their feature ships.
+     */
+    scopes: z.array(z.enum(COMPANION_SCOPES)).min(1).max(COMPANION_SCOPES.length).optional(),
   })
   .strict();
 export type CompanionTokenCreateInput = z.infer<typeof CompanionTokenCreateInputSchema>;
@@ -217,3 +237,64 @@ export const CompanionWatchlistAddRequestSchema = z
   })
   .strict();
 export type CompanionWatchlistAddRequest = z.infer<typeof CompanionWatchlistAddRequestSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Player state (2.15.1 HUD) — per-section degradation contract                */
+/* -------------------------------------------------------------------------- */
+
+export const CompanionPlayerStateRequestSchema = z.object({}).strict();
+export type CompanionPlayerStateRequest = z.infer<typeof CompanionPlayerStateRequestSchema>;
+
+const playerSectionLive = <T extends z.ZodTypeAny>(data: T) =>
+  z.object({ state: z.literal("live"), data, fetchedAt: z.number() });
+const playerSectionStale = <T extends z.ZodTypeAny>(data: T) =>
+  z.object({ state: z.literal("stale"), data, fetchedAt: z.number() });
+const playerSectionUnavailable = z.object({
+  state: z.literal("unavailable"),
+  data: z.null(),
+  reason: z.string(),
+  requiredAccess: z.string().nullable().optional(),
+});
+
+function playerSection<T extends z.ZodTypeAny>(data: T) {
+  return z.union([playerSectionLive(data), playerSectionStale(data), playerSectionUnavailable]);
+}
+
+const barsDataSchema = z.object({
+  energy: LiveBarSchema.nullable(),
+  nerve: LiveBarSchema.nullable(),
+  happy: LiveBarSchema.nullable(),
+  life: LiveBarSchema.nullable(),
+});
+
+const cooldownsDataSchema = z.object({
+  drug: CooldownStateSchema.nullable(),
+  booster: CooldownStateSchema.nullable(),
+  medical: CooldownStateSchema.nullable(),
+});
+
+const playerDataSchema = z.object({
+  name: z.string().nullable(),
+  level: z.number().nullable(),
+  status: PlayerStatusSchema.nullable(),
+});
+
+/**
+ * HUD payload: every section degrades independently (live / stale /
+ * unavailable with reason). Section fields are the existing Today
+ * contracts verbatim — never fabricated zeros; unavailable ⇒ null data.
+ */
+export const CompanionPlayerStateResponseSchema = z.object({
+  generatedAt: z.number(),
+  serverTime: z.number(),
+  bars: playerSection(barsDataSchema),
+  cooldowns: playerSection(cooldownsDataSchema),
+  travel: playerSection(TravelStatusSchema),
+  player: playerSection(playerDataSchema),
+  upcoming: z.array(UpcomingEventSchema),
+});
+export type CompanionPlayerStateResponse = z.infer<typeof CompanionPlayerStateResponseSchema>;
+export type CompanionPlayerSection<T> =
+  | { state: "live"; data: T; fetchedAt: number }
+  | { state: "stale"; data: T; fetchedAt: number }
+  | { state: "unavailable"; data: null; reason: string; requiredAccess?: string | null };

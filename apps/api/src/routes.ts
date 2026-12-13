@@ -79,6 +79,7 @@ import {
   getCompanionItemContexts,
   getCompanionTradeContext,
   getCompanionBazaarContext,
+  getCompanionPlayerState,
   addCompanionWatchlistItem,
   type ResolvedCompanionToken,
 } from "./services/companion.js";
@@ -87,6 +88,7 @@ import {
   CompanionItemContextRequestSchema,
   CompanionTradeContextRequestSchema,
   CompanionBazaarContextRequestSchema,
+  CompanionPlayerStateRequestSchema,
   CompanionWatchlistAddRequestSchema,
 } from "@tornscope/shared";
 import {
@@ -177,7 +179,11 @@ function currentUser(req: FastifyRequest): SessionUser {
  * MANAGEMENT (`/api/companion/tokens*`) stays on the session path below.
  */
 function isCompanionTokenPath(url: string): boolean {
-  return url.startsWith("/api/companion/context") || url === "/api/companion/watchlist";
+  return (
+    url.startsWith("/api/companion/context") ||
+    url.startsWith("/api/companion/player") ||
+    url === "/api/companion/watchlist"
+  );
 }
 
 function currentCompanion(req: FastifyRequest): ResolvedCompanionToken {
@@ -212,7 +218,9 @@ export function registerRoutes(app: FastifyInstance): void {
       const raw = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
       const resolved = await resolveCompanionToken(raw);
       const user = resolved ? await companionSessionUser(resolved.userId) : null;
-      if (!resolved || !user) throw errors.accessDenied("A valid Trading Companion token is required.");
+      // Unauthenticated (missing/invalid/expired/revoked token) is 401;
+      // authenticated-but-wrong-scope stays 403 via assertCompanionScope.
+      if (!resolved || !user) throw errors.unauthorized("A valid Trading Companion token is required.");
       (req as unknown as { currentUserValue: SessionUser; companionTokenValue: ResolvedCompanionToken }).currentUserValue = user;
       (req as unknown as { companionTokenValue: ResolvedCompanionToken }).companionTokenValue = resolved;
       const rl = checkRateLimit("companion", resolved.tokenId, 120, 60_000);
@@ -911,6 +919,13 @@ export function registerRoutes(app: FastifyInstance): void {
     const body = CompanionBazaarContextRequestSchema.safeParse(req.body);
     if (!body.success) throw errors.validation(body.error.flatten());
     return getCompanionBazaarContext(currentUser(req).id, body.data.stock);
+  });
+
+  app.post("/api/companion/player/state", async (req) => {
+    assertCompanionScope(currentCompanion(req), "player:read");
+    const body = CompanionPlayerStateRequestSchema.safeParse(req.body ?? {});
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return getCompanionPlayerState(currentUser(req).id);
   });
 
   app.post("/api/companion/watchlist", async (req) => {

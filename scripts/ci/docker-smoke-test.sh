@@ -127,6 +127,28 @@ if [[ "$page" != "200" ]]; then
 fi
 echo "==> Web page returned 200 (via Live redirect from /)"
 
+# Companion install/update endpoint (2.15.0 / F2): the web image must serve
+# the userscript at /companion/tornscope-companion.user.js with a JS
+# content type, the update-channel header, and a @version matching the
+# repo's Companion manifest. The update channel value itself depends on
+# operator ORIGIN config (CI sets none beyond compose defaults), so only
+# its presence + a legal value are asserted — never a specific origin.
+EXPECTED_COMPANION_VERSION=$(node -p "require('./apps/companion/package.json').version" 2>/dev/null || echo "")
+companion_headers=$(curl -s -m 10 -D - -o /tmp/smoke-companion.user.js "$WEB_URL/companion/tornscope-companion.user.js" 2>/dev/null | tr -d '\r')
+companion_ct=$(printf '%s\n' "$companion_headers" | awk 'tolower($1)=="content-type:"{print tolower($0)}')
+companion_channel=$(printf '%s\n' "$companion_headers" | awk 'tolower($1)=="x-tornscope-update-channel:"{print $2}')
+if ! printf '%s\n' "$companion_headers" | grep -qi "^HTTP/.* 200"; then
+  fail "Companion userscript endpoint did not return 200"
+elif [[ "$companion_ct" != *"javascript"* ]]; then
+  fail "Companion userscript content-type is not JavaScript (got: $companion_ct)"
+elif [[ "$companion_channel" != "instance" && "$companion_channel" != "unconfigured" ]]; then
+  fail "Companion update-channel header missing/illegal (got: '$companion_channel')"
+elif [[ -n "$EXPECTED_COMPANION_VERSION" ]] && ! grep -Eq "^// @version[[:space:]]+${EXPECTED_COMPANION_VERSION}[[:space:]]*$" /tmp/smoke-companion.user.js; then
+  fail "Companion @version != apps/companion/package.json version ($EXPECTED_COMPANION_VERSION)"
+else
+  echo "==> Companion endpoint OK (200, JS content-type, channel=$companion_channel, @version=$EXPECTED_COMPANION_VERSION)"
+fi
+
 # Build-identity assertion (V1.0 hardening): the READY api container must
 # report exactly the GIT_SHA the images were built with — catches stale
 # cached images / miswired GIT_SHA injection masquerading as a green build.

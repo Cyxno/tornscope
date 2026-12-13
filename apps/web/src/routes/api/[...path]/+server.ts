@@ -74,6 +74,13 @@ const handler: RequestHandler = async ({ request, params, url, getClientAddress 
   };
   const cookie = request.headers.get("cookie");
   if (cookie) headers.cookie = cookie;
+  // Bearer credentials (Companion pairing tokens) must reach the API:
+  // the Companion authenticates ONLY via Authorization against
+  // /api/companion/* and sends no session cookie. Dropping this header
+  // at the proxy made every Companion request arrive unauthenticated
+  // (403 "valid token required") regardless of token validity (1.8C).
+  const authorization = request.headers.get("authorization");
+  if (authorization) headers.authorization = authorization;
   // Body-less mutations (DELETE, payload-free POST) must NOT carry a
   // content-type: the backend's JSON parser would reject the empty body
   // ("Body cannot be empty when content-type is set"). Only attach one when

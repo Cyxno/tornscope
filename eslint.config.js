@@ -33,5 +33,25 @@ export default tseslint.config(
   {
     files: ["**/*.svelte", "**/*.test.ts", "**/tests/**"],
     rules: { "@typescript-eslint/no-unused-vars": "off" },
+  },
+  {
+    // Playwright browser fixture harness: Node script that also holds
+    // browser-context callbacks (page.evaluate) — declare both worlds.
+    files: ["apps/companion/tests/browser/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        console: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        setInterval: "readonly",
+        clearInterval: "readonly",
+        URL: "readonly",
+        window: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        Event: "readonly",
+      },
+    },
   }
 );

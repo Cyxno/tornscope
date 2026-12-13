@@ -42,3 +42,15 @@ disclosure for the full model. Session tokens are 32-byte random, stored as
 SHA-256 hashes, HttpOnly, SameSite=Lax, Secure on HTTPS, with server-side
 absolute (365d) + idle (90d) expiry. All tenant data is isolated per browser
 profile; the server owner role provides no cross-user data access.
+
+## Companion tokens
+
+The optional TornScope Companion userscript authenticates with separate
+pairing tokens (Settings → TornScope Companion): 256-bit random bearer
+secrets, stored server-side only as SHA-256 hashes, shown in plaintext
+exactly once at creation, scoped (`context:read`, `watchlist:write`),
+optionally expiring, and revocable per token with immediate effect.
+Companion tokens authenticate ONLY the `/api/companion/*` context and
+watchlist endpoints — never token management, sessions, or any Torn API
+access (the Torn API key never leaves the server). Report a lost or
+leaked token immediately so it can be revoked; never post one in an issue.

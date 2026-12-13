@@ -30,11 +30,15 @@ const info = [];
 
 // ---- 1. Version coherence -------------------------------------------------
 const rootPkg = read("package.json");
+// The Companion userscript is versioned independently of the TornScope app
+// (its own release line: 2.15.x while the app stays on its own version).
+// It is therefore excluded from app coherence below and instead checked
+// for presence + semver shape here; banner==manifest coherence for the
+// built bundle is enforced by scripts/ci/companion-bundle-check.mjs.
 const workspacePaths = [
   "apps/api",
   "apps/web",
   "apps/worker",
-  "apps/companion",
   "packages/shared",
   "packages/analytics",
   "packages/database",
@@ -45,7 +49,13 @@ const mismatched = workspacePaths.filter((p) => read(`${p}/package.json`).versio
 if (mismatched.length > 0) {
   problems.push(`version mismatch with root ${rootPkg.version}: ${mismatched.join(", ")}`);
 } else {
-  info.push(`all ${workspacePaths.length + 1} package versions == ${rootPkg.version}`);
+  info.push(`all ${workspacePaths.length + 1} app package versions == ${rootPkg.version}`);
+}
+const companionVersion = read("apps/companion/package.json").version;
+if (!/^\d+\.\d+\.\d+$/.test(companionVersion ?? "")) {
+  problems.push(`apps/companion version ${JSON.stringify(companionVersion)} is not a plain x.y.z version`);
+} else {
+  info.push(`companion independently versioned: ${companionVersion}`);
 }
 
 // ---- 2. Package-manager coherence ------------------------------------------

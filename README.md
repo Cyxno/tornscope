@@ -52,6 +52,7 @@ TornScope's identity is **Editorial Financial Intelligence**: a warm-paper editi
 - **Live resources and cooldown tracking** — Today shows bars with full-times, cooldowns, travel, bank maturity, education and Organized Crime as one compact dashboard; the same live state appears as a strip on every page.
 - **Daily and weekly summaries** — the account record for any day or week, preserved below Today's live dashboard.
 - **Alerts and notifications** — proactive alerts with provenance and episode semantics, an inbox with snooze and quiet hours that defer rather than drop, Discord delivery and Web Push (including iOS home-screen PWA).
+- **TornScope Companion** — an optional read-only userscript overlay on Torn.com (Item Market, Bazaar, Trade) showing your TornScope reference prices, scores, targets and watchlist in context, paired with scoped, revocable tokens; installable from your own instance and updated through it. The Player HUD adds live bars, cooldowns, travel and upcoming timers on every Torn page.
 - **Paper and Ink themes** — light and dark editorial editions, system sync, chart palettes, density and motion preferences.
 - **Demo mode** — a synthetic profile with 180+ days of history to explore without an API key.
 
@@ -177,6 +178,7 @@ tornscope/
 ├── apps/
 │   ├── web/          SvelteKit frontend (Editorial Financial Intelligence UI)
 │   ├── api/          Fastify API + migration runtime
+│   ├── companion/    TornScope Companion userscript (modular Core + Market module, single-file bundle)
 │   └── worker/       BullMQ sync workers + scheduler + notification engine
 ├── packages/
 │   ├── torn-api/     Torn API v2 client (rate limiter, retry, typed endpoints)
@@ -198,6 +200,7 @@ tornscope/
 | Configuration | [.env.example](.env.example) · [docs/CONFIGURATION.md](docs/CONFIGURATION.md) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) |
 | Architecture | [docs/2.0-ARCHITECTURE.md](docs/2.0-ARCHITECTURE.md) · [docs/torn-api-notes.md](docs/torn-api-notes.md) |
 | Features | [docs/ANALYTICS.md](docs/ANALYTICS.md) · [docs/ECONOMY-ANALYTICS.md](docs/ECONOMY-ANALYTICS.md) · [docs/APPEARANCE.md](docs/APPEARANCE.md) |
+| Companion | [Install](docs/COMPANION-INSTALL.md) · [Architecture & security](docs/TRADING-COMPANION.md) · [Live test checklist](docs/COMPANION-LIVE-TEST.md) |
 | Development | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Deployment | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) · [docs/BACKUP.md](docs/BACKUP.md) · [docs/HOSTED-SECURITY.md](docs/HOSTED-SECURITY.md) |
 | Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.14.0.md](docs/RELEASE-NOTES-2.14.0.md) · in-app `/changelog` |
