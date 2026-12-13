@@ -8,6 +8,7 @@
 import type {
   CompanionBazaarContextResponse,
   CompanionItemContextResponse,
+  CompanionPlayerStateResponse,
   CompanionTradeContextResponse,
 } from "@tornscope/shared";
 import { gmHttpRequest, type GmHttpDetails, type GmHttpResponse } from "./gm-bridge.js";
@@ -48,6 +49,7 @@ export interface CompanionApi {
   ): Promise<CompanionTradeContextResponse>;
   fetchBazaarContext(settings: ApiSettings, stock: WireLine[]): Promise<CompanionBazaarContextResponse>;
   addToWatchlist(settings: ApiSettings, itemId: number): Promise<{ itemId: number; onWatchlist: boolean; reactivated: boolean }>;
+  fetchPlayerState(settings: ApiSettings): Promise<CompanionPlayerStateResponse>;
 }
 
 export interface WireLine {
@@ -146,6 +148,8 @@ export function createCompanionApi(transport: HttpTransport = gmHttpRequest): Co
       postJson<CompanionBazaarContextResponse>(settings, "/api/companion/context/bazaar", { stock: toWireLines(stock) }),
     addToWatchlist: (settings, itemId) =>
       postJson(settings, "/api/companion/watchlist", { itemId }),
+    fetchPlayerState: (settings) =>
+      postJson<CompanionPlayerStateResponse>(settings, "/api/companion/player/state", {}),
   };
 }
 
@@ -155,3 +159,4 @@ export const fetchItemContexts = defaultApi.fetchItemContexts;
 export const fetchTradeContext = defaultApi.fetchTradeContext;
 export const fetchBazaarContext = defaultApi.fetchBazaarContext;
 export const addToWatchlist = defaultApi.addToWatchlist;
+export const fetchPlayerState = defaultApi.fetchPlayerState;

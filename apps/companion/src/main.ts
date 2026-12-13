@@ -26,6 +26,7 @@ import {
   type CompanionSettings,
 } from "./core/settings.js";
 import { createMarketModule, type MarketModule } from "./modules/market.js";
+import { createPlayerHudModule } from "./modules/player-hud.js";
 import { detectPageKind } from "./parsers/parsers.js";
 import { CompanionShell } from "./ui/shell.js";
 import { resolveTheme } from "./ui/theme.js";
@@ -75,6 +76,7 @@ async function bootstrapInner(): Promise<void> {
 
   market = createMarketModule();
   registry.register(market);
+  registry.register(createPlayerHudModule());
   await registry.initAll(ctx, settings);
 
   const dispatch = async (): Promise<void> => {

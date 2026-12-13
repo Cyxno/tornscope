@@ -49,3 +49,11 @@ gedragsduplicatie is ~20 regels gating-logica. Acceptatiecriteria ongewijzigd.
   `["context:read","watchlist:write"]` (geen impliciete grants). DTO's in `shared/companion.ts` hergebruiken Today-schema's.
 - Tests: scope-gating + degradatie in `companion.test.ts` (DB-gated; lokaal typecheck/unit groen, volledige run in Fase 2.8/CI).
 - Commit: `feat(api): add companion player state endpoint` (incl. scope-enforcement per plan-atomiciteit; web-preset volgt in Fase 2.7-slice).
+
+## Fase 2.5 — Player HUD-module (stand)
+
+- `modules/player-hud.ts`: globale module (`pageKinds: []`), strip-render in shell-slot,
+  Player-tab (bars/cooldowns/travel/status/upcoming, per-sectie unavailable-teksten),
+  skew-gecorrigeerde countdowns uit absolute timestamps, scope-denied stopgedrag.
+- `api-client.fetchPlayerState` toegevoegd; module in `main.ts` geregistreerd.
+- Pure helpers getest (`player-hud.test.ts`); renderpad volgt in Fase 2.6/2.8-harness (S10/S11).
