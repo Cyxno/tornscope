@@ -31,6 +31,15 @@ export class CompanionApiError extends Error {
   }
 }
 
+/** Pull the server's user-facing message out of the {error:{message}} envelope, if present. */
+function extractServerErrorMessage(parsed: unknown): string | null {
+  if (!parsed || typeof parsed !== "object") return null;
+  const err = (parsed as { error?: unknown }).error;
+  if (!err || typeof err !== "object") return null;
+  const msg = (err as { message?: unknown }).message;
+  return typeof msg === "string" && msg.trim() ? msg.trim() : null;
+}
+
 export interface CompanionApi {
   fetchItemContexts(settings: ApiSettings, itemIds: number[]): Promise<CompanionItemContextResponse>;
   fetchTradeContext(
@@ -91,16 +100,28 @@ export function createCompanionApi(transport: HttpTransport = gmHttpRequest): Co
     } catch {
       throw new CompanionApiError("bad_response", `Unexpected response (HTTP ${res.status}) from TornScope.`);
     }
+    // The server distinguishes invalid token (403 "A valid Trading
+    // Companion token is required.") from scope denial (403 "This
+    // Companion token does not grant the '…' scope.") ONLY by the
+    // envelope message — surface it instead of guessing from status
+    // alone (1.8B: a revoked/stale token was misreported as a scope
+    // problem, sending the user to hunt for a scope that was correct).
+    const serverMessage = extractServerErrorMessage(parsed);
     if (res.status === 401) {
-      throw new CompanionApiError("unauthorized", "Pairing token rejected — re-pair from TornScope Settings.");
+      throw new CompanionApiError("unauthorized", serverMessage ?? "Pairing token rejected — re-pair from TornScope Settings.");
     }
     if (res.status === 403) {
-      // Authenticated but refused: in practice a scope the token lacks
-      // (e.g. watchlist-add with a read-only token) — say so plainly
-      // instead of claiming the token itself is invalid.
+      if (serverMessage && /does not grant/i.test(serverMessage)) {
+        throw new CompanionApiError(
+          "forbidden",
+          `${serverMessage} Re-pair with a token that includes it (Settings → TornScope Companion).`
+        );
+      }
       throw new CompanionApiError(
-        "forbidden",
-        "TornScope refused this request — this pairing token may lack the scope it needs. Re-pair with a token that includes it (Settings → TornScope Companion)."
+        "unauthorized",
+        serverMessage
+          ? `${serverMessage} Re-pair from TornScope Settings → TornScope Companion on this instance.`
+          : "Pairing token rejected — re-pair from TornScope Settings."
       );
     }
     if (res.status === 404) {

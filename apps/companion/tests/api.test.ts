@@ -52,13 +52,30 @@ describe("companion API client wire format", () => {
     expect((err as Error).message).not.toContain(SETTINGS.token);
   });
 
-  it("maps 403 to a distinct forbidden error (scope denied ≠ invalid token)", async () => {
-    const { transport } = fakeTransport(JSON.stringify({ error: "scope" }), 403);
+  it("maps a scope-denied 403 to forbidden and surfaces the server message (1.8B)", async () => {
+    const { transport } = fakeTransport(
+      JSON.stringify({ error: { code: "access_denied", message: "This Companion token does not grant the 'watchlist:write' scope." } }),
+      403
+    );
     const api = createCompanionApi(transport);
     const err = await api.addToWatchlist(SETTINGS, 206).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CompanionApiError);
     expect((err as CompanionApiError).kind).toBe("forbidden");
-    expect((err as Error).message).toContain("scope");
+    expect((err as Error).message).toContain("does not grant");
+    expect((err as Error).message).not.toContain(SETTINGS.token);
+  });
+
+  it("maps an invalid-token 403 to unauthorized with the server reason, not a scope guess (1.8B regression)", async () => {
+    const { transport } = fakeTransport(
+      JSON.stringify({ error: { code: "access_denied", message: "A valid Trading Companion token is required." } }),
+      403
+    );
+    const api = createCompanionApi(transport);
+    const err = await api.fetchItemContexts(SETTINGS, [206]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CompanionApiError);
+    expect((err as CompanionApiError).kind).toBe("unauthorized");
+    expect((err as Error).message).toContain("A valid Trading Companion token is required.");
+    expect((err as Error).message).not.toContain("does not grant");
     expect((err as Error).message).not.toContain(SETTINGS.token);
   });
 

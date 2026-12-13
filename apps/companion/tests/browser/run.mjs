@@ -99,7 +99,9 @@ async function handleApi(req, res, body) {
   if (req.url === "/api/companion/context/items") {
     if (control.failNextItems) {
       control.failNextItems = false;
-      return json(403, { error: "rejected once (fixture)" });
+      // Real server envelope shape ({error:{code,message}}) with a scope denial,
+      // so the client surfaces the server wording (1.8B fix).
+      return json(403, { error: { code: "access_denied", message: "This Companion token does not grant the 'context:read' scope." } });
     }
     const ids = Array.isArray(parsed.itemIds) ? parsed.itemIds : [];
     return json(200, { items: ids.map(itemContext), generatedAt: now });
@@ -468,9 +470,9 @@ async function main() {
       await page.goto(`${base}/imarket.php`);
       await page.evaluate(() => fetch("/__control/fail-next-items").catch(() => undefined));
       await injectBundle(page);
-      // Fixture answers 403 once → api-client maps it to the typed
-      // "forbidden" error (scope-refusal wording, not token-rejected).
-      check("S6 recovery: failed fetch shows typed error", await waitForNodeText(cdp, ".ts-err", "refused"));
+      // Fixture answers 403 once (scope denial envelope) → api-client surfaces
+      // the server wording as a typed forbidden error (1.8B fix).
+      check("S6 recovery: failed fetch shows typed error", await waitForNodeText(cdp, ".ts-err", "does not grant"));
       await page.waitForTimeout(5_400); // failure backoff (bounded retry, F5)
       await page.evaluate(() => document.body.appendChild(document.createElement("div")));
       // "Score 72" exists only in the panel (fixture rows say "Xanax" in
