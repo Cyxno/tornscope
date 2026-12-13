@@ -80,13 +80,22 @@ below needs a person in a real browser. Do not substitute mocks.
 - [ ] Changing item (hash/page navigation) updates the card.
 
 ### Bazaar (your bazaar.php)
-- [ ] Stock lines recognized with correct quantities. **Specifically
-      confirm a price-editor input is never read as quantity.**
+- [ ] **Empty own bazaar:** if you have never listed items, the correct
+      result is exactly "No bazaar stock recognised on this page." —
+      that is the honest empty state, **not** a parser failure. Do not
+      report it as a defect; note it as "empty stock (expected)".
+- [ ] Stock lines recognized with correct quantities **(requires a
+      non-empty bazaar — only validatable with items actually listed;
+      fixture-proven only until then)**. **Specifically confirm a
+      price-editor input is never read as quantity.**
 - [ ] Totals: stock market value; known cost total flagged
       `(partial)` when some lines have unknown basis; lines without a
       recorded TornScope cost basis show `unknown` — never a current
       price substituted as cost.
 - [ ] Skipped-row note appears if any row's quantity was unrecognized.
+- [ ] Distinguish in your report: (a) empty bazaar → expected message;
+      (b) stocked bazaar but items not recognised → parser defect,
+      screenshot the bazaar area (no credentials visible).
 
 ### Trade (trade.php — view only, do not act on the trade)
 - [ ] Receipt shows both sides separately **or** one explicitly

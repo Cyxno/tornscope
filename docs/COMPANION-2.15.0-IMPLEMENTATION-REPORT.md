@@ -749,4 +749,22 @@ testbuild — productie draait gepind op `2.14.3`).
 
 ---
 
-*Einde Fase 1.8D (tussenstand). STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
+## 19. Fase 1.9 — Statusaddendum & 2.15.1-voorbereiding (13 december 2026)
+
+- **Actuele stand:** branch `feat/companion-2.15.0-foundation` @ `b5650da` = remote HEAD;
+  PR #9 OPEN/MERGEABLE; CI op die SHA groen (verify + docker). Alle 1.8A/1.8B/1.8C-fixes in code aanwezig.
+- **Live bevestigd:** installatie, authenticatie, Item Market, Settings-stabiliteit,
+  update-infrastructuur (gebruikerssessies Fase 1.8/1.8D).
+- **Bazaar-classificatie (correctie op eerdere losse melding):** "No bazaar stock recognised"
+  is bij een lege eigen bazaar de correcte leeg-staat. De testinstance toont voor dit account
+  0 posities/transacties en 0 bazaar-calls — er is simpelweg geen voorraad om te herkennen.
+  Herkenning van een **gevulde** bazaar blijft fixture-bewezen en live **niet volledig
+  gevalideerd** (zie checklist-onderscheid in `COMPANION-LIVE-TEST.md`). Geen defect vastgesteld.
+- **2.15.1 Player HUD:** onderzoek en ontwerp vastgelegd in
+  `docs/COMPANION-2.15.1-PLAYER-HUD-PLAN.md` (data-audit, endpoint/scope-voorstel,
+  shell-strip, cadans 45 s + lokale tick, roadmap t/m 2.16.0).
+  **Advies: GO-WITH-FIXES** met vier ontwerpvoorwaarden (§10 van het plan).
+
+---
+
+*Einde Fase 1.9-addendum. STOP — geen implementatie, merge of release zonder afzonderlijke toestemming.*
