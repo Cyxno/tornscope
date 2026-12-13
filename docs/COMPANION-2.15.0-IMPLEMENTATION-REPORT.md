@@ -607,4 +607,62 @@ beide in de harness hersteld, geen productcodewijziging.
 
 ---
 
-*Einde Fase 1.8A. STOP — wacht op nieuwe toestemming voor hervatting van de live browsercheck.*
+## 16. Fase 1.8B — Pairing Scope Failure Investigation (13 december 2026)
+
+Melding uit de live test: paneel toont
+`TornScope refused this request — this pairing token may lack the scope it needs…`.
+Diagnose eerst, codewijziging pas na bewijs.
+
+### Bewijs (testinstance, alleen-lezen)
+
+- **Endpoint:** alle 7 paneelcalls zijn `POST /api/companion/context/items` → **403**
+  (API-logs testinstance, req-correlatie; geen andere companion-403 in het venster).
+- **Vereiste scope:** `context:read` (`routes.ts` context/items → `assertCompanionScope`).
+- **Tokentabel (test-DB):** er bestaan drie tokens. De actuele `live-test-18`
+  (`cmxm3ys6s001fp401xxe82ov0`, aangemaakt 17:19:04) heeft exact
+  `["context:read","watchlist:write"]`, geen expiry, niet ingetrokken — correct.
+  Een eerdere `live-test-18` is om **17:19:01 ingetrokken** (revoke in dezelfde sessie),
+  daarna pas hergenereerd. **Geen** van de tokens heeft een `lastUsedAt`: de actuele token is
+  nooit succesvol geresolveerd.
+- **Conclusie oorzaak (primair):** het paneel presenteert níét de actuele token — vrijwel
+  zeker nog de ingetrokken eerste token (of een onvolledig gekopieerde waarde). De server
+  resolve't die hash niet (ingetrokken) en antwoordt generiek 403
+  “A valid Trading Companion token is required.”. Server-scope-enforcement en tokenconfiguratie
+  zijn aantoonbaar correct; testinstance draait de verwachte branchcode.
+- **Contribuerende clientfout:** de client gooide de servermelding weg en plakte bij élke 403
+  de scope-template — de gebruiker werd naar een scopeprobleem gestuurd dat niet bestond.
+
+### Directe remedie voor de gebruiker (geen code nodig)
+
+Maak in **Settings → TornScope Companion op de testinstance** (`http://192.168.1.2:15173`) een
+verse token aan (label `live-test-18b`, Current Companion), kopieer de plaintext exact één keer,
+plak die in het paneel (⚙) samen met de URL `http://192.168.1.2:15173` (+ HTTP-opt-in), Save →
+Test connection. Oude tokens kunnen daarna ingetrokken worden.
+
+### Gerichte fix (`d958d5b`)
+
+Alleen client (`core/api-client.ts`): de `{error:{code,message}}`-envelop wordt nu gelezen —
+scope-403 (`…does not grant…`) blijft `forbidden` mét serverspecifieke tekst; ongeldige-token-403
+wordt `unauthorized` mét de werkelijke serverreden (“A valid Trading Companion token is
+required.”) i.p.v. een gegokte scope-melding. Geen servercontractwijziging.
+Regressietests: beide envelopvormen in `api.test.ts`; harness-S6-fixture naar de echte envelop
+bijgewerkt. Browserharness 23/23, unit 63/63 (companion+web), bundle-check groen.
+Gefixte bundle is in de testinstance gedeployed (endpoint serveert hem al).
+
+### CI
+
+Run `49140032676` op `d958d5b`: attempt 1 verify ❌ op één bestaande flake
+(`economy-analytics` compare=prev deep-equal; bestand/code onaangeraakt door deze branch,
+groen in alle eerdere runs) → `gh run rerun --failed` attempt 2: **verify ✅ + docker ✅**.
+Dezelfde IPC-grap als §13: bestaande, tijd-/load-gevoelige suites af en toe; geen branchcode.
+
+### Status
+
+Diagnose rond: tokenconfiguratie en server-enforcement correct; paneel hield een ingetrokken
+token vast en de client meldde dat verkeerd. Met frisse token (instructies hierboven) moet de
+live test hervat kunnen worden. **STOP** — hervatting live check + updategang (v2.14.4 gestaged)
+in Fase 1.8C op uw sein.
+
+---
+
+*Einde Fase 1.8B. STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
