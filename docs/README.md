@@ -33,6 +33,13 @@ Start with the [README](../README.md) (quick start, deployment, configuration es
 - [Decision intelligence](DECISION-INTELLIGENCE.md) · [Decision intelligence — performance](DECISION-INTELLIGENCE-PERFORMANCE.md)
 - [Data confidence](DATA-CONFIDENCE.md) · [Value coverage](VALUE-COVERAGE.md) · [Date & time handling](DATETIME.md)
 
+## Companion
+
+- [Install guide](COMPANION-INSTALL.md) — managers, instance install/update URL, pairing, HTTPS rules.
+- [Architecture & security model](TRADING-COMPANION.md) — Core/modules, token scopes, update endpoint, test coverage.
+- [Guided live test](COMPANION-LIVE-TEST.md) — real-manager / real-Torn.com checklist (fixtures run in CI; this proves the rest).
+- [2.15.0 architecture audit](COMPANION-2.15.0-ARCHITECTURE-AUDIT.md) — Fase 0 inventory, blueprint and roadmap (evidence).
+
 ## Development & releases
 
 - [Contributing](../CONTRIBUTING.md)

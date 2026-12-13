@@ -333,9 +333,9 @@ null-price-day illiquidity signal remains a documented future candidate.
 (4) Fee presets carry inference risk (§9 calculator paragraph).
 (5) Alert scanning is watchlist-scoped by design.
 
-## 10. Trading Companion (2.14.3)
+## 10. TornScope Companion (2.14.3; Core in 2.15.0)
 
-A read-only Tampermonkey/Greasemonkey userscript overlay on Torn.com
+A read-only Tampermonkey/Violentmonkey/Greasemonkey 4 userscript overlay on Torn.com
 (Item Market, Trade, Bazaar) backed by the same calculations as this
 document describes — no second engine, no Companion database, no Torn
 API key in the browser. Pairing uses scoped, revocable bearer tokens

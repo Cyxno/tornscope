@@ -1,14 +1,16 @@
-# Trading Companion — guided live test (your own Torn.com session)
+# TornScope Companion — guided live test (your own Torn.com session)
 
 Goal: confirm the Companion overlay works against **real** Torn.com
-markup (the release was validated against fixture pages; this is the
-one remaining acceptance check). ~10 minutes. You need: a userscript
-manager (Tampermonkey/Greasemonkey/Violentmonkey), a running TornScope
-2.14.3 instance you can log into, and this checklist.
+markup in a **real userscript manager** (fixture tests with stubbed GM
+APIs run in CI — `apps/companion/tests/browser/` — but they cannot
+prove extension integration or live markup; this checklist is that
+remaining acceptance check). ~15 minutes. You need: a userscript
+manager (Tampermonkey, Violentmonkey or Greasemonkey 4), a running
+TornScope instance you can log into, and this checklist.
 
 **Safety rules:** never accept/send/modify a trade during this test;
 never edit bazaar listings; use a temporary pairing token and revoke
-it when done (Settings → Trading Companion → Revoke). Your Torn API
+it when done (Settings → TornScope Companion → Revoke). Your Torn API
 key is never entered into the userscript — pairing uses only the
 `tsc_…` token TornScope issues.
 
@@ -16,7 +18,9 @@ key is never entered into the userscript — pairing uses only the
 
 1. Install the script from your instance:
    `https://<your-instance>/companion/tornscope-companion.user.js`
-2. In TornScope **Settings → Trading Companion**, create a token
+   (Settings → TornScope Companion shows the absolute URL + offered
+   version + update-channel state for this instance.)
+2. In TornScope **Settings → TornScope Companion**, create a token
    (label e.g. `live-test`, expiry 30 days is plenty) and copy it.
 3. Open any Torn.com page → userscript menu → “TornScope Companion —
    settings” (or the panel ⚙): enter instance URL + token → Save →
@@ -53,10 +57,26 @@ key is never entered into the userscript — pairing uses only the
       separate figures; `(partial)` flags where data is missing;
       unknown purchase value stays `unknown`.
 
+### Update check (per manager)
+- [ ] The manager shows the script version matching the instance's
+      offered version (Settings → TornScope Companion).
+- [ ] Install was from this instance's URL (manager shows that source);
+      “check for updates” completes without error. (If the instance
+      reports its update channel as unconfigured, note it — updates
+      will not arrive until the operator sets ORIGIN/APP_BASE_URL;
+      manual reinstall is the workaround.)
+
+### Panel behavior
+- [ ] Collapse the panel, reload the page: it stays collapsed
+      (settings v2 persistence). Expand again for the checks above.
+- [ ] Panel position can be changed in ⚙ and persists.
+
 ### Pairing/security spot-checks
 - [ ] Wrong token → panel shows rejection (no crash, no data).
 - [ ] Revoke the token in Settings → panel stops receiving data
       immediately (reload a page).
+- [ ] An `http://` instance URL is rejected in ⚙ unless the explicit
+      insecure-HTTP override is ticked (and warns when ticked).
 - [ ] Browser console shows no token and no Companion errors
       (DevTools → Console; the script logs nothing sensitive).
 

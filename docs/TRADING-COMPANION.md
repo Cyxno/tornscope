@@ -1,4 +1,8 @@
-# Trading Companion (2.14.3) — architecture & security model
+# TornScope Companion — architecture & security model
+
+(2.14.3 introduced the Trading Companion; 2.15.0 adds the modular Core,
+the instance install/update endpoint and token scope choice. This
+document describes the current implementation.)
 
 The Trading Companion is a **thin, read-mostly userscript overlay** on
 Torn.com. It is not a second trading engine: there is no Companion
@@ -12,17 +16,17 @@ computed by the existing TornScope backend — the Deal Finder summarizer
 
 | Piece | Location | Role |
 |---|---|---|
-| Userscript source | `apps/companion/src/` (TypeScript) | Page detection + defensive parsers (identity/quantity only), shadow-DOM panel, GM_xmlhttpRequest client. Bundled by esbuild to a single `.user.js`. |
-| Distribution | Web image serves `/companion/tornscope-companion.user.js` (built into `apps/web/static/companion/` by `docker/web.Dockerfile`) | Tampermonkey/Greasemonkey/Violentmonkey install + `@version` updates, versioned with the release. |
+| Userscript source | `apps/companion/src/` (TypeScript): `core/` (GM bridge, settings v2, API client, registry, lifecycle, events, notifier), `ui/` (shell/widgets/theme), `parsers/`, `modules/market.ts` | One internal module registry; the Market module carries the original item/bazaar/trade behavior. Bundled by esbuild to a single `.user.js`. |
+| Distribution | Bundle built to `apps/web/companion-dist/`; the web server serves it at `/companion/tornscope-companion.user.js` (`src/routes/companion/tornscope-companion.user.js/+server.ts`) with instance-specific absolute `@updateURL`/`@downloadURL` metadata injected from operator `ORIGIN`/`APP_BASE_URL` (never the request Host) | Tampermonkey/Violentmonkey/Greasemonkey 4 install + updates, versioned with the release; `x-tornscope-update-channel` advertises configured vs unconfigured |
 | Contracts | `packages/shared/src/companion.ts` | Strict Zod inputs + DTOs for tokens and contexts. |
 | API service | `apps/api/src/services/companion.ts` | Token lifecycle/auth, batched context loading, valuations via the shared calculator. |
 | API routes | `apps/api/src/routes.ts` (`/api/companion/*`) | Session-managed token CRUD + token-authenticated context/watchlist endpoints. |
-| Data | `CompanionToken` table (migration `20261212171745_companion_tokens`) | SHA-256 token hashes + metadata. Nothing else is stored. |
-| Settings UI | Settings → Trading Companion (`CompanionSettings.svelte`) | Create (shown once), list, revoke tokens; install link. |
+| Data | `CompanionToken` table (migration `20261212171745_companion_tokens`) | SHA-256 token hashes + metadata (scopes as JSON — no migration needed for scope choices). Nothing else is stored. |
+| Settings UI | Settings → TornScope Companion (`CompanionSettings.svelte`, dedicated tab) | Instance status + offered version, install URL, create with scope choice (shown once), list with expiry, revoke, HTTPS warning, module overview, troubleshooting. |
 
-Users who never install the userscript see no change: no tokens exist, no
-pages render differently, and the API surface answers 404 when
-`COMPANION_ENABLED=false`.
+Users who never install the userscript get no overlay and no data
+surface (the API answers 404 when `COMPANION_ENABLED=false`); the
+Settings tab itself is visible to signed-in users by design.
 
 ## 2. Page integrations
 
@@ -65,7 +69,10 @@ the userscript), and not a browser session credential.
   (`hashToken`, same construction as browser sessions) is stored;
   plaintext is returned exactly once. Max 10 active (non-expired,
   non-revoked) tokens per user; creation rate-limited (10/10 min/user);
-  optional `expiresInDays` (1–365) at creation. Token *creation* is
+  optional `expiresInDays` (1–365) at creation. Since 2.15.0 the caller
+  may choose a non-empty scope subset (`["context:read"]` for read-only
+  tokens); omitting `scopes` keeps the legacy all-scopes default, and
+  existing tokens keep their rights unchanged. Token *creation* is
   blocked for demo profiles (existing demo guard on the session
   surface, plus a service-level check). Note the asymmetry by design:
   once issued, a token acts on its owner's real profile even while that
@@ -89,20 +96,24 @@ the userscript), and not a browser session credential.
   the existing same-origin guard.
 - **XSS:** the panel renders all server/page strings via `textContent`
   inside a closed shadow root; Torn.com page scripts cannot read the
-  token (script-manager storage only, `GM_setValue`) and the panel's
-  styles cannot leak into Torn.
-- **Transport/storage:** requests go via `GM_xmlhttpRequest` directly
-  from the userscript to the configured TornScope origin (no Torn.com
-  network involvement, no page localStorage/cookies). In a real
-  userscript manager the token lives only in manager storage
-  (`GM_setValue`); an in-memory copy exists solely as a fallback in
-  manager-less environments (tests/dev). The token is never logged
-  (server logger redacts `authorization`; client logs nothing
-  sensitive). `@connect *` is required because self-hosted instances
-  have arbitrary origins; the script's only outbound calls go to the
-  user-configured TornScope URL. Configuring an `http://` instance URL
-  would send the token unencrypted — use https (the UI and install
-  guide say so; http is accepted for trusted LAN/dev setups only).
+  token (script-manager storage only) and the panel's styles cannot
+  leak into Torn.
+- **Transport/storage:** requests go through the manager transport
+  (`GM_xmlhttpRequest` legacy or `GM.xmlHttpRequest` modern, behind one
+  adapter in `core/gm-bridge.ts`) directly to the configured TornScope
+  origin (no Torn.com network involvement, no page localStorage/
+  cookies). Settings live in a schema-v2 document in manager storage
+  (v1 keys migrate automatically without re-pairing); an in-memory copy
+  in the bridge exists solely as a write-through cache and as the
+  fallback in manager-less environments (tests/dev) — without a manager
+  transport, requests fail rather than fall back to page fetch. The
+  token is never logged (server logger redacts `authorization`; client
+  logs nothing sensitive). `@connect *` is required because self-hosted
+  instances have arbitrary origins; the script's only outbound calls go
+  to the user-configured TornScope URL. Instance URLs are **HTTPS by
+  default**: `http://` is rejected unless the user explicitly ticks
+  “Allow insecure HTTP” in the panel (with an inline warning), and the
+  web Settings tab warns when the instance itself is served over HTTP.
 - **Kill switches:** per-token revoke (Settings), per-instance
   `COMPANION_ENABLED=false` (all `/api/companion/*` → 404), per-user
   profile deletion (FK cascade), optional `expiresAt`.
@@ -123,7 +134,7 @@ never to wrong figures (server re-derives everything from item ids).
 Session surface (cookie + same-origin):
 
 - `GET /api/companion/tokens` → `{items: CompanionTokenView[]}` (no secrets)
-- `POST /api/companion/tokens {label?}` → `CompanionTokenCreatedView` (plaintext once)
+- `POST /api/companion/tokens {label?, expiresInDays?, scopes?}` → `CompanionTokenCreatedView` (plaintext once; `scopes` omitted = legacy all-scopes default)
 - `DELETE /api/companion/tokens/:id` → `{revoked: true}` (404 for foreign ids)
 
 Token surface (Bearer, scope-checked):
@@ -147,3 +158,45 @@ See `docs/SNAPSHOT-EARLY-TRIGGER.md`. In short: one forced
 snapshots observed, flag-guarded at most once per day, idempotence
 unchanged (DB unique per item-day). Opt out with
 `SNAPSHOT_EARLY_TRIGGER_ENABLED=false`.
+
+## 6. Install/update endpoint & manager support (2.15.0)
+
+`GET /companion/tornscope-companion.user.js` is a SvelteKit endpoint,
+not a static file. It reads the built bundle from `companion-dist/`
+and, when the operator has configured a canonical origin (`ORIGIN`,
+falling back to `APP_BASE_URL` — never the request Host header),
+injects absolute `@updateURL`/`@downloadURL` metadata for that origin
+after the `@version` line. Without valid canonical config it serves
+the bundle unchanged with `x-tornscope-update-channel: unconfigured`
+(versus `instance` when configured); Settings surfaces both the
+offered `@version` and this state. No global update URL points at any
+single instance.
+
+Manager support: Tampermonkey, Violentmonkey and Greasemonkey 4. The
+script grants both API generations (`GM_getValue`… and `GM.getValue`…)
+and `core/gm-bridge.ts` normalizes storage, HTTP and menu commands
+behind one Promise-based internal contract, preferring `GM.*` when
+present. Real-manager update/install behavior is **not** proven by
+fixture tests; it is covered by the manual checklist in
+`docs/COMPANION-LIVE-TEST.md`, including the update check per manager.
+
+## 7. Test coverage
+
+- **Unit (node/vitest):** parsers + fake DOM, display formatting,
+  GM-bridge legacy/modern/memory adapters, settings v1→v2 migration
+  and URL rules, API-client wire format, registry isolation, lifecycle
+  (delayed `<body>`, debounce, history patch restore), web
+  install-endpoint metadata injection.
+- **Integration (DB-gated):** `apps/api/tests/companion.test.ts` —
+  token lifecycle, scope enforcement (incl. the 2.15.0 scope choice),
+  session-vs-bearer separation, killswitch 404.
+- **Browser fixtures (Playwright, `apps/companion/tests/browser/`):**
+  the real bundle in real Chromium against simulated Torn pages with
+  stubbed manager APIs in both shapes — renders, unlabeled fallback,
+  CSP mounting, settings persistence across reload, error→retry
+  recovery, pushState dispatch, managerless degradation. Fixture proof
+  only: it does not claim real extension integration or live Torn.com
+  markup validity (see the live checklist).
+- **Distribution:** root build bundles + `scripts/ci/companion-bundle-check.mjs`
+  asserts banner/`@version` coherence; Docker smoke probes the live
+  endpoint (status, content-type, update channel, `@version`).
