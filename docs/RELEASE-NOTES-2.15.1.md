@@ -1,8 +1,5 @@
 # TornScope Companion 2.15.1 — Player HUD
 
-> **Status: DRAFT (Fase 2.11 voorbereiding). Niet gepubliceerd. Versienummers in de
-> manifests zijn nog niet gewijzigd; publicatie volgt pas na het releasebesluit.**
-
 ## Summary
 
 The Companion gains a Player HUD: your energy, nerve, happy and life bars,
