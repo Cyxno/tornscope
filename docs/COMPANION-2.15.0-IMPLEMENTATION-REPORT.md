@@ -665,4 +665,47 @@ in Fase 1.8C op uw sein.
 
 ---
 
-*Einde Fase 1.8B. STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
+## 17. Fase 1.8C — Nieuwe token-authenticatie onderzocht (13 december 2026)
+
+Melding na verse pairing (`live-test-18b`, testinstance Settings, HTTP-opt-in aan):
+nog steeds de rode scope-melding. Volledige keten onderzocht met bewijs per schakel:
+
+| Schakel | Bevinding |
+|---|---|
+| Tokencreatie | `live-test-18b` bestaat in test-DB: scopes `["context:read","watchlist:write"]`, geen expiry, niet ingetrokken. Vorige `live-test-18` is 17:57:37 ingetrokken door de gebruiker zelf. |
+| Resolutie | `lastUsedAt` van **alle** tokens leeg; context-items-calls ná 17:57:46 (18b-creatie) alsnog 7× 403. De API resolve't de aangeboden token nooit. |
+| Endpoint/status | Uitsluitend `POST /api/companion/context/items` → 403 "A valid Trading Companion token is required." (ongeldige-tokenpad in preHandler, géén scopeweigering). |
+| Proxy | **Oorzaak gevonden:** de SvelteKit `/api`-proxy bouwde een verse headerset en forwardde `Authorization` **niet**. Lokale echo-repro: via proxy `authorization: null`, direct aan de API wel aanwezig. De Companion (Bearer-only, geen cookie) arriveerde dus altijd unauthenticated bij de API — elke token, hoe vers ook, moest falen. API-directe tests konden dit nooit zien. |
+| Browserbundle | Geserveerde bundle bevat de `d958d5b`-fix (geverifieerd), maar de browser draait nog de eerder geïnstalleerde versie (zelfde `@version` 2.14.3 → Tampermonkey update niet automatisch). Vandaar dat de getoonde melding nog de oude scope-template was. |
+| Instances | Testinstance draaide de verwachte branchbuild (endpoint + API bereiken elkaar via proxy; host-header in logs = `192.168.1.2:15173`). API/-web-configuratie verder correct. |
+
+**Classificatie:** geen token-/scopeconfiguratiefout en geen instance-mismatch — een
+**proxy-headerdrop in de webserver** (echte codefout, alleen in de volledige browserketen
+zichtbaar), gemaskeerd door de misleidende clientmelding uit §16.
+
+### Fix (`f3cf452`)
+
+`apps/web/src/routes/api/[...path]/+server.ts` forwardt nu `Authorization` als aanwezig
+(vertrouwde single hop, zelfde patroon als cookie-forwarding). Regressietests
+`api-proxy-auth.test.ts` (forwarded + absent). Post-fix echo-repro: header arriveert intact.
+Nieuwe web-image op de testinstance gedeployed en geverifieerd (ready 200, endpoint intact);
+met de bestaande `live-test-18b`-pairing in Tampermonkey moet het paneel nu direct werken
+zonder her-pairen — de uiteindelijke end-to-end bevestiging is de hertest door de gebruiker.
+Aanbevolen daarbij: oude TM-entry verwijderen en vers installeren vanaf het endpoint, zodat
+ook de `d958d5b`-meldingstekst actief is.
+
+### CI
+
+Run `49144217263` op `f3cf452`: attempt 1 verify ❌ op de bekende pre-existente
+`walk-resume`-flake (49≠50; bestand onaangeraakt door deze branch, groen in vier eerdere runs)
+→ `rerun --failed` attempt 2: **verify ✅ + docker ✅**. De flake is nu tweemaal gezien in
+ongewerkerd-gewijzigde code en hoort thuis in een aparte hardening-issue, niet in deze PR.
+
+### Status
+
+Authenticatieketen hersteld en bewezen. **STOP** — hertest in de browser (bestaande pairing
+of herinstallatie) in Fase 1.8D; daarna updategang (v2.14.4 gestaged) en volledige live check.
+
+---
+
+*Einde Fase 1.8C. STOP — geen merge/release zonder afzonderlijke expliciete toestemming.*
