@@ -20,7 +20,7 @@ describe("display formatting (no computation)", () => {
   });
 
   it("gate reasons stay human-readable", () => {
-    expect(fmtGateReason("insufficient_observations")).toContain("observed");
+    expect(fmtGateReason("insufficient_observations")).toBe("not enough observed days yet (needs ≥7 in 30d)");
     expect(fmtGateReason("some_future_reason")).toBe("some_future_reason");
   });
 });

@@ -43,12 +43,22 @@ describe("companion API client wire format", () => {
     expect(JSON.parse(captured[0]!.data!)).toEqual({ own: [{ itemId: 1, quantity: 2 }] });
   });
 
-  it("maps 403 to a typed unauthorized error without leaking the token", async () => {
-    const { transport } = fakeTransport(JSON.stringify({ error: "nope" }), 403);
+  it("maps 401 to a typed unauthorized error without leaking the token", async () => {
+    const { transport } = fakeTransport(JSON.stringify({ error: "nope" }), 401);
     const api = createCompanionApi(transport);
     const err = await api.fetchItemContexts(SETTINGS, [1]).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CompanionApiError);
     expect((err as CompanionApiError).kind).toBe("unauthorized");
+    expect((err as Error).message).not.toContain(SETTINGS.token);
+  });
+
+  it("maps 403 to a distinct forbidden error (scope denied ≠ invalid token)", async () => {
+    const { transport } = fakeTransport(JSON.stringify({ error: "scope" }), 403);
+    const api = createCompanionApi(transport);
+    const err = await api.addToWatchlist(SETTINGS, 206).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CompanionApiError);
+    expect((err as CompanionApiError).kind).toBe("forbidden");
+    expect((err as Error).message).toContain("scope");
     expect((err as Error).message).not.toContain(SETTINGS.token);
   });
 

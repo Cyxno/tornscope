@@ -19,7 +19,7 @@ import type {
   CompanionTradeSideView,
 } from "@tornscope/shared";
 import { CompanionApiError } from "../core/api-client.js";
-import { normalizeApiBase, type CompanionSettings } from "../core/settings.js";
+import { isInsecureHttpUrl, normalizeApiBase, type CompanionSettings } from "../core/settings.js";
 import type { CompanionModule, ModuleContext, PageDispatchInfo } from "../core/registry.js";
 import { fmtAge, fmtGateReason, fmtInt, fmtMoney, fmtPct, fmtSignedMoney } from "../format.js";
 import { detectPageKind, pageSignature, parsePage, type ParsedPage } from "../parsers/parsers.js";
@@ -41,7 +41,9 @@ export class MarketModule implements CompanionModule {
   private lastSignature = "";
   private inFlight = false;
   private dirtyDuringFlight = false;
+  private dirtyForce = false;
   private lastFailureAt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastCtx: ModuleContext | null = null;
   private lastPage: PageDispatchInfo | null = null;
 
@@ -50,6 +52,10 @@ export class MarketModule implements CompanionModule {
   }
 
   destroy(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     this.lastCtx = null;
     this.lastPage = null;
   }
@@ -57,6 +63,10 @@ export class MarketModule implements CompanionModule {
   async onSettingsSaved(ctx: ModuleContext): Promise<void> {
     this.lastSignature = "";
     this.lastFailureAt = 0;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     if (this.lastPage && this.lastCtx === ctx) {
       await this.refresh(ctx, { ...this.lastPage, force: true });
     }
@@ -81,6 +91,7 @@ export class MarketModule implements CompanionModule {
     const force = forceOverride || page.force;
     if (this.inFlight) {
       this.dirtyDuringFlight = true;
+      this.dirtyForce = this.dirtyForce || force;
       return;
     }
     const settings: CompanionSettings = ctx.settings();
@@ -89,9 +100,6 @@ export class MarketModule implements CompanionModule {
     if (!kind) {
       shell.showMessage("TornScope Companion: open an item-market, bazaar, or trade page to see context. Use the ⚙ menu (userscript menu) for settings.");
       return;
-    }
-    if (!force && Date.now() - this.lastFailureAt < FAILURE_BACKOFF_MS && this.lastFailureAt > 0) {
-      return; // bounded retry after a failed fetch (F5)
     }
     let parsed: ParsedPage;
     try {
@@ -106,12 +114,29 @@ export class MarketModule implements CompanionModule {
     const signature = pageSignature(parsed);
     if (!force && signature === this.lastSignature) return;
 
+    // Bounded retry after a failed fetch (F5): same content inside the
+    // backoff window waits for one scheduled retry; CHANGED content
+    // (SPA navigation to a new page) attempts immediately.
+    if (!force && this.lastFailureAt > 0 && Date.now() - this.lastFailureAt < FAILURE_BACKOFF_MS) {
+      this.scheduleRetry(ctx);
+      return;
+    }
+
     const commitSignature = (): void => {
       this.lastSignature = signature;
+      this.lastFailureAt = 0;
+      if (this.retryTimer) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
     };
 
     if (!normalizeApiBase(settings.apiBase, { allowInsecureHttp: settings.allowInsecureHttp }) || !settings.token) {
-      shell.showMessage("Pair this Companion first: click ⚙ in the panel (or the userscript menu) and enter your TornScope URL + pairing token from TornScope Settings → TornScope Companion.");
+      if (settings.token && settings.apiBase && !settings.allowInsecureHttp && isInsecureHttpUrl(settings.apiBase)) {
+        shell.showMessage("This TornScope URL uses unencrypted HTTP, so the pairing token is not sent. Switch to an https:// instance URL, or tick “Allow insecure HTTP” in ⚙ settings if you understand the risk.");
+      } else {
+        shell.showMessage("Pair this Companion first: click ⚙ in the panel (or the userscript menu) and enter your TornScope URL + pairing token from TornScope Settings → TornScope Companion.");
+      }
       shell.setStatus("unknown");
       commitSignature();
       return;
@@ -159,10 +184,22 @@ export class MarketModule implements CompanionModule {
     } finally {
       this.inFlight = false;
       if (this.dirtyDuringFlight) {
+        const wasForced = this.dirtyForce;
         this.dirtyDuringFlight = false;
-        void this.refresh(ctx, { kind, force: false });
+        this.dirtyForce = false;
+        void this.refresh(ctx, { kind, force: wasForced });
       }
     }
+  }
+
+  private scheduleRetry(ctx: ModuleContext): void {
+    if (this.retryTimer) return;
+    const remaining = Math.max(0, FAILURE_BACKOFF_MS - (Date.now() - this.lastFailureAt)) + 50;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      const page = this.lastPage;
+      if (page && this.lastCtx === ctx) void this.refresh(ctx, page);
+    }, remaining);
   }
 
   private addToWatchlist(ctx: ModuleContext, itemId: number): void {

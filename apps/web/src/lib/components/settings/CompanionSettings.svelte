@@ -31,7 +31,7 @@
   // now (fetched, not assumed): version from the metadata banner, and
   // whether the instance-specific update channel is configured.
   let offeredVersion = $state<string | null>(null);
-  let updateChannel = $state<"instance" | "unconfigured" | "unknown">("unknown");
+  let updateChannel = $state<"instance" | "unconfigured" | "missing-bundle" | "unknown">("unknown");
   const instanceOrigin = $derived(typeof window !== "undefined" ? window.location.origin : "");
   const installUrl = $derived(`${instanceOrigin}${INSTALL_PATH}`);
   const insecureInstance = $derived(typeof window !== "undefined" && window.location.protocol === "http:");
@@ -39,7 +39,11 @@
   async function loadOfferedUserscript(): Promise<void> {
     try {
       const res = await fetch(INSTALL_PATH, { headers: { accept: "application/javascript" } });
-      updateChannel = res.headers.get("x-tornscope-update-channel") === "instance" ? "instance" : "unconfigured";
+      const channelHeader = res.headers.get("x-tornscope-update-channel");
+      updateChannel =
+        channelHeader === "instance" || channelHeader === "unconfigured" || channelHeader === "missing-bundle"
+          ? channelHeader
+          : "unknown";
       const text = await res.text();
       const m = text.match(/^\/\/\s*@version\s+(\S+)/m);
       offeredVersion = m?.[1] ?? null;
@@ -157,6 +161,8 @@
       {:else if updateChannel === "unconfigured"}
         <span class="text-warning">not configured on this instance</span> — installs work, but automatic updates will not until the operator sets a canonical
         <span class="font-mono">ORIGIN</span>/<span class="font-mono">APP_BASE_URL</span>
+      {:else if updateChannel === "missing-bundle"}
+        <span class="text-warning">bundle missing on this instance</span> — the Companion build did not run in this deployment; ask the operator to rebuild/redeploy
       {:else}
         unknown
       {/if}

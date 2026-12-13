@@ -21,6 +21,7 @@ export const GET: RequestHandler = async () => {
     headers: {
       "content-type": res.contentType,
       "cache-control": res.cacheControl,
+      "x-content-type-options": "nosniff",
       "x-tornscope-update-channel": res.updateChannel,
     },
   });

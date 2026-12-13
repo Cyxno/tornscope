@@ -94,7 +94,7 @@ describe("gm-bridge storage", () => {
     expect(store.has("tok")).toBe(false);
   });
 
-  it("survives a throwing backend (cache fallback, no throw)", async () => {
+  it("propagates backend failures (never mistakes an error for an empty store)", async () => {
     setGlobals({
       GM: {
         getValue: async () => {
@@ -105,9 +105,23 @@ describe("gm-bridge storage", () => {
         },
       },
     });
-    await expect(gmStoreValue("k", "v")).resolves.toBeUndefined();
-    expect(gmSyncValue("k", "")).toBe("v");
-    await expect(gmLoadValue("missing", "dflt")).resolves.toBe("dflt");
+    await expect(gmStoreValue("k", "v")).rejects.toThrow("backend down");
+    expect(gmSyncValue("k", "")).toBe("v"); // write-through cache retained the attempt
+    await expect(gmLoadValue("missing", "dflt")).rejects.toThrow("backend down");
+  });
+
+  it("falls back per-operation: modern getValue present but setValue missing uses legacy set", async () => {
+    const legacyStore = new Map<string, unknown>();
+    setGlobals({
+      GM: { getValue: async (k: string, dflt?: unknown) => (legacyStore.has(k) ? legacyStore.get(k) : dflt) },
+      GM_setValue: (k: string, v: unknown) => void legacyStore.set(k, v),
+      GM_deleteValue: (k: string) => void legacyStore.delete(k),
+    });
+    await gmStoreValue("tok", "via-legacy");
+    expect(legacyStore.get("tok")).toBe("via-legacy");
+    expect(await gmLoadValue("tok", "")).toBe("via-legacy"); // modern read sees same backend map here
+    await gmRemoveValue("tok");
+    expect(legacyStore.has("tok")).toBe(false); // legacy delete used (modern deleteValue absent)
   });
 });
 

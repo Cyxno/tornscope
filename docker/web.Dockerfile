@@ -24,8 +24,8 @@ COPY package.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web
 COPY apps/companion apps/companion
-# Companion userscript (2.14.3) is built into apps/web/static/companion so
-# the web image serves it at /companion/tornscope-companion.user.js.
+# Companion userscript builds into apps/web/companion-dist; the web server
+# serves it (with instance update metadata) at /companion/tornscope-companion.user.js.
 RUN pnpm --filter @tornscope/shared build \
   && pnpm --filter @tornscope/companion build \
   && pnpm --filter @tornscope/web build

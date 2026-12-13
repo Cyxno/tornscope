@@ -35,9 +35,11 @@ function defaultEnv(): LifecycleEnv {
 export class PageLifecycle {
   private observer: MutationObserver | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private navigateTimer: ReturnType<typeof setTimeout> | null = null;
   private bodyPollTimer: ReturnType<typeof setInterval> | null = null;
   private started = false;
   private destroyed = false;
+  private patchedByMe = false;
   private originalPushState: History["pushState"] | null = null;
   private originalReplaceState: History["replaceState"] | null = null;
 
@@ -62,11 +64,18 @@ export class PageLifecycle {
 
   private handleNavigate = (): void => {
     if (this.destroyed) return;
-    try {
-      this.callbacks.onNavigate();
-    } catch {
-      /* lifecycle isolation */
-    }
+    // Debounced like mutations: Torn SPA code may call replaceState in
+    // bursts; one coalesced dispatch per burst (review fix).
+    if (this.navigateTimer) clearTimeout(this.navigateTimer);
+    this.navigateTimer = setTimeout(() => {
+      this.navigateTimer = null;
+      if (this.destroyed) return;
+      try {
+        this.callbacks.onNavigate();
+      } catch {
+        /* lifecycle isolation */
+      }
+    }, Math.min(this.debounceMs, 150));
   };
 
   private attachToBody(body: HTMLElement): void {
@@ -97,9 +106,11 @@ export class PageLifecycle {
       this.handleNavigate();
     };
     (history as unknown as { __tsCompanionPatched?: boolean }).__tsCompanionPatched = true;
+    this.patchedByMe = true;
   }
 
   private restoreHistory(): void {
+    if (!this.patchedByMe) return; // never clobber another instance's wrapper
     const history = this.env.window.history;
     if (!history) return;
     if (this.originalPushState) history.pushState = this.originalPushState;
@@ -107,6 +118,7 @@ export class PageLifecycle {
     delete (history as unknown as { __tsCompanionPatched?: boolean }).__tsCompanionPatched;
     this.originalPushState = null;
     this.originalReplaceState = null;
+    this.patchedByMe = false;
   }
 
   /**
@@ -151,6 +163,10 @@ export class PageLifecycle {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
+    }
+    if (this.navigateTimer) {
+      clearTimeout(this.navigateTimer);
+      this.navigateTimer = null;
     }
     if (this.bodyPollTimer) {
       clearInterval(this.bodyPollTimer);

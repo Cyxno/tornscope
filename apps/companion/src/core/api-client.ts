@@ -91,8 +91,17 @@ export function createCompanionApi(transport: HttpTransport = gmHttpRequest): Co
     } catch {
       throw new CompanionApiError("bad_response", `Unexpected response (HTTP ${res.status}) from TornScope.`);
     }
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) {
       throw new CompanionApiError("unauthorized", "Pairing token rejected — re-pair from TornScope Settings.");
+    }
+    if (res.status === 403) {
+      // Authenticated but refused: in practice a scope the token lacks
+      // (e.g. watchlist-add with a read-only token) — say so plainly
+      // instead of claiming the token itself is invalid.
+      throw new CompanionApiError(
+        "forbidden",
+        "TornScope refused this request — this pairing token may lack the scope it needs. Re-pair with a token that includes it (Settings → TornScope Companion)."
+      );
     }
     if (res.status === 404) {
       throw new CompanionApiError("disabled", "TornScope Companion is disabled on this instance.");

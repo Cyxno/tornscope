@@ -390,10 +390,9 @@ async function main() {
     }
 
     /* S4 — restrictive CSP: structure survives even if styles are blocked.
-       Real managers inject outside page CSP; CDP evaluation mirrors that
-       delivery path (inline addScriptTag would be blocked by the fixture
-       CSP itself, which proves nothing about the bundle). This also
-       exercises the delayed-<body> lifecycle path (document-start). */
+       Real managers inject outside page CSP; CDP Runtime.evaluate mirrors
+       that delivery path (inline addScriptTag would be blocked by the
+       fixture CSP itself, which proves nothing about the bundle). */
     {
       const { ctx, page, cdp } = await newScenarioPage("legacy");
       await page.goto(`${base}/csp.php`);
@@ -434,7 +433,9 @@ async function main() {
       check("S6 recovery: failed fetch shows typed error", await waitForText(cdp, "token rejected"));
       await page.waitForTimeout(5_400); // failure backoff (bounded retry, F5)
       await page.evaluate(() => document.body.appendChild(document.createElement("div")));
-      check("S6 recovery: retry after backoff renders items", await waitForText(cdp, "Xanax", 10000));
+      // "Score 72" exists only in the panel (fixture rows say "Xanax" in
+      // the light DOM, which CDP search would match regardless).
+      check("S6 recovery: retry after backoff renders items", await waitForText(cdp, "Score 72", 10000));
       await ctx.close();
     }
 
@@ -443,7 +444,7 @@ async function main() {
       const { ctx, page, cdp } = await newScenarioPage("modern");
       await page.goto(`${base}/imarket.php`);
       await injectBundle(page);
-      check("S7 SPA: market renders first", await waitForText(cdp, "Xanax"));
+      check("S7 SPA: market renders first", await waitForText(cdp, "Score 72"));
       await page.evaluate(() => {
         document.body.innerHTML = `<h1>Bazaar</h1><table><tr><td><a href="bazaar.php?item=206"><span class="name">Xanax</span></a> 3 in stock</td></tr></table>`;
         window.history.pushState({}, "", "/bazaar.php");

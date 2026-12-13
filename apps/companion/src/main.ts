@@ -32,21 +32,37 @@ import { resolveTheme } from "./ui/theme.js";
 
 let lifecycle: PageLifecycle | null = null;
 let market: MarketModule | null = null;
+let shellRef: CompanionShell | null = null;
+let registryRef: ModuleRegistry | null = null;
+let bootstrapPromise: Promise<void> | null = null;
 
 function describeError(err: unknown): string {
   if (err instanceof CompanionApiError) return err.message;
   return "Something went wrong while loading TornScope context.";
 }
 
-export async function bootstrap(): Promise<void> {
+export function bootstrap(): Promise<void> {
+  if (document.getElementById("ts-companion-host")) return Promise.resolve();
+  if (!bootstrapPromise) {
+    bootstrapPromise = bootstrapInner().catch((err) => {
+      bootstrapPromise = null;
+      throw err;
+    });
+  }
+  return bootstrapPromise;
+}
+
+async function bootstrapInner(): Promise<void> {
   if (document.getElementById("ts-companion-host")) return;
 
   const settings = await initSettings();
   const bus = new EventBus();
   const shell = new CompanionShell();
+  shellRef = shell;
   const api = createCompanionApi();
   const notify = new BrowserNotifier(() => false);
   const registry = new ModuleRegistry();
+  registryRef = registry;
 
   const ctx: ModuleContext = {
     bus,
@@ -84,6 +100,7 @@ export async function bootstrap(): Promise<void> {
       void dispatch();
     }
   );
+  shell.setModuleToggles(registry.all().map((m) => ({ id: m.id, title: m.title, enabled: settings.modules[m.id] !== false })));
   shell.setCollapsed(settings.collapsed);
   if (settings.token && normalizeApiBase(settings.apiBase, { allowInsecureHttp: settings.allowInsecureHttp })) {
     shell.setStatus("unknown"); // paired on paper; validated on first successful call
@@ -100,14 +117,32 @@ export async function bootstrap(): Promise<void> {
           ? "This instance URL uses unencrypted HTTP. Tick “Allow insecure HTTP” only if you understand the pairing token will travel unencrypted — HTTPS is strongly recommended."
           : "That does not look like a valid TornScope URL. Use the https:// origin where you opened TornScope Settings.";
       }
-      await saveSettings(patch);
+      try {
+        await saveSettings(patch);
+      } catch {
+        return "Could not save to your userscript manager's storage — nothing was changed. Try again, or check the manager is not in a broken state.";
+      }
       shell.setTheme(resolveTheme(next.theme));
       shell.setPosition(next.panelPosition);
       shell.setStatus("unknown");
-      await registry.notifySettingsSaved(ctx, getSettings());
+      // Refresh module navigation + toggles in case enablement changed.
+      shell.setModuleToggles(registry.all().map((m) => ({ id: m.id, title: m.title, enabled: getSettings().modules[m.id] !== false })));
+      shell.setModules(
+        registry.enabled(getSettings()).map((m) => ({ id: m.id, title: m.title })),
+        getSettings().activeModule,
+        (moduleId) => {
+          saveSettingsSync({ activeModule: moduleId });
+          shell.markActiveModule(moduleId);
+          bus.emit(BusEvents.moduleStateChanged, { moduleId });
+          void dispatch();
+        }
+      );
       bus.emit(BusEvents.settingsSaved, { settings: getSettings() });
+      // Message FIRST, then the modules' forced refresh overwrites it
+      // with fresh content (review blocker: the reverse stranded the
+      // panel on "Saved…" because the follow-up dispatch deduplicated).
       shell.showMessage("Saved. Reloading context…", "ts-note");
-      void dispatch();
+      await registry.notifySettingsSaved(ctx, getSettings());
       return null;
     },
     onTestConnection: () => {
@@ -150,12 +185,16 @@ export async function bootstrap(): Promise<void> {
   void dispatch();
 }
 
-/** Teardown hook (tests/future embedding): stops observing and destroys modules. */
+/** Teardown hook (tests/future embedding): stops observing, destroys modules and removes the panel host. */
 export function teardownCompanion(): void {
   lifecycle?.destroy();
   lifecycle = null;
-  market?.destroy();
+  registryRef?.destroyAll();
+  registryRef = null;
   market = null;
+  shellRef?.destroy();
+  shellRef = null;
+  bootstrapPromise = null;
 }
 
 void bootstrap().catch(() => {

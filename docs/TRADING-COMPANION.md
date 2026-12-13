@@ -167,7 +167,11 @@ and, when the operator has configured a canonical origin (`ORIGIN`,
 falling back to `APP_BASE_URL` — never the request Host header),
 injects absolute `@updateURL`/`@downloadURL` metadata for that origin
 after the `@version` line. Without valid canonical config it serves
-the bundle unchanged with `x-tornscope-update-channel: unconfigured`
+the bundle unchanged with `x-tornscope-update-channel: unconfigured`.
+(Operators: the compose default `ORIGIN` fallback is
+`http://localhost:5173` for local dev — a non-local deployment MUST set
+`ORIGIN`/`APP_BASE_URL` to its real browser-facing origin, or installed
+scripts would point their updates at localhost.)
 (versus `instance` when configured); Settings surfaces both the
 offered `@version` and this state. No global update URL points at any
 single instance.

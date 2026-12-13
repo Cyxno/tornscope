@@ -57,9 +57,11 @@ function sanitize(raw: unknown): CompanionSettings {
   const base: CompanionSettings = { ...DEFAULT_SETTINGS, modules: { ...DEFAULT_SETTINGS.modules } };
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Record<string, unknown>;
-  if (typeof r.apiBase === "string") base.apiBase = r.apiBase;
-  if (typeof r.token === "string") base.token = r.token;
-  if (typeof r.theme === "string" && r.theme) base.theme = r.theme;
+  // Trim pasted values (2.14.3 trimmed on save; a trailing space/newline
+  // on a pasted token must not turn into a spurious 401).
+  if (typeof r.apiBase === "string") base.apiBase = r.apiBase.trim().replace(/\/+$/, "");
+  if (typeof r.token === "string") base.token = r.token.trim();
+  if (typeof r.theme === "string" && r.theme.trim()) base.theme = r.theme.trim();
   if (typeof r.allowInsecureHttp === "boolean") base.allowInsecureHttp = r.allowInsecureHttp;
   if (r.modules && typeof r.modules === "object") {
     for (const [k, v] of Object.entries(r.modules as Record<string, unknown>)) {
@@ -75,6 +77,16 @@ function sanitize(raw: unknown): CompanionSettings {
 }
 
 let active: CompanionSettings | null = null;
+/**
+ * True when manager storage failed during init/migration: settings are
+ * served from memory only and NOTHING was written or deleted in the
+ * backend, so a transient failure can never destroy stored pairing.
+ */
+let storageDegraded = false;
+
+export function settingsStorageDegraded(): boolean {
+  return storageDegraded;
+}
 
 /**
  * Normalize a user-entered instance URL to its origin.
@@ -113,12 +125,34 @@ async function migrateFromV1(): Promise<CompanionSettings> {
   const migrated: CompanionSettings = {
     ...DEFAULT_SETTINGS,
     modules: { ...DEFAULT_SETTINGS.modules },
-    apiBase: typeof apiBase === "string" ? apiBase : "",
-    token: typeof token === "string" ? token : "",
-    theme: typeof theme === "string" && theme ? theme : "auto",
+    apiBase: typeof apiBase === "string" ? apiBase.trim().replace(/\/+$/, "") : "",
+    token: typeof token === "string" ? token.trim() : "",
+    theme: typeof theme === "string" && theme.trim() ? theme.trim() : "auto",
   };
-  await gmStoreValue(V2_KEY, JSON.stringify(migrated));
-  await Promise.all([gmRemoveValue(V1_KEY_API_BASE), gmRemoveValue(V1_KEY_TOKEN), gmRemoveValue(V1_KEY_THEME)]);
+  // Persist-then-verify BEFORE touching the v1 keys: only a read-back
+  // that matches proves the v2 document landed, so the legacy copies
+  // may only then be removed. On any failure the v1 keys stay intact
+  // and the migrated values serve from memory for this session.
+  try {
+    await gmStoreValue(V2_KEY, JSON.stringify(migrated));
+    const readBack = await gmLoadValue<string>(V2_KEY, "");
+    let verified = false;
+    try {
+      const parsed = JSON.parse(readBack) as Record<string, unknown>;
+      verified =
+        parsed.schemaVersion === 2 &&
+        (!migrated.token || parsed.token === migrated.token) &&
+        (!migrated.apiBase || parsed.apiBase === migrated.apiBase);
+    } catch {
+      verified = false;
+    }
+    if (!verified) throw new Error("v2 write could not be verified");
+    for (const key of [V1_KEY_API_BASE, V1_KEY_TOKEN, V1_KEY_THEME]) {
+      await gmRemoveValue(key).catch(() => undefined); // v1 leftovers are harmless: v2 wins
+    }
+  } catch {
+    storageDegraded = true;
+  }
   return migrated;
 }
 
@@ -130,7 +164,15 @@ async function migrateFromV1(): Promise<CompanionSettings> {
  */
 export async function initSettings(): Promise<CompanionSettings> {
   if (active) return active;
-  const rawV2 = await gmLoadValue<string>(V2_KEY, "");
+  let rawV2 = "";
+  try {
+    rawV2 = await gmLoadValue<string>(V2_KEY, "");
+  } catch {
+    // Backend failure: serve defaults from memory, write/delete NOTHING.
+    storageDegraded = true;
+    active = { ...DEFAULT_SETTINGS, modules: { ...DEFAULT_SETTINGS.modules } };
+    return active;
+  }
   if (typeof rawV2 === "string" && rawV2) {
     try {
       const parsed: unknown = JSON.parse(rawV2);
@@ -165,13 +207,30 @@ function persistSync(): void {
   if (active) gmStoreValueSync(V2_KEY, JSON.stringify(active));
 }
 
-/** Merge a patch into the active settings and persist (fire-and-forget-safe). */
+/**
+ * Merge a patch into the active settings and persist. The base is
+ * re-read from the backend first so a second tab's newer document (e.g.
+ * a fresh pairing) is not clobbered by this tab's stale cache.
+ * Backend write failures propagate to the caller.
+ */
 export async function saveSettings(patch: Partial<CompanionSettings>): Promise<CompanionSettings> {
-  const current = active ?? (await initSettings());
-  const next: CompanionSettings = sanitize({ ...current, ...patch, schemaVersion: 2 });
-  if (patch.modules) next.modules = { ...current.modules, ...patch.modules };
+  let base: CompanionSettings = active ?? (await initSettings());
+  if (!storageDegraded) {
+    try {
+      const raw = await gmLoadValue<string>(V2_KEY, "");
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") base = sanitize(parsed);
+      }
+    } catch {
+      /* keep the in-memory base; the store below will surface real failures */
+    }
+  }
+  const next: CompanionSettings = sanitize({ ...base, ...patch, schemaVersion: 2 });
+  if (patch.modules) next.modules = { ...base.modules, ...patch.modules };
   active = next;
   await gmStoreValue(V2_KEY, JSON.stringify(next));
+  storageDegraded = false;
   return next;
 }
 
@@ -193,4 +252,5 @@ export async function clearPairing(): Promise<CompanionSettings> {
 /** Test seam. */
 export function resetSettingsForTests(): void {
   active = null;
+  storageDegraded = false;
 }

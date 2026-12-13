@@ -105,7 +105,8 @@ your TornScope instance.
 - **Panel empty on a page**: the Companion only activates on Item
   Market (`imarket.php`), Bazaar (`bazaar.php`) and Trade (`trade.php`)
   pages, and only recognises items it can identify in the page markup.
-- **Instance operators** can disable the feature entirely with
-  `COMPANION_ENABLED=false` (all Companion endpoints then answer 404).
+- **Instance operators** can disable pairing/API access entirely with
+  `COMPANION_ENABLED=false` (all `/api/companion/*` endpoints then answer
+  404; the userscript file itself remains installable but cannot pair).
 
 Security details: `docs/TRADING-COMPANION.md`.

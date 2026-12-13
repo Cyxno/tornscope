@@ -131,6 +131,8 @@ export class CompanionShell {
   private collapsed = false;
   private callbacks: ShellCallbacks | null = null;
   private navHandler: ((moduleId: string) => void) | null = null;
+  private navModules: ModuleNavItem[] = [];
+  private settingsModules: { id: string; title: string; enabled: boolean }[] = [];
 
   constructor() {
     const host = document.createElement("div");
@@ -199,6 +201,7 @@ export class CompanionShell {
   }
 
   setModules(items: ModuleNavItem[], activeId: string, onSelect: (moduleId: string) => void): void {
+    this.navModules = items;
     this.navHandler = onSelect;
     this.nav.textContent = "";
     this.nav.classList.toggle("ts-hidden", items.length <= 1);
@@ -211,6 +214,11 @@ export class CompanionShell {
       });
       this.nav.appendChild(btn);
     }
+  }
+
+  /** All registered modules (incl. disabled) for the settings toggles. */
+  setModuleToggles(modules: { id: string; title: string; enabled: boolean }[]): void {
+    this.settingsModules = modules;
   }
 
   markActiveModule(activeId: string): void {
@@ -315,15 +323,40 @@ export class CompanionShell {
 
     const errorBox = el("div", "ts-note ts-err ts-hidden");
 
+    // Module enablement toggles (registered modules only; the registry
+    // remains the source of truth, this form edits settings.modules).
+    const moduleChecks = new Map<string, HTMLInputElement>();
+    const modulesSection: HTMLElement[] = [];
+    const toggleSource =
+      this.settingsModules.length > 0
+        ? this.settingsModules
+        : this.navModules.map((m) => ({ ...m, enabled: current.modules[m.id] !== false }));
+    if (toggleSource.length > 0) {
+      modulesSection.push(el("label", "ts-label", "Modules"));
+      for (const mod of toggleSource) {
+        const wrap = el("label", "ts-check");
+        const input = el("input") as HTMLInputElement;
+        input.type = "checkbox";
+        input.checked = mod.enabled;
+        input.setAttribute("data-module-id", mod.id);
+        moduleChecks.set(mod.id, input);
+        wrap.append(input, el("span", undefined, mod.title));
+        modulesSection.push(wrap);
+      }
+    }
+
     const saveBtn = el("button", "ts-btn primary", "Save");
     saveBtn.addEventListener("click", () => {
       void (async () => {
+        const modules = { ...current.modules };
+        for (const [id, input] of moduleChecks) modules[id] = input.checked;
         const err = await this.callbacks?.onSaveSettings({
           apiBase: baseInput.value,
           token: tokenInput.value,
           theme: themeSelect.value,
           allowInsecureHttp: httpCheck.checked,
           panelPosition: posSelect.value as PanelPosition,
+          modules,
         });
         if (err) {
           errorBox.textContent = err;
@@ -345,7 +378,7 @@ export class CompanionShell {
       "ts-note",
       "The token is stored only in your userscript manager (never in this page), is revocable in TornScope Settings, and grants the scopes shown there. Your Torn API key is never involved."
     );
-    b.append(baseLabel, baseInput, httpWarn, httpCheckWrap, tokenLabel, tokenInput, themeLabel, themeSelect, posLabel, posSelect, errorBox, btnRow, note);
+    b.append(baseLabel, baseInput, httpWarn, httpCheckWrap, tokenLabel, tokenInput, themeLabel, themeSelect, posLabel, posSelect, ...modulesSection, errorBox, btnRow, note);
     this.setCollapsed(false);
   }
 

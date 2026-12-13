@@ -76,11 +76,10 @@ export function bundleCandidates(env: CompanionServeEnv, cwd: string): string[] 
     ...(override ? [override] : []),
     // Docker/dev servers run with cwd=apps/web; a repo-root launch
     // (`node apps/web/build/index.js`) resolves via the apps/web prefix.
+    // (No legacy static/ fallback: a stale pre-2.15.0 bundle must never
+    // be served after the build moved to companion-dist/.)
     join(cwd, "companion-dist", COMPANION_BUNDLE_FILENAME),
     join(cwd, "apps", "web", "companion-dist", COMPANION_BUNDLE_FILENAME),
-    join(cwd, "build", "client", "companion", COMPANION_BUNDLE_FILENAME),
-    join(cwd, "apps", "web", "build", "client", "companion", COMPANION_BUNDLE_FILENAME),
-    join(cwd, "static", "companion", COMPANION_BUNDLE_FILENAME),
   ];
 }
 
@@ -114,7 +113,18 @@ export function serveCompanionUserscript(
       body: "TornScope Companion bundle is not built on this instance (run the companion build).\n",
     };
   }
-  const bundleText = readFileSync(bundlePath, "utf8");
+  let bundleText: string;
+  try {
+    bundleText = readFileSync(bundlePath, "utf8");
+  } catch {
+    return {
+      status: 500,
+      contentType: "text/plain; charset=utf-8",
+      cacheControl: "no-cache",
+      updateChannel: "missing-bundle",
+      body: "TornScope Companion bundle exists but could not be read on this instance.\n",
+    };
+  }
   const { text, channel } = injectUpdateMetadata(bundleText, canonicalInstanceOrigin(env));
   return {
     status: 200,

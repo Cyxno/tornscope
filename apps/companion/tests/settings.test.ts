@@ -54,7 +54,7 @@ describe("settings schema v1 → v2 migration", () => {
 
     const settings = await initSettings();
     expect(settings.schemaVersion).toBe(2);
-    expect(settings.apiBase).toBe("https://ts.example.com/");
+    expect(settings.apiBase).toBe("https://ts.example.com"); // trailing slash normalized on migrate
     expect(settings.token).toBe("tsc_legacysecret");
     expect(settings.theme).toBe("paper");
     expect(settings.modules.market).toBe(true);

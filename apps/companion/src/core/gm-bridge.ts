@@ -9,15 +9,22 @@
  *    Promise-based `GM.getValue/setValue/deleteValue/xmlHttpRequest/
  *    registerMenuCommand` on the `GM` object.
  *
+ * Each operation tries the modern function first, then the legacy one,
+ * independently — a backend exposing only part of the modern surface
+ * still falls back per-operation instead of stranding values.
+ *
  * Storage discipline (unchanged from 2.14.3): values — above all the
  * pairing token — live ONLY in the script manager's own storage, never in
  * page localStorage, never in a cookie, never in Torn.com's page context.
  * A write-through in-memory cache mirrors the backend so the settings
  * store can offer synchronous reads after the async init pass; the cache
- * is a mirror, not a second store. When no manager API exists at all
- * (unit tests, preview pages), storage falls back to the in-memory map
- * only, and HTTP requests fail with a typed "no manager" error — the
- * token is never sent anywhere without a manager transport.
+ * is a mirror, not a second store. Backend failures PROPAGATE on the
+ * load/store/remove paths (review fix): silently swallowing them once
+ * allowed a transient manager error to delete the v1 pairing keys
+ * without a verified v2 write. When no manager API exists at all (unit
+ * tests, preview pages), storage falls back to the in-memory map only,
+ * and HTTP requests fail with a typed "no manager" error — the token is
+ * never sent anywhere without a manager transport.
  */
 
 export type GmBackendKind = "modern" | "legacy" | "memory";
@@ -94,59 +101,73 @@ export function gmSyncValue<T>(key: string, fallback: T): T {
   return (v === undefined || v === null ? fallback : v) as T;
 }
 
-/** Load one value from the manager backend (falls back to the default). */
+/**
+ * Load one value from the manager backend (falls back to the default
+ * when the backend has no value). Throws when the backend itself fails
+ * and no legacy fallback exists — callers must not mistake an error for
+ * an empty store.
+ */
 export async function gmLoadValue<T>(key: string, fallback: T): Promise<T> {
   const g = globals();
-  try {
-    if (gmBackendKind() === "modern" && typeof g.GM?.getValue === "function") {
-      const v = await g.GM.getValue<T>(key, fallback);
+  const modern = g.GM;
+  if (typeof modern?.getValue === "function") {
+    try {
+      const v = await modern.getValue<T>(key, fallback);
       const resolved = v === undefined || v === null ? fallback : v;
       cache.set(key, resolved);
       return resolved;
+    } catch (err) {
+      if (typeof g.GM_getValue !== "function") throw err;
+      /* partial modern backend: fall through to legacy per-operation */
     }
-    if (gmBackendKind() === "legacy" && typeof g.GM_getValue === "function") {
-      const v = g.GM_getValue<T>(key, fallback);
-      const resolved = v === undefined || v === null ? fallback : v;
-      cache.set(key, resolved);
-      return resolved;
-    }
-  } catch {
-    /* fall through to cache/memory */
+  }
+  if (typeof g.GM_getValue === "function") {
+    const v = g.GM_getValue<T>(key, fallback);
+    const resolved = v === undefined || v === null ? fallback : v;
+    cache.set(key, resolved);
+    return resolved;
   }
   return gmSyncValue(key, fallback);
 }
 
-/** Persist one value (write-through cache first, then the manager). */
+/** Persist one value (write-through cache first, then the manager). Throws on backend failure. */
 export async function gmStoreValue(key: string, value: unknown): Promise<void> {
   cache.set(key, value);
   const g = globals();
-  try {
-    if (gmBackendKind() === "modern" && typeof g.GM?.setValue === "function") {
-      await g.GM.setValue(key, value);
-    } else if (gmBackendKind() === "legacy" && typeof g.GM_setValue === "function") {
-      g.GM_setValue(key, value);
+  const modern = g.GM;
+  if (typeof modern?.setValue === "function") {
+    try {
+      await modern.setValue(key, value);
+      return;
+    } catch (err) {
+      if (typeof g.GM_setValue !== "function") throw err;
     }
-  } catch {
-    /* cache retains the value for this page session; manager retry on next save */
+  }
+  if (typeof g.GM_setValue === "function") {
+    g.GM_setValue(key, value);
   }
 }
 
+/** Fire-and-forget persist for high-frequency UI state (collapse toggles). */
 export function gmStoreValueSync(key: string, value: unknown): void {
-  void gmStoreValue(key, value);
+  void gmStoreValue(key, value).catch(() => undefined);
 }
 
-/** Remove one value from cache and manager storage (e.g. unpairing). */
+/** Remove one value from cache and manager storage (e.g. unpairing/migration). Throws on backend failure. */
 export async function gmRemoveValue(key: string): Promise<void> {
   cache.delete(key);
   const g = globals();
-  try {
-    if (gmBackendKind() === "modern" && typeof g.GM?.deleteValue === "function") {
-      await g.GM.deleteValue(key);
-    } else if (gmBackendKind() === "legacy" && typeof g.GM_deleteValue === "function") {
-      g.GM_deleteValue(key);
+  const modern = g.GM;
+  if (typeof modern?.deleteValue === "function") {
+    try {
+      await modern.deleteValue(key);
+      return;
+    } catch (err) {
+      if (typeof g.GM_deleteValue !== "function") throw err;
     }
-  } catch {
-    /* ignored — value already gone from the session cache */
+  }
+  if (typeof g.GM_deleteValue === "function") {
+    g.GM_deleteValue(key);
   }
 }
 
@@ -166,11 +187,12 @@ export function gmResetCacheForTests(): void {
  */
 export async function gmHttpRequest(details: GmHttpDetails): Promise<GmHttpResponse> {
   const g = globals();
-  if (gmBackendKind() === "modern" && typeof g.GM?.xmlHttpRequest === "function") {
-    const res = await g.GM.xmlHttpRequest(details);
+  const modern = g.GM;
+  if (typeof modern?.xmlHttpRequest === "function") {
+    const res = await modern.xmlHttpRequest(details);
     return { status: res.status, responseText: res.responseText };
   }
-  if (gmBackendKind() === "legacy" && typeof g.GM_xmlhttpRequest === "function") {
+  if (typeof g.GM_xmlhttpRequest === "function") {
     return new Promise<GmHttpResponse>((resolve, reject) => {
       g.GM_xmlhttpRequest!({
         ...details,
@@ -186,13 +208,21 @@ export async function gmHttpRequest(details: GmHttpDetails): Promise<GmHttpRespo
 /** Menu command registration is a convenience, never required. */
 export function gmRegisterMenuCommand(caption: string, callback: () => void): void {
   const g = globals();
+  const legacy = (): void => {
+    try {
+      g.GM_registerMenuCommand?.(caption, callback);
+    } catch {
+      /* ignored */
+    }
+  };
   try {
-    if (gmBackendKind() === "modern" && typeof g.GM?.registerMenuCommand === "function") {
-      void Promise.resolve(g.GM.registerMenuCommand(caption, callback)).catch(() => undefined);
-    } else if (typeof g.GM_registerMenuCommand === "function") {
-      g.GM_registerMenuCommand(caption, callback);
+    if (typeof g.GM?.registerMenuCommand === "function") {
+      void Promise.resolve(g.GM.registerMenuCommand(caption, callback)).catch(() => legacy());
+      return;
     }
   } catch {
-    /* ignored */
+    legacy();
+    return;
   }
+  legacy();
 }
