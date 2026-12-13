@@ -102,6 +102,10 @@ your TornScope instance.
   instance's install URL (not a copied file) and that Settings →
   TornScope Companion reports the update channel as configured; then
   use your manager's manual "check for updates".
+- **Two Companion entries in your manager**: installs from before
+  2.15.0 are named "TornScope Trading Companion" (2.14.3); the current
+  script is "TornScope Companion". Remove the old entry — updates only
+  flow to the entry installed from this instance's install URL.
 - **Panel empty on a page**: the Companion only activates on Item
   Market (`imarket.php`), Bazaar (`bazaar.php`) and Trade (`trade.php`)
   pages, and only recognises items it can identify in the page markup.

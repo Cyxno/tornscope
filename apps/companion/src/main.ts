@@ -138,14 +138,18 @@ async function bootstrapInner(): Promise<void> {
         }
       );
       bus.emit(BusEvents.settingsSaved, { settings: getSettings() });
-      // Message FIRST, then the modules' forced refresh overwrites it
-      // with fresh content (review blocker: the reverse stranded the
-      // panel on "Saved…" because the follow-up dispatch deduplicated).
+      // Close the form back to module content first (1.8A: module
+      // renders must never destroy an open form; results belong in the
+      // module area). Message FIRST, then the modules' forced refresh
+      // overwrites it with fresh content (review blocker: the reverse
+      // stranded the panel on "Saved…" because dispatch deduplicated).
+      shell.closeSettings();
       shell.showMessage("Saved. Reloading context…", "ts-note");
       await registry.notifySettingsSaved(ctx, getSettings());
       return null;
     },
     onTestConnection: () => {
+      shell.closeSettings();
       void (async () => {
         shell.showLoading();
         try {
@@ -159,6 +163,7 @@ async function bootstrapInner(): Promise<void> {
       })();
     },
     onUnpair: async () => {
+      shell.closeSettings();
       await clearPairing();
       shell.setStatus("unknown");
       shell.showMessage("Unpaired — saved TornScope URL and pairing token were removed from this browser. Re-pair any time via ⚙.", "ts-note");

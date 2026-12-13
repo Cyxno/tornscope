@@ -30,7 +30,7 @@ const repoRoot = join(appDir, "..", "..");
 const { version } = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
 
 const banner = `// ==UserScript==
-// @name         TornScope Trading Companion
+// @name         TornScope Companion
 // @namespace    https://github.com/Cyxno/tornscope
 // @version      ${version}
 // @description  Read-only TornScope market context overlay for Torn.com (Item Market, Bazaar, Trade). No trading automation, no Torn API key.

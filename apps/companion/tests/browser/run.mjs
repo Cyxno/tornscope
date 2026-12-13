@@ -162,7 +162,9 @@ const PAGES = {
       `<div><h3>Your items</h3><a href="trade.php?item=206">Xanax</a> x2</div>
        <div><h3>Their items</h3><a href="trade.php?item=207">Merits</a> x1</div>`
     ),
-  "/trade-unlabeled.php": () =>
+  // NOTE: pathname must end in /trade.php for detectPageKind; the
+  // unlabeled variant is selected by query string instead of path.
+  "/trade.php?unlabeled=1": () =>
     page("Trade", `<div><a href="trade.php?item=206">Xanax</a> x2</div>`),
   "/csp.php": () =>
     page("CSP fixture", `<p>assistant ignores style-src for structure</p>`, {
@@ -310,6 +312,41 @@ async function clickSelector(cdp, selector) {
   return true;
 }
 
+/**
+ * Node-based probes. NOTE: CDP text search also matches the bundle's own
+ * <script> source (all UI strings live there), so text search alone can
+ * pass vacuously. Prefer DOM node existence + rendered textContent.
+ */
+async function waitForNode(cdp, selector, timeoutMs = 9000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await findSelectorNodeId(cdp, selector))) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+async function nodeText(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return "";
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId });
+  const res = await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function() { return this.textContent || ''; }",
+    returnByValue: true,
+  });
+  return typeof res.result?.value === "string" ? res.result.value : "";
+}
+
+async function waitForNodeText(cdp, selector, needle, timeoutMs = 9000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await nodeText(cdp, selector)).includes(needle)) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
 async function injectBundle(page) {
   await page.addScriptTag({ content: bundle });
   await page.waitForSelector("#ts-companion-host", { state: "attached", timeout: 9000 });
@@ -330,7 +367,7 @@ async function main() {
       res.end();
       return;
     }
-    const route = PAGES[url.pathname];
+    const route = PAGES[url.pathname + url.search] ?? PAGES[url.pathname];
     if (route) {
       const { headers, body } = route();
       res.writeHead(200, headers);
@@ -361,7 +398,7 @@ async function main() {
       await page.goto(`${base}/imarket.php`);
       await injectBundle(page);
       check("S1 legacy GM: panel mounts", (await searchText(cdp, "TornScope")) > 0);
-      check("S1 legacy GM: item card renders Xanax", await waitForText(cdp, "Xanax"));
+      check("S1 legacy GM: item card renders Xanax", (await nodeText(cdp, ".ts-card")).includes("Xanax"));
       check("S1 legacy GM: score chip renders", await waitForText(cdp, "Score 72"));
       await ctx.close();
     }
@@ -371,8 +408,8 @@ async function main() {
       const { ctx, page, cdp } = await newScenarioPage("modern");
       await page.goto(`${base}/bazaar.php`);
       await injectBundle(page);
-      check("S2 modern GM: bazaar section renders", await waitForText(cdp, "Your bazaar"));
-      check("S2 modern GM: bazaar totals render", await waitForText(cdp, "Stock market value"));
+      check("S2 modern GM: bazaar section renders", await waitForNodeText(cdp, ".ts-body", "Your bazaar"));
+      check("S2 modern GM: bazaar totals render", (await nodeText(cdp, ".ts-body")).includes("Stock market value"));
       await ctx.close();
     }
 
@@ -381,11 +418,12 @@ async function main() {
       const { ctx, page, cdp } = await newScenarioPage("legacy");
       await page.goto(`${base}/trade.php`);
       await injectBundle(page);
-      check("S3 trade: own side renders", await waitForText(cdp, "Your items"));
-      check("S3 trade: counterparty side renders", await waitForText(cdp, "Counterparty items"));
-      await page.goto(`${base}/trade-unlabeled.php`);
+      check("S3 trade: own side renders", await waitForNodeText(cdp, ".ts-body", "Your items"));
+      const tradeText = await nodeText(cdp, ".ts-body");
+      check("S3 trade: counterparty side renders", tradeText.includes("Counterparty items"));
+      await page.goto(`${base}/trade.php?unlabeled=1`);
       await injectBundle(page);
-      check("S3 trade: ambiguous structure stays unlabeled", await waitForText(cdp, "side not recognised"));
+      check("S3 trade: ambiguous structure stays unlabeled", await waitForNodeText(cdp, ".ts-body", "side not recognised"));
       await ctx.close();
     }
 
@@ -430,7 +468,9 @@ async function main() {
       await page.goto(`${base}/imarket.php`);
       await page.evaluate(() => fetch("/__control/fail-next-items").catch(() => undefined));
       await injectBundle(page);
-      check("S6 recovery: failed fetch shows typed error", await waitForText(cdp, "token rejected"));
+      // Fixture answers 403 once → api-client maps it to the typed
+      // "forbidden" error (scope-refusal wording, not token-rejected).
+      check("S6 recovery: failed fetch shows typed error", await waitForNodeText(cdp, ".ts-err", "refused"));
       await page.waitForTimeout(5_400); // failure backoff (bounded retry, F5)
       await page.evaluate(() => document.body.appendChild(document.createElement("div")));
       // "Score 72" exists only in the panel (fixture rows say "Xanax" in
@@ -449,7 +489,65 @@ async function main() {
         document.body.innerHTML = `<h1>Bazaar</h1><table><tr><td><a href="bazaar.php?item=206"><span class="name">Xanax</span></a> 3 in stock</td></tr></table>`;
         window.history.pushState({}, "", "/bazaar.php");
       });
-      check("S7 SPA: pushState to bazaar re-renders bazaar", await waitForText(cdp, "Your bazaar"));
+      check("S7 SPA: pushState to bazaar re-renders bazaar", await waitForNodeText(cdp, ".ts-body", "Your bazaar"));
+      await ctx.close();
+    }
+
+    /* S9 — settings stay open across page mutations/refreshes (1.8A regression).
+       Live bug: opening Settings then any module re-render (signature change
+       fetch or non-market hint) replaced the form within ~2s. The form must
+       survive DOM mutations, signature changes and hint dispatches, and keep
+       typed input. Timing of any disappearance is logged as evidence. */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForText(cdp, "Score 72");
+      await clickSelector(cdp, ".ts-gear");
+      const opened = await waitForNode(cdp, 'input[type="password"]', 5000);
+      check("S9 settings: form opens via gear", opened);
+      // Type into the URL field (first .ts-input) via CDP property set.
+      const inputNode = await findSelectorNodeId(cdp, ".ts-input");
+      let markerSet = false;
+      if (inputNode) {
+        const { object } = await cdp.send("DOM.resolveNode", { nodeId: inputNode });
+        await cdp.send("Runtime.callFunctionOn", {
+          objectId: object.objectId,
+          functionDeclaration: "function() { this.value = 'https://marker.example.com'; this.dispatchEvent(new Event('input', { bubbles: true })); }",
+        });
+        const got = await cdp.send("Runtime.callFunctionOn", {
+          objectId: object.objectId,
+          functionDeclaration: "function() { return this.value; }",
+          returnByValue: true,
+        });
+        markerSet = got.result?.value === "https://marker.example.com";
+      }
+      check("S9 settings: input accepts typed value", markerSet);
+      // Mutate the page so the market signature changes (new item link) and
+      // ordinary SPA churn happens; a refresh must not clobber the form.
+      const t0 = Date.now();
+      await page.evaluate(() => {
+        document.querySelector("table")?.insertAdjacentHTML("beforeend", `<tr><td><a href="imarket.php?item=208"><span class="name">NewItem</span></a></td><td>$1</td></tr>`);
+        document.body.appendChild(document.createElement("div"));
+      });
+      let goneAfterMs = -1;
+      for (let i = 0; i < 40; i++) {
+        if (!(await findSelectorNodeId(cdp, 'input[type="password"]'))) { goneAfterMs = Date.now() - t0; break; }
+        await page.waitForTimeout(100);
+      }
+      check("S9 settings: survives signature-change refresh", goneAfterMs === -1, goneAfterMs >= 0 ? `form disappeared after ~${goneAfterMs}ms` : "");
+      // Diagnostic evidence: did the market actually re-render (Item 208 card) while settings were open?
+      console.log(`     [S9-diag] Item 208 card present: ${(await nodeText(cdp, ".ts-body")).includes("Item 208")}, settings input present: ${Boolean(await findSelectorNodeId(cdp, 'input[type="password"]'))}`);
+      // Non-market page: hint dispatches must not clobber the form either.
+      await page.goto(`${base}/index.php`);
+      await injectBundle(page);
+      await clickSelector(cdp, ".ts-gear");
+      await waitForNode(cdp, 'input[type="password"]', 5000);
+      for (let i = 0; i < 6; i++) {
+        await page.evaluate(() => document.body.appendChild(document.createElement("div")));
+        await page.waitForTimeout(450);
+      }
+      check("S9 settings: survives non-market hint dispatches", Boolean(await findSelectorNodeId(cdp, 'input[type="password"]')));
       await ctx.close();
     }
 
@@ -458,7 +556,7 @@ async function main() {
       const { ctx, page, cdp } = await newScenarioPage(null);
       await page.goto(`${base}/imarket.php`);
       await injectBundle(page);
-      check("S8 managerless: pairing prompt rendered", await waitForText(cdp, "Pair this Companion first"));
+      check("S8 managerless: pairing prompt rendered", (await nodeText(cdp, ".ts-body")).includes("Pair this Companion first"));
       const h1 = await page.textContent("h1");
       check("S8 managerless: Torn fixture page untouched", h1 === "Item Market", h1 ?? "");
       await ctx.close();

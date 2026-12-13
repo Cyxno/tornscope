@@ -37,7 +37,7 @@ if (!version) fail("@version missing from userscript banner");
 if (version !== manifest.version) {
   fail(`@version ${version} != apps/companion/package.json version ${manifest.version} (stale bundle?)`);
 }
-if (!/^\/\/\s*@name\s+TornScope Trading Companion\s*$/m.test(banner)) fail("@name missing/incorrect in banner");
+if (!/^\/\/\s*@name\s+TornScope Companion\s*$/m.test(banner)) fail("@name missing/incorrect in banner");
 if (!/^\/\/\s*@match\s+https:\/\/www\.torn\.com\/\*\s*$/m.test(banner)) fail("@match for Torn.com missing in banner");
 if (/^\/\/\s*@require\s+/m.test(banner)) fail("bundle must be single-file: @require found in banner");
 if (!text.includes("GM_xmlhttpRequest") && !text.includes("xmlHttpRequest")) {

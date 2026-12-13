@@ -16,7 +16,7 @@ import {
 
 const BUNDLE = [
   "// ==UserScript==",
-  "// @name         TornScope Trading Companion",
+  "// @name         TornScope Companion",
   "// @version      2.15.0",
   "// @match        https://www.torn.com/*",
   "// ==/UserScript==",

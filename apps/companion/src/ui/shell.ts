@@ -125,6 +125,9 @@ export class CompanionShell {
   private readonly root: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly body: HTMLElement;
+  private readonly moduleBody: HTMLElement;
+  private readonly settingsBody: HTMLElement;
+  private settingsOpen = false;
   private readonly nav: HTMLElement;
   private readonly statusDot: HTMLElement;
   private readonly toggle: HTMLElement;
@@ -163,7 +166,11 @@ export class CompanionShell {
     gear.title = "Companion settings";
     gear.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.callbacks?.onOpenSettings();
+      if (this.settingsOpen) {
+        this.closeSettings();
+      } else {
+        this.callbacks?.onOpenSettings();
+      }
     });
     this.toggle = el("button", "ts-btn", "–");
     this.toggle.title = "Collapse panel";
@@ -176,6 +183,13 @@ export class CompanionShell {
 
     this.nav = el("div", "ts-nav");
     this.body = el("div", "ts-body");
+    // Split content areas (1.8A fix): modules render into moduleBody,
+    // the settings form lives in settingsBody. Previously both shared
+    // one container, so any module re-render (page mutation → dispatch
+    // → fetch → render) destroyed the open settings form mid-typing.
+    this.moduleBody = el("div", "ts-module-body");
+    this.settingsBody = el("div", "ts-settings-body ts-hidden");
+    this.body.append(this.moduleBody, this.settingsBody);
     this.panel.append(head, this.nav, this.body);
     this.root.appendChild(this.panel);
     shadow.append(style, this.root);
@@ -240,14 +254,26 @@ export class CompanionShell {
     if (persist) this.callbacks?.onCollapseChange(collapsed);
   }
 
-  /** Content area access for modules. */
+  /** Content area access for modules (never touches the settings form). */
   contentEl(): HTMLElement {
-    return this.body;
+    return this.moduleBody;
   }
 
   clearBody(): HTMLElement {
-    this.body.textContent = "";
-    return this.body;
+    this.moduleBody.textContent = "";
+    return this.moduleBody;
+  }
+
+  isSettingsOpen(): boolean {
+    return this.settingsOpen;
+  }
+
+  /** Hide the settings form and show module content again. */
+  closeSettings(): void {
+    this.settingsOpen = false;
+    this.settingsBody.textContent = "";
+    this.settingsBody.classList.add("ts-hidden");
+    this.moduleBody.classList.remove("ts-hidden");
   }
 
   showLoading(text = "Loading TornScope context…"): void {
@@ -263,7 +289,11 @@ export class CompanionShell {
   }
 
   showSettings(current: CompanionSettings): void {
-    const b = this.clearBody();
+    const b = this.settingsBody;
+    b.textContent = "";
+    this.settingsOpen = true;
+    this.settingsBody.classList.remove("ts-hidden");
+    this.moduleBody.classList.add("ts-hidden");
     b.appendChild(el("div", "ts-sec", "Companion settings"));
 
     const baseLabel = el("label", "ts-label", "TornScope URL");
@@ -369,9 +399,12 @@ export class CompanionShell {
     const unpairBtn = el("button", "ts-btn", "Unpair");
     unpairBtn.title = "Remove the saved instance URL and pairing token from this browser";
     unpairBtn.addEventListener("click", () => void this.callbacks?.onUnpair());
+    const closeBtn = el("button", "ts-btn", "Close");
+    closeBtn.title = "Close settings and return to the panel content";
+    closeBtn.addEventListener("click", () => this.closeSettings());
     const btnRow = el("div");
     btnRow.style.cssText = "display:flex;gap:8px;margin-top:4px;";
-    btnRow.append(saveBtn, testBtn, unpairBtn);
+    btnRow.append(saveBtn, testBtn, unpairBtn, closeBtn);
 
     const note = el(
       "div",
