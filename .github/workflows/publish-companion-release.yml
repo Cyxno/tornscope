@@ -1,18 +1,28 @@
 name: Publish Companion Release
 
+# Generalized companion release publication (2.15.2): the release identity is
+# derived from the `tag` input (companion-vX.Y.Z), never hard-pinned per
+# release. Integrity gates, in order:
+#   1. tag format companion-v<semver> and repository identity;
+#   2. checkout is exactly that tag (an older build cannot be substituted);
+#   3. manifest version == version derived from the tag;
+#   4. docs/RELEASE-NOTES-<version>.md exists at that tag and is non-empty;
+#   5. freshly built bundle SHA-256 == the operator-supplied expected hash
+#      (compute it from the same tag locally: pnpm --filter
+#      @tornscope/companion build, then sha256sum the bundle);
+#   6. built bundle @version == derived version;
+#   7. draft release → upload → re-download byte-identity check → publish.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Companion release tag (must be companion-v2.15.1)"
+        description: "Companion release tag to publish, e.g. companion-v2.15.2 (must already exist)"
         required: true
         type: string
-        default: "companion-v2.15.1"
       expected_sha256:
-        description: "Expected SHA-256 of the canonical Companion 2.15.1 bundle"
+        description: "Expected SHA-256 (64 hex) of the canonical bundle built at that tag"
         required: true
         type: string
-        default: "dd412dbf532c4c7c21a66130e08cbe76993b1884f8d9c642e162ae1d562f4ca3"
 
 permissions:
   contents: write
@@ -27,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout the immutable Companion release tag
+      - name: Checkout the Companion release tag
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag }}
@@ -51,39 +61,40 @@ jobs:
         run: |
           set -euo pipefail
 
-          readonly expected_tag="companion-v2.15.1"
-          readonly expected_commit="3d395027546289e54b9e78fb9c472d4892efb600"
-          readonly expected_hash="dd412dbf532c4c7c21a66130e08cbe76993b1884f8d9c642e162ae1d562f4ca3"
-
           [[ "$GITHUB_REPOSITORY" == "Cyxno/tornscope" ]] || {
             echo "::error::Unexpected repository."
             exit 1
           }
-          [[ "$INPUT_TAG" == "$expected_tag" ]] || {
-            echo "::error::Only $expected_tag may be published by this workflow."
+          if [[ ! "$INPUT_TAG" =~ ^companion-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$INPUT_TAG' does not match companion-v<semver>."
             exit 1
-          }
-          [[ "$EXPECTED_SHA256" == "$expected_hash" ]] || {
-            echo "::error::The expected SHA-256 input must match the pinned release hash."
+          fi
+          version="${BASH_REMATCH[1]}"
+          echo "COMPANION_VERSION=$version" >> "$GITHUB_ENV"
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::expected_sha256 must be 64 lowercase hex characters."
             exit 1
-          }
+          fi
 
           actual_commit="$(git rev-parse HEAD)"
-          [[ "$actual_commit" == "$expected_commit" ]] || {
-            echo "::error::Tag resolves to $actual_commit, expected $expected_commit."
-            exit 1
-          }
+          echo "Tag $INPUT_TAG resolves to $actual_commit (Companion $version)."
 
           manifest_version="$(node -p "require('./apps/companion/package.json').version")"
-          [[ "$manifest_version" == "2.15.1" ]] || {
-            echo "::error::Companion manifest version is $manifest_version, expected 2.15.1."
+          [[ "$manifest_version" == "$version" ]] || {
+            echo "::error::Companion manifest version is $manifest_version, expected $version from the tag."
             exit 1
           }
 
-          test -f docs/RELEASE-NOTES-2.15.1.md
-          test -s docs/RELEASE-NOTES-2.15.1.md
-
-          echo "Validated $INPUT_TAG at $actual_commit (Companion $manifest_version)."
+          notes_file="docs/RELEASE-NOTES-${version}.md"
+          test -f "$notes_file" || {
+            echo "::error::Missing release notes at $notes_file for tag $INPUT_TAG."
+            exit 1
+          }
+          test -s "$notes_file" || {
+            echo "::error::Release notes at $notes_file are empty."
+            exit 1
+          }
+          echo "Validated $INPUT_TAG at $actual_commit (Companion $manifest_version, notes $notes_file)."
 
       - name: Install locked workspace dependencies
         run: pnpm install --frozen-lockfile
@@ -94,6 +105,7 @@ jobs:
       - name: Enforce canonical bundle SHA-256
         env:
           EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
         run: |
           set -euo pipefail
 
@@ -107,7 +119,8 @@ jobs:
           fi
 
           grep -q '^// @name[[:space:]]*TornScope Companion$' "$asset"
-          grep -q '^// @version[[:space:]]*2\.15\.1$' "$asset"
+          version_pattern="$(printf '%s' "$COMPANION_VERSION" | sed 's/\./\\./g')"
+          grep -q "^// @version[[:space:]]*${version_pattern}$" "$asset"
           echo "Canonical bundle verified: $actual_sha256"
           echo "ASSET_PATH=$asset" >> "$GITHUB_ENV"
 
@@ -115,6 +128,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
+          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
         run: |
           set -euo pipefail
 
@@ -125,8 +139,8 @@ jobs:
 
           gh release create "$INPUT_TAG" \
             --draft \
-            --title "TornScope Companion 2.15.1 — Player HUD" \
-            --notes-file docs/RELEASE-NOTES-2.15.1.md \
+            --title "TornScope Companion ${COMPANION_VERSION}" \
+            --notes-file "docs/RELEASE-NOTES-${COMPANION_VERSION}.md" \
             --verify-tag
 
       - name: Upload the validated userscript
@@ -166,14 +180,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
+          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
         run: |
           set -euo pipefail
           gh release edit "$INPUT_TAG" --draft=false
 
           release_json="$(gh release view "$INPUT_TAG" --json tagName,name,isDraft,isPrerelease,url,assets)"
-          echo "$release_json" | jq -e '
-            .tagName == "companion-v2.15.1" and
-            .name == "TornScope Companion 2.15.1 — Player HUD" and
+          echo "$release_json" | jq -e --arg tag "$INPUT_TAG" --arg ver "$COMPANION_VERSION" '
+            .tagName == $tag and
+            .name == "TornScope Companion \($ver)" and
             .isDraft == false and
             .isPrerelease == false and
             any(.assets[]; .name == "tornscope-companion.user.js")

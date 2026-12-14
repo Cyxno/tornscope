@@ -30,8 +30,21 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.14.3",
+    version: "2.15.2",
     current: true,
+    summary:
+      "Market Intelligence integrity: scores now require at least 7 distinct UTC observation days (same-day repeats can no longer pass as history), future-dated observations beyond a 5-minute tolerance are discarded, and thin evidence is capped (39 below 25% coverage, 59 at 25–50% coverage) so weak data can never present as a strong opportunity. A new Market tab shows catalog coverage honestly while history builds, with catalog-wide 7-day movers and the strongest gated signals. Catalog writes can no longer wipe a valid price with a zero or malformed reading, and the Companion gains score factors, signals and 30-day range on item cards plus compact score/thin-data markers on trade and bazaar lines. No database migration: deployments with existing history simply start gating/reporting correctly.",
+    changes: [
+      { kind: "Added", text: "Market Overview (Trading → Market): catalog coverage (priced items, items with ≥7/≥14 distinct days in the last 30 days, first/last observed day), 7-day movers (bounded candidate set; see release notes) and strongest gated signals — with an explicit 'history is still building' state while observation history is thin. Nothing is estimated." },
+      { kind: "Added", text: "Companion item cards now show the server-computed score factors, signals, 30-day range/average/CV and confidence notes; trade and bazaar lines carry a compact (Score N) or (thin data) marker. No new endpoints or scopes; the Companion still performs no financial math." },
+      { kind: "Fixed", text: "Scoring integrity: the ≥7-evidence gate counts distinct UTC days (not raw observations), observations more than 300 seconds in the future are discarded instead of earning freshness credit, scores are capped by 30-day coverage (39 below 25% coverage, 59 at 25–50% coverage), minConfidence 'partial' is a real floor, and margin-cursor sentinels no longer break paging after unscored items." },
+      { kind: "Fixed", text: "Writer integrity: catalog prices are accepted only as positive safe integers — zero, negative, fractional or oversize readings become 'no usable price' and can neither wipe a stored valid price nor abort the catalog sync. Existing historical snapshot data is untouched; stored zero prices heal only when Torn reports a real price again." },
+      { kind: "Fixed", text: "Companion settings lifecycle hardening: the open settings form (and typed input) survives HUD timer ticks, page churn and external removal of the panel host node; gear/collapse buttons no longer re-activate via Space/Enter after use." },
+      { kind: "Technical", text: "No schema changes and no new dependencies or environment variables. Snapshot-based scoring and Market Overview need several days of accumulated daily observations before movers/signals populate — until then they report building history honestly instead of inventing signals." },
+    ],
+  },
+  {
+    version: "2.14.3",
     summary:
       "Trading Companion — a read-only userscript overlay that brings TornScope context onto Torn.com itself. On Item Market pages it shows each item's reference (30-day median) price, current price, your price targets, theoretical margin after fees, Opportunity Score when the data gates pass, both confidence axes and watchlist status — with one click to add an item to your TornScope watchlist. On Trade pages it renders a valuation receipt (market value, known purchase value, estimated proceeds after fees, kept strictly separate), and on your Bazaar page it values stock against known historical cost — unknown cost stays unknown, never replaced by today's price. The userscript holds no Torn API key and performs no financial math: every figure is computed by TornScope's existing shared calculator behind a revocable, scope-limited pairing token. Missing history is shown as unavailable, never invented. One additive migration (CompanionToken); two new opt-out environment switches; users who never install the Companion notice nothing.",
     changes: [

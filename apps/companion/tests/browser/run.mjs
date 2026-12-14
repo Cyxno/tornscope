@@ -933,6 +933,64 @@ async function main() {
       await ctx.close();
     }
 
+    /* S14 — Settings survives HUD ticks + page churn and host detachment
+       (settings-timer bug regression): input value and node identity must
+       survive ≥5 ticks; removing the host node externally must not lose
+       the open form; manual close must stay closed across ticks. */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "ok";
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      // Torn-like churn: a page mutation every second (dispatch pressure)
+      // on top of the bundle's own 1s HUD tick.
+      await page.evaluate(() => {
+        window.__churn = setInterval(() => {
+          const t = document.querySelector("table");
+          if (t) t.insertAdjacentHTML("beforeend", '<tr><td><a href="imarket.php?item=209"><span class="name">C</span></a></td><td>$1</td></tr>');
+        }, 1000);
+      });
+      await clickSelector(cdp, ".ts-gear");
+      check("S14: settings opens via gear", await waitForVisibleNodeText(cdp, ".ts-settings-body", "Companion settings"));
+      const setMarker = async () => {
+        const nid = await findSelectorNodeId(cdp, 'input[type="password"]');
+        if (!nid) return false;
+        const { object } = await cdp.send("DOM.resolveNode", { nodeId: nid });
+        await cdp.send("Runtime.callFunctionOn", {
+          objectId: object.objectId,
+          functionDeclaration: "function() { this.value = 'MARKER42'; this.__tsMark42 = 42; this.dispatchEvent(new Event('input', { bubbles: true })); }",
+        });
+        return true;
+      };
+      const readMarker = async () => {
+        const nid = await findSelectorNodeId(cdp, 'input[type="password"]');
+        if (!nid) return { present: false, value: "", mark: null };
+        const { object } = await cdp.send("DOM.resolveNode", { nodeId: nid });
+        const v = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function() { return this.value; }", returnByValue: true });
+        const m = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function() { return this.__tsMark42 ?? null; }", returnByValue: true });
+        return { present: true, value: v.result?.value ?? "", mark: m.result?.value ?? null };
+      };
+      check("S14: typed marker + node mark set", await setMarker());
+      await page.waitForTimeout(5500); // ≥5 HUD ticks + churn dispatches
+      const afterTicks = await readMarker();
+      check("S14: settings stays open across 5+ ticks with input preserved", afterTicks.present && afterTicks.value === "MARKER42", `present=${afterTicks.present} value=${JSON.stringify(afterTicks.value)}`);
+      check("S14: settings input node not remounted by ticks (expando intact)", afterTicks.mark === 42, `mark=${afterTicks.mark}`);
+      // Host detachment survival: page churn removes our host node; the
+      // shell must re-attach the same node with form state intact.
+      await page.evaluate(() => document.getElementById("ts-companion-host")?.remove());
+      await page.waitForTimeout(1500);
+      const hostBack = await page.evaluate(() => Boolean(document.getElementById("ts-companion-host")));
+      const afterDetach = await readMarker();
+      check("S14: host re-attached after external removal", hostBack === true);
+      check("S14: settings + typed input survive host detachment", afterDetach.present && afterDetach.value === "MARKER42" && afterDetach.mark === 42, `present=${afterDetach.present} value=${JSON.stringify(afterDetach.value)} mark=${afterDetach.mark}`);
+      // Manual close stays closed across further ticks.
+      await clickSelector(cdp, ".ts-gear");
+      await page.waitForTimeout(2500);
+      const afterClose = await readMarker();
+      check("S14: manual close stays closed across ticks", afterClose.present === false);
+      await ctx.close();
+    }
+
     /* S8 — managerless page: panel mounts, pairing prompt, no crash */
     {
       const { ctx, page, cdp } = await newScenarioPage(null);
