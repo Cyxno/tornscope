@@ -47,12 +47,13 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     loading = true;
     error = null;
     try {
       const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
       const query = filters();
-      const [res, m] = await Promise.all([deepAnalytics.logs(range, query, LIMIT), deepAnalytics.logsMeta(range)]);
+      const [res, m] = await Promise.all([deepAnalytics.logs(range, query, LIMIT, undefined, { signal }), deepAnalytics.logsMeta(range, { signal })]);
       if (!guard.isCurrent(seq)) return;
       data = res;
       meta = m;
@@ -67,12 +68,16 @@
 
   async function loadMore() {
     if (!data?.nextCursor || loadingMore) return;
+    const signal = guard.signal();
     loadingMore = true;
     loadMoreError = null;
     try {
-      const res = await deepAnalytics.logs({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, activeFilters, LIMIT, data.nextCursor);
+      const res = await deepAnalytics.logs({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, activeFilters, LIMIT, data.nextCursor, { signal });
       data = { ...res, items: [...data.items, ...res.items] };
     } catch (err) {
+      // Superseded by a newer load() (its begin() aborted this signal):
+      // the newer load owns the list now — stay silent, keep its data.
+      if (err instanceof ApiClientError && err.code === "aborted") return;
       loadMoreError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
       loadingMore = false;

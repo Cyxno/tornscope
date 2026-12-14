@@ -64,6 +64,23 @@ describe("baselines & robust statistics", () => {
     expect(scaledMad(values)!).toBeLessThan(5);
   });
 
+  /* AUD-48 (C-16): windows are half-open [from, to) — the boundary second
+   * belongs to exactly one window, never both. */
+  it("AUD-48 windowStat is half-open: event at `to` excluded, at `from` included", () => {
+    const stat = windowStat(
+      [
+        { t: 1000, value: 1 },
+        { t: 1999, value: 2 },
+        { t: 2000, value: 4 },
+        { t: 2001, value: 8 },
+      ],
+      1000,
+      2000
+    );
+    expect(stat.total).toBe(3);
+    expect(stat.events).toBe(2);
+  });
+
   it("recent vs baseline windows do not overlap", () => {
     expect(RECENT_WINDOW_SEC).toBe(7 * DAY);
     expect(BASELINE_WINDOW_SEC).toBe(30 * DAY);
@@ -130,6 +147,49 @@ describe("money signals", () => {
     const result = buildDecisionSignals({ facts, coverage: { money: { coveredDays: 3, events: 10, trackingSince: null }, drugs: { coveredDays: 0, events: 0, trackingSince: null }, travel: { coveredDays: 0, events: 0, trackingSince: null }, energy: { coveredDays: 0, events: 0, trackingSince: null } }, prefs });
     expect(result.signals.find((s) => s.id === "money.spending-anomaly")).toBeUndefined();
     expect(result.suppressedInsufficientData).toBeGreaterThanOrEqual(1);
+  });
+
+  /* AUD-48 (C-16): income-drop confidence must grade against the INCOME
+   * baseline coverage, not the expense baseline. Rich income history +
+   * thin expense history must not drag an otherwise high-confidence
+   * signal down to low (and vice versa). */
+  it("AUD-48 income-drop confidence uses the income baseline, not expenses", () => {
+    const events: DecisionFacts["money"]["events"] = [];
+    // 30 baseline days of income @10000; only 2 expense days in baseline.
+    for (let i = 0; i < 30; i++) {
+      events.push({ t: NOW - RECENT_WINDOW_SEC - i * DAY - 100, category: "salary", direction: "income", amount: 10_000 });
+    }
+    events.push({ t: NOW - RECENT_WINDOW_SEC - 1000, category: "other", direction: "expense", amount: 500 });
+    events.push({ t: NOW - RECENT_WINDOW_SEC - 2000, category: "other", direction: "expense", amount: 500 });
+    // Recent week: income collapses to 1000/day over 7 covered days.
+    for (let i = 0; i < 7; i++) {
+      events.push({ t: NOW - i * DAY - 100, category: "salary", direction: "income", amount: 1000 });
+    }
+    const facts = baseFacts({ money: { events, trackingSince: NOW - 120 * DAY } });
+    const result = buildDecisionSignals({ facts, coverage: { money: { coveredDays: 39, events: events.length, trackingSince: null }, drugs: { coveredDays: 0, events: 0, trackingSince: null }, travel: { coveredDays: 0, events: 0, trackingSince: null }, energy: { coveredDays: 0, events: 0, trackingSince: null } }, prefs });
+    const signal = result.signals.find((s) => s.id === "money.income-drop");
+    expect(signal).toBeDefined();
+    expect(signal!.confidence).toBe("high");
+  });
+
+  /* AUD-48: casino confidence grades against the CASINO baseline. Daily
+   * general expenses must not inflate a 10-day casino baseline to high. */
+  it("AUD-48 casino-loss confidence uses the casino baseline, not all expenses", () => {
+    const events: DecisionFacts["money"]["events"] = [];
+    for (let i = 0; i < 30; i++) {
+      events.push({ t: NOW - RECENT_WINDOW_SEC - i * DAY - 100, category: "other", direction: "expense", amount: 100 });
+    }
+    for (let i = 0; i < 10; i++) {
+      events.push({ t: NOW - RECENT_WINDOW_SEC - i * DAY - 50, category: "casino", direction: "expense", amount: 1000 });
+    }
+    for (let i = 0; i < 7; i++) {
+      events.push({ t: NOW - i * DAY - 100, category: "casino", direction: "expense", amount: 10_000 });
+    }
+    const facts = baseFacts({ money: { events, trackingSince: NOW - 120 * DAY } });
+    const result = buildDecisionSignals({ facts, coverage: { money: { coveredDays: 37, events: events.length, trackingSince: null }, drugs: { coveredDays: 0, events: 0, trackingSince: null }, travel: { coveredDays: 0, events: 0, trackingSince: null }, energy: { coveredDays: 0, events: 0, trackingSince: null } }, prefs });
+    const signal = result.signals.find((s) => s.id === "money.casino-loss");
+    expect(signal).toBeDefined();
+    expect(signal!.confidence).toBe("medium"); // 10 casino-baseline days < 15 ⇒ thin
   });
 });
 
@@ -200,6 +260,16 @@ describe("drugs signals", () => {
     expect(pace!.summary).not.toMatch(/must|should take/i);
   });
 
+  it("AUD-48 xanax pace is suppressed with a 1-covered-day baseline", () => {
+    const events: DecisionFacts["drugs"]["events"] = [];
+    for (let i = 0; i < 5; i++) events.push({ t: NOW - i * DAY - 100, drugName: "Xanax", outcome: "success" });
+    events.push({ t: NOW - RECENT_WINDOW_SEC - 100, drugName: "Xanax", outcome: "success" }); // single baseline day, pace 1/day vs recent 1/day over 5 days... make recent denser below
+    for (let i = 0; i < 3; i++) events.push({ t: NOW - i * DAY - 50, drugName: "Xanax", outcome: "success" });
+    const facts = baseFacts({ drugs: { events, rehab: [], trackingSince: NOW - 120 * DAY } });
+    const result = buildDecisionSignals({ facts, coverage: { money: { coveredDays: 0, events: 0, trackingSince: null }, drugs: { coveredDays: 6, events: events.length, trackingSince: null }, travel: { coveredDays: 0, events: 0, trackingSince: null }, energy: { coveredDays: 0, events: 0, trackingSince: null } }, prefs });
+    expect(result.signals.find((s) => s.id === "drugs.xanax-pace")).toBeUndefined();
+  });
+
   it("raises the OD-rate signal only on a doubling with enough samples", () => {
     const events: DecisionFacts["drugs"]["events"] = [];
     for (let i = 0; i < 12; i++) events.push({ t: NOW - i * 3600 - 100, drugName: "Xanax", outcome: i < 3 ? "overdose" : "success" });
@@ -218,6 +288,17 @@ describe("drugs signals", () => {
 /* -------------------------------------------------------------------------- */
 
 describe("energy signals", () => {
+  /* AUD-48 (C-16): the documented contract needs ≥10 baseline covered
+   * days — a 1-day baseline must never fire a pace signal. */
+  it("AUD-48 gym pace is suppressed with a 1-covered-day baseline", () => {
+    const gym: DecisionFacts["energy"]["gym"] = [];
+    for (let i = 0; i < 6; i++) gym.push({ t: NOW - i * DAY - 100, energyUsed: 900 });
+    gym.push({ t: NOW - RECENT_WINDOW_SEC - 100, energyUsed: 300 }); // single baseline day
+    const facts = baseFacts({ energy: { gym, refills: [], xanaxUses: [], trackingSince: NOW - 120 * DAY } });
+    const result = buildDecisionSignals({ facts, coverage: { money: { coveredDays: 0, events: 0, trackingSince: null }, drugs: { coveredDays: 0, events: 0, trackingSince: null }, travel: { coveredDays: 0, events: 0, trackingSince: null }, energy: { coveredDays: 7, events: 7, trackingSince: null } }, prefs });
+    expect(result.signals.find((s) => s.id === "energy.gym-allocation")).toBeUndefined();
+  });
+
   it("uses exact gym payload energy and never claims a cap loss", () => {
     const gym: DecisionFacts["energy"]["gym"] = [];
     for (let i = 0; i < 6; i++) gym.push({ t: NOW - i * DAY - 100, energyUsed: 900 });

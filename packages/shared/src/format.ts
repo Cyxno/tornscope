@@ -108,12 +108,67 @@ export function formatKpiValue(
 }
 
 /**
+ * Decimal-essential round-half-up (AUD-49/C-17): rounds the SHORTEST DECIMAL
+ * representation of `value` (what `Number.prototype.toString` prints — the
+ * decimal a human meant), half away from zero ("schoolvoorbeeld": 2.5 → 3,
+ * 1.005 → 1.01, 2.675 → 2.68). Binary `Math.round(v * 10^n) / 10^n` and
+ * `toFixed` instead round the exact binary value (1.005 is stored as
+ * 1.00499999… → 1.00), so exact-half cases depended on representation noise.
+ * Exposed for percent/decimal call sites that must agree across surfaces.
+ */
+export function roundDecimalHalfUp(value: number, decimals: number): number {
+  if (!Number.isFinite(value)) return value;
+  const sign = value < 0 ? "-" : "";
+  const raw = Math.abs(value).toString();
+  // Normalize (possibly exponent) decimal text into integer/fraction digits.
+  const [mantissaPart, expText] = raw.split("e");
+  const mantissa = mantissaPart ?? "0";
+  const exp = expText === undefined ? 0 : Number(expText);
+  const dot = mantissa.indexOf(".");
+  const intDigits = dot === -1 ? mantissa : mantissa.slice(0, dot);
+  const fracDigits = dot === -1 ? "" : mantissa.slice(dot + 1);
+  // NOTE: leading zeros are KEPT — pointPos indexes into this exact string.
+  let digits = `${intDigits}${fracDigits}`;
+  let pointPos = intDigits.length + exp; // digits before the decimal point
+  if (pointPos < 1) {
+    digits = `${"0".repeat(1 - pointPos)}${digits}`;
+    pointPos = 1;
+  } else if (pointPos > digits.length) {
+    digits = `${digits}${"0".repeat(pointPos - digits.length)}`;
+  }
+  const keepFrac = Math.max(0, decimals);
+  const keepLen = pointPos + keepFrac;
+  let kept = digits.slice(0, keepLen).padEnd(keepLen, "0");
+  const roundUp = (digits[keepLen] ?? "0") >= "5";
+  if (roundUp) {
+    // Schoolbook carry propagation over the kept digit string.
+    const arr = kept.split("");
+    let i = arr.length - 1;
+    while (i >= 0 && arr[i] === "9") {
+      arr[i] = "0";
+      i -= 1;
+    }
+    if (i < 0) {
+      arr.unshift("1");
+      pointPos += 1;
+    } else {
+      arr[i] = String(Number(arr[i]) + 1);
+    }
+    kept = arr.join("");
+  }
+  const intPart = kept.slice(0, pointPos) || "0";
+  const fracPart = kept.slice(pointPos);
+  return Number(fracPart ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`);
+}
+
+/**
  * Domain-appropriate decimal formatting for fractional game stats (respect,
  * averages): rounds to 2 decimals and strips floating-point artifacts, e.g.
- * 36.60000000000001 → "36.6".
+ * 36.60000000000001 → "36.6". Rounding is decimal-essential half-up
+ * (AUD-49) — see `roundDecimalHalfUp`.
  */
 export function formatDecimal(value: number | null | undefined, maxDecimals = 2): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  const rounded = Math.round(value * 10 ** maxDecimals) / 10 ** maxDecimals;
+  const rounded = roundDecimalHalfUp(value, maxDecimals);
   return rounded.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
 }

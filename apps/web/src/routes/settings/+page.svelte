@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { ApiKeyStatusResponse, ApiKeyValidationResponse, KeyCapabilitiesDto, MeResponse, DecisionSignalsResponse, DecisionPrefsUpdate, DecisionDomain } from "@tornscope/shared";
   import { branding, CAPABILITY_KEYS, FEATURE_REQUIREMENTS, capabilityLevel, capabilitySetName } from "@tornscope/shared";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { fieldErrorProps, focusFirstInvalidField } from "$lib/form-errors";
   import { env as publicEnv } from "$env/dynamic/public";
   import { endpoints, decisions as decisionsApi, ApiClientError } from "$lib/api";
   import { build, loadBuildIdentity } from "$lib/build.svelte";
@@ -35,6 +36,9 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   let replacePreview = $state<ApiKeyValidationResponse | null>(null);
   let deletingProfile = $state(false);
   let signingOutOthers = $state(false);
+  // AUD-51: busy-guard for remove() + field-coupled error for the key input.
+  let removingKey = $state(false);
+  let keyFieldError = $state<string | null>(null);
   let matrixOpen = $state(false);
 
   async function load(attempt = 0): Promise<void> {
@@ -68,12 +72,19 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   async function saveDecisionPrefs(patch: DecisionPrefsUpdate): Promise<void> {
     if (!decisionsPrefs) return;
     const seq = ++decisionsPrefsSaveSeq;
+    const previous = decisionsPrefs;
     decisionsPrefs = { ...decisionsPrefs, ...patch, domains: { ...decisionsPrefs.domains, ...(patch.domains ?? {}) } };
     try {
       const canonical = await decisionsApi.updatePrefs(patch);
       if (seq === decisionsPrefsSaveSeq) decisionsPrefs = canonical;
-    } catch {
-      // Keep the optimistic value; the next settings visit re-syncs.
+    } catch (err) {
+      // AUD-51 (G-5): an optimistic save that failed must not silently keep
+      // the unsaved value as if it were stored. Roll back (only when this
+      // save is still the latest) and say so.
+      if (seq === decisionsPrefsSaveSeq) {
+        decisionsPrefs = previous;
+        message = { tone: "err", text: `Decision preferences were not saved: ${err instanceof ApiClientError ? err.message : (err as Error).message}` };
+      }
     }
   }
 
@@ -88,16 +99,27 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
     void load();
   });
 
+  /** Couple a key failure to its field: aria-invalid/describedby renders
+   *  from `keyFieldError`, then focus moves to the invalid input (AUD-51). */
+  async function surfaceKeyFieldError(err: unknown): Promise<void> {
+    const text = err instanceof ApiClientError ? err.message : (err as Error).message;
+    keyFieldError = text;
+    message = { tone: "err", text };
+    await tick();
+    focusFirstInvalidField(document);
+  }
+
   /** Step 1 of a replace/insert: validate WITHOUT storing, show the change. */
   async function previewSave() {
     if (newKey.trim().length < 10) return;
     validatingReplace = true;
     message = null;
+    keyFieldError = null;
     identityConflict = null;
     try {
       replacePreview = await endpoints.validateApiKey(newKey.trim());
     } catch (err) {
-      message = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
+      await surfaceKeyFieldError(err);
     } finally {
       validatingReplace = false;
     }
@@ -107,6 +129,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   async function confirmSave(confirmNewProfile = false) {
     saving = true;
     message = null;
+    keyFieldError = null;
     try {
       status = await endpoints.saveApiKey(newKey.trim(), confirmNewProfile);
       newKey = "";
@@ -120,7 +143,7 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
         identityConflict = (err.details as { existing: { name: string | null; tornId: number }; incoming: { name: string | null; tornId: number } } | null) ?? null;
         message = { tone: "err", text: err.message };
       } else {
-        message = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
+        await surfaceKeyFieldError(err);
       }
     } finally {
       saving = false;
@@ -137,12 +160,16 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
   }
 
   async function remove() {
+    if (removingKey) return;
+    removingKey = true;
     try {
       await endpoints.deleteApiKey();
       await load();
       message = { tone: "ok", text: "API key disconnected. Collected historical data is kept and sync stops." };
     } catch (err) {
       onApiKeyError(err);
+    } finally {
+      removingKey = false;
     }
   }
 
@@ -543,8 +570,8 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
       </dl>
       <div class="mt-6 flex items-center gap-3 border-t border-border pt-5">
         <span class="text-xs text-fg-faint">Stop syncing without losing collected history:</span>
-        <button class="btn btn-sm btn-danger" onclick={() => void remove()}>
-          Disconnect API key
+        <button class="btn btn-sm btn-danger" disabled={removingKey} onclick={() => void remove()}>
+          {removingKey ? "Disconnecting…" : "Disconnect API key"}
         </button>
       </div>
     {:else}
@@ -562,6 +589,8 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
             id="new-key"
             type="password"
             bind:value={newKey}
+            oninput={() => (keyFieldError = null)}
+            {...fieldErrorProps(keyFieldError !== null, "api-key-field-error")}
             placeholder="Paste your Torn API key"
             autocomplete="off"
             class="input min-w-0 flex-1 font-mono placeholder:font-sans"
@@ -570,6 +599,9 @@ import NotificationsSettings from "$lib/components/NotificationsSettings.svelte"
             {validatingReplace ? "Validating…" : "Validate"}
           </button>
         </div>
+        {#if keyFieldError}
+          <p id="api-key-field-error" role="alert" class="mt-2.5 text-sm text-negative">{keyFieldError}</p>
+        {/if}
         {#if identityConflict}
           <div class="mt-4 rounded-tile border border-warning/30 bg-warning/5 p-4">
             <p class="text-[13px] font-medium text-warning">Different Torn account detected</p>

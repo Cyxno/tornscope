@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import webpush from "web-push";
 import { getPrismaClient, EncryptionService, encryptionFromEnv } from "@tornscope/database";
 import {
@@ -33,6 +35,7 @@ import {
   type ResolvedTypeConfig,
 } from "@tornscope/shared";
 import { localMinutesInZone, nextWallClockOccurrence } from "@tornscope/shared";
+import { TornApiClient } from "@tornscope/torn-api";
 import { env, logger } from "../env.js";
 import {
   evaluateSystemProducer,
@@ -371,6 +374,89 @@ async function deliverToSubscriptions(
   return { sent, revoked, failed };
 }
 
+/**
+ * AUD-54 (F-6): worker-side DNS-recheck before every push send — the analog
+ * of the API's `push-ssrf.assertPublicEndpoint` (apps/api). Endpoints are
+ * validated at subscribe time, but a stored hostname can be repointed
+ * (DNS rebinding) between subscribe and send; resolving immediately before
+ * the POST closes the trivial SSRF path. Residual TOCTOU (web-push resolves
+ * again itself) is accepted — container egress rules are the complementary
+ * control, exactly as documented API-side.
+ *
+ * Verdicts: "private" (a literal or resolved address is non-public → the
+ * caller revokes, never sends) · "unresolvable" (parse/DNS failure →
+ * transient error, subscription kept) · "public" (all addresses public).
+ * Duplication note: the range table mirrors push-ssrf.ts until the shared
+ * plumbing dedupe (AUD-41) consolidates it — keep behavior identical.
+ */
+export type PushEndpointDnsVerdict = "public" | "private" | "unresolvable";
+
+const PUSH_PRIVATE_RANGES: Array<{ prefix: string; bits: number }> = [
+  { prefix: "127.0.0.0", bits: 8 },
+  { prefix: "10.0.0.0", bits: 8 },
+  { prefix: "172.16.0.0", bits: 12 },
+  { prefix: "192.168.0.0", bits: 16 },
+  { prefix: "169.254.0.0", bits: 16 },
+  { prefix: "0.0.0.0", bits: 8 },
+  { prefix: "100.64.0.0", bits: 10 },
+  { prefix: "fc00::", bits: 7 },
+  { prefix: "fe80::", bits: 10 },
+  { prefix: "::1", bits: 128 },
+];
+
+function pushIpToBigInt(ip: string): bigint {
+  if (ip.includes(":")) {
+    const parts = ip.split("::");
+    const head = parts[0] ? parts[0].split(":") : [];
+    const tail = parts[1] ? parts[1].split(":") : [];
+    const missing = 8 - head.length - tail.length;
+    const groups = [...head, ...Array(missing).fill("0"), ...tail];
+    let result = 0n;
+    for (const g of groups) result = (result << 16n) | BigInt(parseInt(g || "0", 16));
+    return result;
+  }
+  const octets = ip.split(".").map(Number);
+  return BigInt(octets[0] ?? 0) * 256n ** 3n + BigInt(octets[1] ?? 0) * 256n ** 2n + BigInt(octets[2] ?? 0) * 256n + BigInt(octets[3] ?? 0);
+}
+
+function isPrivatePushAddress(ip: string): boolean {
+  const version = isIP(ip);
+  if (version === 0) return true;
+  if (ip.toLowerCase().startsWith("::ffff:")) return isPrivatePushAddress(ip.slice(7));
+  const totalBits = version === 6 ? 128 : 32;
+  const addr = pushIpToBigInt(ip);
+  for (const range of PUSH_PRIVATE_RANGES) {
+    const rangeVersion = range.prefix.includes(":") ? 6 : 4;
+    if (rangeVersion !== version) continue;
+    const base = pushIpToBigInt(range.prefix);
+    const mask = ((1n << BigInt(range.bits)) - 1n) << BigInt(totalBits - range.bits);
+    if ((addr & mask) === (base & mask)) return true;
+  }
+  return false;
+}
+
+export async function pushEndpointDnsVerdict(endpoint: string): Promise<PushEndpointDnsVerdict> {
+  let hostname: string;
+  try {
+    // Node keeps the brackets on IPv6-literal hostnames ("[::1]") — strip
+    // them or isIP() misses the literal and DNS lookup takes over.
+    hostname = new URL(endpoint).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return "unresolvable";
+  }
+  if (isIP(hostname) !== 0) {
+    return isPrivatePushAddress(hostname) ? "private" : "public";
+  }
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    return "unresolvable";
+  }
+  if (addresses.length === 0) return "unresolvable";
+  return addresses.some((a) => isPrivatePushAddress(a.address)) ? "private" : "public";
+}
+
 async function sendToSubscriptionRow(
   sub: { id: string; endpoint: string; p256dh: string; auth: string },
   payload: string,
@@ -380,6 +466,13 @@ async function sendToSubscriptionRow(
   // time): a stored endpoint pointing at loopback/private space is never
   // legitimate, so revoke it instead of POSTing into the network.
   if (!checkPushEndpoint(sub.endpoint).allowed) return "gone";
+  // AUD-54 (F-6): DNS-recheck immediately before send. A hostname that now
+  // resolves private is revoked like a syntactically invalid endpoint; a
+  // transient DNS failure stays a retryable error and must NOT revoke a
+  // healthy subscription.
+  const dnsVerdict = await pushEndpointDnsVerdict(sub.endpoint);
+  if (dnsVerdict === "private") return "gone";
+  if (dnsVerdict === "unresolvable") return "error";
   try {
     const wp = webpushClient();
     // 2.10.1: the registry-driven options are the ONLY place TTL / Urgency /
@@ -613,16 +706,35 @@ export async function fetchLiveTimers(userId: string, tornBaseUrl: string, minIn
     return null;
   }
   const selections = "bars,cooldowns,education,travel,money,basic";
-  const res = await fetch(`${tornBaseUrl}/user?selections=${selections}`, {
-    headers: { Authorization: `ApiKey ${apiKey}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(20_000),
-  }).catch(() => null);
-  if (!res || !res.ok) return null;
-  const body = (await res.json().catch(() => null)) as any;
-  if (!body || body.error) return null;
+  // AUD-41: via the shared torn-api client (same endpoint + raw shape). The
+  // client throws on Torn error envelopes/network failure; the historic
+  // contract of this boundary is null = "no live state", preserved by the
+  // catch. NOTE (documented gap): with no access to the worker context's
+  // SHARED rate limiter here, pacing is per-call — true cross-call pacing
+  // needs the context limiter plumbed through (WS3-owned wiring).
+  const torn = new TornApiClient(apiKey, {
+    baseUrl: tornBaseUrl,
+    minRequestIntervalMs: minIntervalMs,
+    logger: {
+      debug: (obj, msg) => logger.debug(obj, msg),
+      warn: (obj, msg) => logger.warn(obj, msg),
+      error: (obj, msg) => logger.error(obj, msg),
+    },
+  });
+  const page = await torn.getRaw("/user", { selections }).catch(() => null);
+  if (!page) return null;
+  const body = page.data as {
+    cooldowns?: { drug?: unknown; medical?: unknown; booster?: unknown } | null;
+    travel?: { time_left?: unknown; traveling?: unknown; arrival_at?: unknown; destination?: unknown } | null;
+    education?: { current?: { until?: unknown } | null } | null;
+    money?: { city_bank?: { until?: unknown } | null } | null;
+    bars?: { energy?: unknown; nerve?: unknown } | null;
+    basic?: { status?: { until?: unknown; state?: unknown } | null } | null;
+  } | null;
+  if (!body || typeof body !== "object") return null;
 
   const now = Math.floor(Date.now() / 1000);
-  const cd = body.cooldowns ?? {};
+  const cd: { drug?: unknown; medical?: unknown; booster?: unknown } = body.cooldowns ?? {};
   const toTs = (sec: unknown): number | null => (typeof sec === "number" && sec > 0 ? now + sec : null);
   // F13 fix (2.10.2): distinguish "travel not observable" from "observed
   // empty / landed". A partial or permission-limited /user response can omit

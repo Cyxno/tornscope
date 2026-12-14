@@ -51,10 +51,11 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     error = null;
     try {
       const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
-      const res = await endpoints.progression(range);
+      const res = await endpoints.progression(range, { signal });
       if (!guard.isCurrent(seq)) return; // a newer load superseded this response
       progression = res;
     } catch (err) {

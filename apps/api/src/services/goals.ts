@@ -69,7 +69,16 @@ export async function listGoals(userId: string, opts: { lookbackDays?: number; d
   const db = getPrismaClient();
   const now = Math.floor(Date.now() / 1000);
   const lookbackDays = (opts.lookbackDays ?? DEFAULT_PROJECTION_LOOKBACK) as ProjectionLookbackDays;
-  const [rows, facts] = await Promise.all([db.goal.findMany({ where: { userId }, orderBy: [{ status: "asc" }, { createdAt: "desc" }] }), getGoalFacts(db, userId, now)]);
+  // AUD-43: bounded per-user list (cap+1 probe). Ordering is status asc,
+  // createdAt desc — beyond 500 goals (far past any realistic personal list)
+  // the OLDEST rows drop first and `truncated` says so in the DTO.
+  const GOALS_LIST_CAP = 500;
+  const [fetched, facts] = await Promise.all([
+    db.goal.findMany({ where: { userId }, orderBy: [{ status: "asc" }, { createdAt: "desc" }], take: GOALS_LIST_CAP + 1 }),
+    getGoalFacts(db, userId, now),
+  ]);
+  const truncated = fetched.length > GOALS_LIST_CAP;
+  const rows = fetched.slice(0, GOALS_LIST_CAP);
 
   const views: GoalView[] = [];
   const achievedIds: string[] = [];
@@ -85,7 +94,7 @@ export async function listGoals(userId: string, opts: { lookbackDays?: number; d
   }
   await markAchieved(db, userId, achievedIds, now);
 
-  return { goals: views, metrics: GOAL_METRIC_IDS.map((id) => GOAL_METRICS[id]), defaultLookbackDays: DEFAULT_PROJECTION_LOOKBACK };
+  return { goals: views, metrics: GOAL_METRIC_IDS.map((id) => GOAL_METRICS[id]), defaultLookbackDays: DEFAULT_PROJECTION_LOOKBACK, ...(truncated ? { truncated: true } : {}) };
 }
 
 /** Create a goal. */

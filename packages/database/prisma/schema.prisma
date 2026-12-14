@@ -10,6 +10,12 @@
 //   are normalized columns.
 // - Money amounts use BigInt (Prisma BigInt / Postgres bigint) and are
 //   converted to JS numbers at the API boundary.
+// - SQL-ONLY invariants (not expressible in the Prisma datamodel; a
+//   schema-diff regeneration must RETAIN them — drift-guarded by
+//   packages/database/tests/migration-safety.test.ts):
+//   * partial unique index "TornAccount_tornId_real_key" (see TornAccount).
+//   * CHECK constraints from migration 20261215120000_db_check_constraints
+//     (status vocabularies, SavedDeal.feeBps range).
 
 generator client {
   provider               = "prisma-client"
@@ -138,6 +144,18 @@ model TornAccount {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([factionId])
+  // AUD-12/D-3 DRIFT ANCHOR — SQL-only invariant, NOT modellable in Prisma:
+  // the partial unique index "TornAccount_tornId_real_key" on
+  // ("tornId") WHERE "isDemo" = false (migration
+  // 20260907090000_torn_identity_uniqueness) enforces one real Torn
+  // identity per profile; demo rows (isDemo = true) stay outside it.
+  // The plain @@index([tornId]) below is only the lookup index — a
+  // `prisma migrate dev`/schema-diff regeneration must RETAIN the
+  // partial unique index exactly as written in that migration, or the
+  // one-identity-per-profile invariant silently disappears. Guard:
+  // packages/database/tests/migration-safety.test.ts asserts the index
+  // in the migration SQL and (with TEST_DATABASE_URL set) in pg_indexes
+  // plus live duplicate-rejection behaviour.
   @@index([tornId])
 }
 

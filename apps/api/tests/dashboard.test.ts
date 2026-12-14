@@ -122,6 +122,43 @@ suite("dashboard compare (B-01)", () => {
     expect(s.compare!.baselineWindow).toBeNull();
     expect(s.compare!.money.trueIncome.delta).toBeNull();
   });
+
+  it("AUD-08: non-compare path is capped newest-first with analysisTruncated flag", async () => {
+    const p = await makeProfile("DASH-CAP");
+    // 150 salary rows in range: oldest 50 @ 9999, newest 100 @ 100.
+    await db.moneyEvent.createMany({
+      data: Array.from({ length: 150 }, (_, i) => ({
+        userId: p.id,
+        occurredAt: new Date((dayStart + 60 + i * 60) * 1000),
+        category: "salary",
+        direction: "income",
+        amount: i < 50 ? 9999n : 100n,
+        source: "test",
+        sourceRef: `dash-cap:${p.id}:${i}`,
+      })),
+      skipDuplicates: true,
+    });
+    const prevEnv = process.env.DASHBOARD_MAX_MONEY_ROWS;
+    process.env.DASHBOARD_MAX_MONEY_ROWS = "100";
+    try {
+      const s = await getDashboard(p.id, range);
+      // Cap keeps the NEWEST 100 rows only: 100 × 100, never the oldest 50.
+      expect(s.income.value).toBe(10_000);
+      expect(s.analysisTruncated).toBe(true);
+      expect(s.income.availability).toBe("incomplete");
+    } finally {
+      if (prevEnv === undefined) delete process.env.DASHBOARD_MAX_MONEY_ROWS;
+      else process.env.DASHBOARD_MAX_MONEY_ROWS = prevEnv;
+    }
+  });
+
+  it("AUD-08: uncapped normal history reports analysisTruncated=false", async () => {
+    const p = await makeProfile("DASH-OK");
+    await seedSalaries(p.id);
+    const s = await getDashboard(p.id, range);
+    expect(s.analysisTruncated).toBe(false);
+    expect(s.income.value).toBe(1_000_000);
+  });
 });
 
 afterAll(async () => {

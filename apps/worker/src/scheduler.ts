@@ -17,6 +17,51 @@ import { logger } from "./env.js";
 const BOOTSTRAP_FLAG = "scheduler_bootstrap_done";
 
 /**
+ * AUD-21 (J-5): users are processed with bounded concurrency (default 8,
+ * SCHEDULER_USER_CONCURRENCY clamped 1..32). Per-user work touches only
+ * that user's rows + its own queue jobs, so cross-user parallelism is
+ * safe; per-user/per-resource try/catch isolation is unchanged. The
+ * whole tick remains governed by the WS3 scheduler-tick deadline
+ * (scheduler-tick.ts withDeadline) — the pool only shortens the tick, it
+ * does not extend its budget.
+ */
+const SCHEDULER_USER_CONCURRENCY = ((): number => {
+  const parsed = Number(process.env.SCHEDULER_USER_CONCURRENCY);
+  return Number.isFinite(parsed) ? Math.min(32, Math.max(1, Math.round(parsed))) : 8;
+})();
+
+export type Settled<T> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: unknown };
+
+/**
+ * Bounded-concurrency map with Promise.allSettled semantics: at most
+ * `limit` invocations in flight, results in input order, one item's
+ * failure never aborts the others.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<Array<Settled<R>>> {
+  const results: Array<Settled<R>> = new Array(items.length);
+  const laneCount = Math.max(1, Math.min(Math.floor(limit) || 1, items.length));
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      try {
+        results[index] = { status: "fulfilled", value: await fn(items[index]!, index) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: laneCount }, () => lane()));
+  return results;
+}
+
+/**
  * Known-denied resources are never claimed, decrypted or handed to a handler
  * — the tick just advances their next re-check (CAPABILITY_RECHECK_SECONDS).
  * This keeps a Limited key from paying claim+decrypt+write overhead for every
@@ -32,10 +77,12 @@ export async function enqueueDueSyncs(syncQueue: Queue<SyncJobData>): Promise<vo
   });
   const userIds = [...new Set(credentials.map((c) => c.userId))];
   if (userIds.length === 0) return;
+  // AUD-21: index credentials once (was a .find() scan per user).
+  const credentialByUser = new Map(credentials.map((c) => [c.userId, c]));
 
   const now = Date.now();
 
-  for (const userId of userIds) {
+  const processUser = async (userId: string): Promise<void> => {
     try {
       // One-time bootstrap: create sync_state rows for all resources.
       const bootstrapped = await getSetting<boolean>(db, BOOTSTRAP_FLAG, userId);
@@ -46,7 +93,7 @@ export async function enqueueDueSyncs(syncQueue: Queue<SyncJobData>): Promise<vo
 
       // Authoritative capability blob only: an incomplete/stale blob must NOT
       // gate at the scheduler (the runner detects and backfills it instead).
-      const credential = credentials.find((c) => c.userId === userId);
+      const credential = credentialByUser.get(userId);
       const caps = credential && hasCompleteCapabilityShape(credential.capabilities)
         ? normalizeCapabilitiesWithFallback(credential.capabilities, credential.accessLevel)
         : null;
@@ -161,6 +208,16 @@ export async function enqueueDueSyncs(syncQueue: Queue<SyncJobData>): Promise<vo
       }
     } catch (err) {
       logger.error({ userId, err: (err as Error).message }, "scheduler tick failed for user");
+    }
+  };
+
+  // AUD-21 (J-5): bounded-parallel per-user processing (was fully
+  // sequential). Per-user isolation above is preserved; the tick deadline
+  // in scheduler-tick.ts still bounds the whole tick.
+  const settled = await mapWithConcurrency(userIds, SCHEDULER_USER_CONCURRENCY, processUser);
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") {
+      logger.error({ err: (outcome.reason as Error).message }, "scheduler user processing failed");
     }
   }
 }

@@ -2,21 +2,15 @@ import { TornApiError, normalizeDonatorStatus, type TornEndpoints, type TornRequ
 import { normalizeTornTimestamp, type KeyCapabilities, type SyncResource } from "@tornscope/shared";
 import {
   encryptionFromEnv,
-  insertConsumptionEvents,
-  insertCrimeEvents,
-  insertActivityEvents,
-  insertDrugEvents,
-  insertMoneyEvents,
+  insertNormalizedLogs,
+  type NormalizedLogWrites,
   insertNetworthSnapshot,
   insertPersonalStatSnapshot,
   insertBarsSnapshot,
   insertMoneySnapshot,
   snapshotEducationState,
   type MoneySnapshotInput,
-  insertRehabEvents,
   insertTimelineEvents,
-  insertTravelTransitions,
-  insertTravelItemEvents,
   insertFactionSnapshot,
   loadItemIdByName,
   loadItemNameMap,
@@ -48,6 +42,7 @@ import { parseArmoryNews } from "@tornscope/database";
 import { isCategoryDue, nextCategorySchedule, SCHEDULE_THRESHOLDS } from "./schedule.js";
 import { parseCatalogMarketPrice, recordCatalogPriceSnapshots } from "./priceSnapshots.js";
 import { getWorkerContext } from "../context.js";
+import { throwIfAborted } from "./deadline.js";
 import { logger } from "../env.js";
 
 /**
@@ -82,6 +77,13 @@ export interface SyncHandlerArgs {
    */
   capabilities?: KeyCapabilities | null;
   onProgress?: (recordsSoFar: number) => void;
+  /**
+   * AUD-20 cooperative deadline signal: aborted when the hard job deadline
+   * fires. Handlers check it at fetch/write boundaries (throwIfAborted) so a
+   * deadline zombie stops instead of writing beside the retry attempt.
+   * Undefined in direct/unit calls (checkpoints become no-ops).
+   */
+  signal?: AbortSignal;
   /**
    * Mark the current sub-step so a hard job deadline (see deadline.ts) can
    * report exactly which await was still pending when it fired.
@@ -119,11 +121,12 @@ type SyncHandler = (args: SyncHandlerArgs) => Promise<SyncHandlerResult>;
 /* torn_catalog: item names + market prices, log category catalog             */
 /* -------------------------------------------------------------------------- */
 
-export const syncTornCatalog: SyncHandler = async ({ torn }) => {
+export const syncTornCatalog: SyncHandler = async ({ torn, signal }) => {
   const ctx = getWorkerContext();
   let records = 0;
 
   const catalog = await torn.tornItems("All");
+  throwIfAborted(signal); // AUD-20: no zombie write after deadline
   const entries = catalog.map((item) => ({
     itemId: item.id,
     name: item.name,
@@ -151,6 +154,7 @@ export const syncTornCatalog: SyncHandler = async ({ torn }) => {
     logger.error({ err: (err as Error).message }, "market price snapshot recording failed (catalog sync unaffected)");
   }
 
+  throwIfAborted(signal);
   const categories = await torn.tornLogCategories();
   await cacheLogCategories(
     ctx.db,
@@ -165,12 +169,13 @@ export const syncTornCatalog: SyncHandler = async ({ torn }) => {
 /* profile: identity, state snapshot, faction membership                      */
 /* -------------------------------------------------------------------------- */
 
-export const syncProfile: SyncHandler = async ({ userId, torn, capabilities }) => {
+export const syncProfile: SyncHandler = async ({ userId, torn, capabilities, signal }) => {
   const ctx = getWorkerContext();
   const now = new Date();
   let records = 0;
 
   const profile = await torn.userProfile();
+  throwIfAborted(signal);
   const p = profile.profile;
 
   await upsertTornAccount(ctx.db, userId, {
@@ -208,6 +213,7 @@ export const syncProfile: SyncHandler = async ({ userId, torn, capabilities }) =
     // profile payload, which needs no extra permission.
     const canFetchFaction = capabilities ? capabilities.canReadFactionBasic : true;
     if (canFetchFaction) {
+      throwIfAborted(signal);
       try {
         const faction = await torn.factionBasic();
         const f = faction.basic;
@@ -233,6 +239,7 @@ export const syncProfile: SyncHandler = async ({ userId, torn, capabilities }) =
         logger.warn({ err: (err as Error).message, userId }, "faction basic fetch failed during profile sync");
       }
     }
+    throwIfAborted(signal);
     await upsertFactionMembership(ctx.db, userId, p.faction_id, `profile:${p.id}`, null, now);
   }
 
@@ -243,9 +250,10 @@ export const syncProfile: SyncHandler = async ({ userId, torn, capabilities }) =
 /* networth: exact Torn-provided snapshot with category breakdown             */
 /* -------------------------------------------------------------------------- */
 
-export const syncNetworth: SyncHandler = async ({ userId, torn }) => {
+export const syncNetworth: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const result = await torn.userNetworth();
+  throwIfAborted(signal);
   const nw = result.networth;
 
   await insertNetworthSnapshot(ctx.db, userId, {
@@ -281,7 +289,7 @@ export const syncNetworth: SyncHandler = async ({ userId, torn }) => {
 /* personal_stats                                                             */
 /* -------------------------------------------------------------------------- */
 
-export const syncPersonalStats: SyncHandler = async ({ userId, torn }) => {
+export const syncPersonalStats: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const result = await torn.userPersonalStats("all");
 
@@ -291,6 +299,7 @@ export const syncPersonalStats: SyncHandler = async ({ userId, torn }) => {
     select: { total: true },
   });
 
+  throwIfAborted(signal);
   await insertPersonalStatSnapshot(ctx.db, userId, new Date(), result.personalstats, latestNetworth?.total ?? null);
   return { records: 1 };
 };
@@ -304,9 +313,10 @@ export const syncPersonalStats: SyncHandler = async ({ userId, torn }) => {
  * exposes bars live-only). Five-minute cadence captures regen/spend shape at
  * the resolution the energy analytics need (docs/PROGRESSION-ENERGY.md).
  */
-export const syncBars: SyncHandler = async ({ userId, torn }) => {
+export const syncBars: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const result = await torn.userBars();
+  throwIfAborted(signal);
   const now = new Date();
   await insertBarsSnapshot(ctx.db, userId, {
     capturedAt: now,
@@ -356,10 +366,11 @@ export function moneySnapshotInputFrom(
  * no Torn timestamp). Until this resource existed the endpoint was live-only
  * (Today reads) and bank-position history was discarded.
  */
-export const syncMoney: SyncHandler = async ({ userId, torn }) => {
+export const syncMoney: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const now = new Date();
   const result = await torn.userMoney();
+  throwIfAborted(signal);
   await insertMoneySnapshot(ctx.db, userId, moneySnapshotInputFrom(result.money, now, Math.floor(now.getTime() / 1000)));
   return { records: 1 };
 };
@@ -370,11 +381,12 @@ export const syncMoney: SyncHandler = async ({ userId, torn }) => {
  * A course entering `complete` is thereby dated to the poll window
  * (prevCapturedAt, capturedAt] — never an exact instant.
  */
-export const syncEducation: SyncHandler = async ({ userId, torn }) => {
+export const syncEducation: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const now = new Date();
   const nowSec = Math.floor(now.getTime() / 1000);
   const result = await torn.userEducation();
+  throwIfAborted(signal);
   const current = result.education.current;
   const written = await snapshotEducationState(ctx.db, userId, {
     capturedAt: now,
@@ -718,6 +730,10 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
   let categoriesProcessed = 0;
 
   for (const { category, state: existingState } of dueCategories) {
+    // AUD-20: a deadline-aborted zombie stops here instead of starting the
+    // next category (outside the per-category try, so no failure bookkeeping
+    // is written by the zombie either).
+    throwIfAborted(args.signal);
     // Rate budget: stop starting optional categories once this run reached
     // the page budget — they stay due and run next cycle. The global request
     // spacing / rate limiter is unaffected.
@@ -764,26 +780,32 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
           limit: 100,
         },
         async (logs, _metadata) => {
+          // AUD-20 checkpoint (page boundary) — preserved with the AUD-21
+          // batching below: an aborted zombie stops BEFORE this page's
+          // writes; a deadline firing mid-page lands at the next boundary
+          // and the in-flight page replay is idempotent by unique sourceRef.
+          throwIfAborted(args.signal);
           logger.debug({ userId: args.userId, category: category.id, page: logs.length, stage: "page_received" }, "log page received");
           if (logs.length === 0) return;
+          // AUD-21 (J-4): accumulate the whole page, then ONE
+          // insertNormalizedLogs call (≤1 createMany per non-empty family)
+          // instead of 9 awaited insert* calls per log (~800 roundtrips per
+          // 100-row page worst case before). Idempotent writes: a category's
+          // cursor only advances after its page data is safely persisted
+          // (the upsert happens below, after the whole walk succeeded); a
+          // failed page inserts nothing new on replay (skipDuplicates).
+          const pageWrites: NormalizedLogWrites[] = [];
+          let pageMaxTimestamp = 0;
           for (const log of logs) {
             if (log.timestamp > (maxSeen ?? 0)) maxSeen = log.timestamp;
             if (plan.initial && log.timestamp < plan.persistFromTs) continue;
-            const normalized = normalizeLogEntry(log, { itemNameById, itemTypeById, itemMarketPriceById, itemIdByName });
-            // Idempotent writes: a category's cursor only advances after its
-            // page data is safely persisted (the upsert happens below, after
-            // the whole walk succeeded).
-            await insertTimelineEvents(ctx.db, args.userId, normalized.timelineEvents);
-            await insertActivityEvents(ctx.db, args.userId, normalized.activityEvents);
-            await insertDrugEvents(ctx.db, args.userId, normalized.drugEvents);
-            await insertConsumptionEvents(ctx.db, args.userId, normalized.consumptionEvents);
-            await insertRehabEvents(ctx.db, args.userId, normalized.rehabEvents);
-            await insertTravelTransitions(ctx.db, args.userId, normalized.travelTransitions);
-            await insertTravelItemEvents(ctx.db, args.userId, normalized.travelItemEvents);
-            await insertMoneyEvents(ctx.db, args.userId, normalized.moneyEvents);
-            await insertCrimeEvents(ctx.db, args.userId, normalized.crimeEvents);
-            categoryRecords += 1;
-            if (log.timestamp > maxTimestamp) maxTimestamp = log.timestamp;
+            pageWrites.push(normalizeLogEntry(log, { itemNameById, itemTypeById, itemMarketPriceById, itemIdByName }));
+            if (log.timestamp > pageMaxTimestamp) pageMaxTimestamp = log.timestamp;
+          }
+          if (pageWrites.length > 0) {
+            await insertNormalizedLogs(ctx.db, args.userId, pageWrites);
+            categoryRecords += pageWrites.length;
+            if (pageMaxTimestamp > maxTimestamp) maxTimestamp = pageMaxTimestamp;
           }
           args.onProgress?.(records + categoryRecords);
         },
@@ -848,6 +870,8 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
         "category walk complete"
       );
     } catch (err) {
+      // AUD-20: aborted (deadline) — unwind without zombie bookkeeping.
+      if (args.signal?.aborted) throw err;
       // One failed category must not prevent the others from completing —
       // record it in its own state and move on.
       const denied = err instanceof TornApiError && err.kind === "access_denied";
@@ -1026,6 +1050,7 @@ export const syncAttacks: SyncHandler = async (args) => {
   const walk = await args.torn.iterateUserAttacksBackward(
     { from: boundaryTs, ...(plan.resumeBefore !== null ? { to: plan.resumeBefore } : {}), limit: 100 },
     async (attacks) => {
+      throwIfAborted(args.signal);
       if (attacks.length === 0) return;
       const inputs = attacks.map((a) => normalizeAttack(a, myId));
       await insertCombatEvents(ctx.db, args.userId, inputs);
@@ -1074,6 +1099,7 @@ export const syncEvents: SyncHandler = async (args) => {
   const walk = await args.torn.iterateUserEventsBackward(
     { from: boundaryTs, ...(plan.resumeBefore !== null ? { to: plan.resumeBefore } : {}), limit: 100 },
     async (events) => {
+      throwIfAborted(args.signal);
       if (events.length === 0) return;
       const inWindow = enforceBoundary ? events.filter((e) => e.timestamp >= boundaryTs) : events;
       if (inWindow.length === 0) return;
@@ -1107,12 +1133,13 @@ export const syncEvents: SyncHandler = async (args) => {
 /* faction_basic                                                              */
 /* -------------------------------------------------------------------------- */
 
-export const syncFactionBasic: SyncHandler = async ({ userId, torn }) => {
+export const syncFactionBasic: SyncHandler = async ({ userId, torn, signal }) => {
   const ctx = getWorkerContext();
   const account = await ctx.db.tornAccount.findUnique({ where: { userId } });
   if (!account?.factionId) return { records: 0 };
 
   const faction = await torn.factionBasic();
+  throwIfAborted(signal);
   const f = faction.basic;
   await upsertFaction(ctx.db, {
     id: f.id,
@@ -1151,6 +1178,7 @@ export const syncFaction: SyncHandler = async (args) => {
     caps && !caps.canReadFactionMembers ? Promise.resolve(null) : args.torn.factionMembers().catch(() => null),
     caps && !caps.canReadFactionBalance ? Promise.resolve(null) : args.torn.factionBalance().catch(() => null),
   ]);
+  throwIfAborted(args.signal);
   const f = basicFull.basic;
   if (typeof f.id !== "number") return { records: 0 };
 
@@ -1174,6 +1202,7 @@ export const syncFaction: SyncHandler = async (args) => {
   if (members) {
     // Roster with real identity (Torn id, name, position, level, days in
     // faction, last action) — names persist for members who later leave.
+    throwIfAborted(args.signal);
     setPhase("faction:db_member_roster");
     memberRows = await upsertFactionMemberRoster(
       ctx.db,
@@ -1201,6 +1230,7 @@ export const syncFaction: SyncHandler = async (args) => {
       members: (balance.balance.members ?? []) as unknown as never,
       capturedAt: new Date(),
     };
+    throwIfAborted(args.signal);
     setPhase("faction:db_balance_snapshot");
     await upsertFactionBalanceSnapshot(ctx.db, args.userId, input);
     balanceRows = 1;
@@ -1218,6 +1248,7 @@ export const syncFaction: SyncHandler = async (args) => {
       setPhase("faction:armory_news_walk");
       armoryEvents = await walkFactionArmoryNews(args, ctx.db, f.id);
     } catch (err) {
+      if (args.signal?.aborted) throw err; // AUD-20: zombie unwinds, no "continuing"
       logger.warn({ err: (err as Error).message, userId: args.userId }, "faction armory news walk failed; continuing");
     }
   }
@@ -1232,7 +1263,7 @@ export const syncFaction: SyncHandler = async (args) => {
  * `maxPages`. Rate limiting is handled by the API client.
  */
 export async function walkFactionArmoryNews(
-  args: { userId: string; torn: TornEndpoints },
+  args: { userId: string; torn: TornEndpoints; signal?: AbortSignal },
   db: ReturnType<typeof getWorkerContext>["db"],
   factionId: number,
   opts: { maxPages?: number } = {}
@@ -1243,6 +1274,7 @@ export async function walkFactionArmoryNews(
   let stored = 0;
   let oldest: number | null = null;
   for (let page = 0; page < maxPages; page += 1) {
+    throwIfAborted(args.signal);
     const params: TornRequestParams = {};
     if (to !== null) params.to = to;
     const { news } = await args.torn.factionArmoryNewsPage(params);
@@ -1294,6 +1326,7 @@ export const syncRankedWars: SyncHandler = async (args) => {
   if (factionId === null) return { records: 0 };
   let wars = 0;
   await args.torn.iterateFactionRankedWars(async (page) => {
+    throwIfAborted(args.signal);
     for (const w of page) {
       const ours = w.factions.find((f) => f.id === factionId) ?? null;
       const opp = w.factions.find((f) => f.id !== factionId) ?? null;
@@ -1331,6 +1364,7 @@ export const syncChains: SyncHandler = async (args) => {
   if (factionId === null) return { records: 0 };
   let chains = 0;
   await args.torn.iterateFactionChains(async (page) => {
+    throwIfAborted(args.signal);
     for (const c of page) {
       await upsertFactionChain(ctx.db, args.userId, {
         factionId,
@@ -1354,6 +1388,7 @@ export const syncOrganizedCrimes: SyncHandler = async (args) => {
   if (factionId === null) return { records: 0 };
   let crimes = 0;
   await args.torn.iterateFactionOrganizedCrimes(async (page) => {
+    throwIfAborted(args.signal);
     for (const c of page) {
       await upsertOrganizedCrime(ctx.db, args.userId, {
         factionId,

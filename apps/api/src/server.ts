@@ -21,7 +21,15 @@ export async function buildServer(): Promise<FastifyInstance> {
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
       redact: {
-        paths: ["apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization", "req.headers.authorization"],
+        // AUD-54 (F-7): widened name-based redaction (mirrors env.ts) —
+        // push `endpoint` embeds the subscription capability token;
+        // `auth`/`p256dh` are push key material; `token`/`encryptedKey`
+        // are credential material. None may reach logs at any depth.
+        paths: [
+          "apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization", "req.headers.authorization",
+          "endpoint", "token", "url", "p256dh", "auth", "encryptedKey",
+          "*.endpoint", "*.token", "*.url", "*.p256dh", "*.auth", "*.encryptedKey",
+        ],
         censor: "[REDACTED]",
       },
       // Access-log hygiene: strip query strings (they can carry a push
@@ -79,6 +87,11 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {
+      // AUD-43: uniform Retry-After header on every structured 429 — the
+      // value also stays in details.retryAfterSeconds for body consumers.
+      if (err.retryAfterSeconds !== undefined && err.retryAfterSeconds > 0) {
+        reply.header("Retry-After", String(Math.ceil(err.retryAfterSeconds)));
+      }
       reply.status(err.statusCode).send({
         error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) },
       });

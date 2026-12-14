@@ -95,6 +95,51 @@ describe("summarizePriceHistory", () => {
     expect(s.stats.first).toBe(250);
   });
 
+  /* AUD-47 (C-12/C-13): uniform future cleaning + outlier sanity band. */
+  it("AUD-47 future-dated points are discarded when nowSec is supplied (within tolerance kept)", () => {
+    const nowSec = 1_800_000_000;
+    const s = summarizePriceHistory(
+      [
+        { t: nowSec - 200, price: 1000 },
+        { t: nowSec - 100, price: 1100 },
+        { t: nowSec + 299, price: 1200 }, // inside 300s tolerance: kept
+        { t: nowSec + 3600, price: 999_999 }, // impossible future: dropped
+      ],
+      { nowSec }
+    );
+    expect(s.coverage.points).toBe(3);
+    expect(s.stats.last).toBe(1200);
+    expect(s.points.some((p) => p.price === 999_999)).toBe(false);
+  });
+
+  it("AUD-47 a lone glitch day ($1 vs ~$1000 median) is dropped from stats and series", () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({ t: 1000 + i * 100, price: 1000 + i }));
+    points.push({ t: 2000, price: 1 });
+    const s = summarizePriceHistory(points);
+    expect(s.coverage.points).toBe(10);
+    expect(s.stats.min).toBe(1000);
+    expect(s.points.some((p) => p.price === 1)).toBe(false);
+  });
+
+  it("AUD-47 review F4: a genuine regime shift (consecutive new-regime points) is kept, newest included", () => {
+    const points = [
+      ...Array.from({ length: 6 }, (_, i) => ({ t: 1000 + i * 100, price: 1000 })),
+      ...Array.from({ length: 3 }, (_, i) => ({ t: 1600 + i * 100, price: 50 })),
+    ];
+    const s = summarizePriceHistory(points);
+    expect(s.coverage.points).toBe(9);
+    expect(s.stats.last).toBe(50);
+    expect(s.stats.min).toBe(50);
+  });
+
+  it("AUD-47 genuine moves inside the sanity band are kept", () => {
+    const points = Array.from({ length: 9 }, (_, i) => ({ t: 1000 + i * 100, price: 1000 }));
+    points.push({ t: 2000, price: 3000 });
+    const s = summarizePriceHistory(points);
+    expect(s.coverage.points).toBe(10);
+    expect(s.stats.max).toBe(3000);
+  });
+
   it("returns the cleaned series stats were computed over (chart == stats)", () => {
     const s = summarizePriceHistory([
       { t: 3, price: 0 },

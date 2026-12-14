@@ -3,7 +3,12 @@
  * observation mechanism in one place:
  *  - waits for <body> before observing (a null body must never kill
  *    bootstrap — the 2.14.3 code dereferenced it unguarded);
- *  - MutationObserver on the body (childList/subtree, as before);
+ *  - MutationObserver on the body (childList/subtree, as before),
+ *    plus a childList observer on <html> watching the body's IDENTITY
+ *    (AUD-34/H-2): if the host page replaces the <body> element itself
+ *    (the destructive documentElement.innerHTML-swap variant), the body
+ *    observer is retargeted onto the new node instead of watching a
+ *    detached subtree forever — dispatch survives the swap;
  *  - hashchange + popstate listeners;
  *  - pushState/replaceState wrapping for SPA path changes without
  *    hash/popstate signals (restored on destroy);
@@ -34,6 +39,8 @@ function defaultEnv(): LifecycleEnv {
 
 export class PageLifecycle {
   private observer: MutationObserver | null = null;
+  private rootObserver: MutationObserver | null = null;
+  private watchedBody: HTMLElement | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private navigateTimer: ReturnType<typeof setTimeout> | null = null;
   private bodyPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -78,10 +85,56 @@ export class PageLifecycle {
     }, Math.min(this.debounceMs, 150));
   };
 
-  private attachToBody(body: HTMLElement): void {
-    const { window: win, MutationObserver: MO } = this.env;
+  private attachBodyObserver(body: HTMLElement): void {
+    const { MutationObserver: MO } = this.env;
+    if (this.observer) {
+      this.observer.disconnect();
+      this.observer = null;
+    }
     this.observer = new MO(this.scheduleMutate);
     this.observer.observe(body, { childList: true, subtree: true });
+    this.watchedBody = body;
+  }
+
+  /**
+   * Body-identity watch (AUD-34/H-2): a childList observer on <html>
+   * notices when the <body> ELEMENT is replaced (e.g. a
+   * documentElement.innerHTML swap) and retargets the body observer
+   * onto the new node. Without this the observer watches a detached
+   * subtree forever and page dispatch dies silently while the panel
+   * (whose host survives via its own <html> observer) looks fine.
+   */
+  private ensureRootObserver(): void {
+    if (this.rootObserver || this.destroyed) return;
+    const docEl = this.env.document.documentElement as HTMLElement | null;
+    if (!docEl) return;
+    const { MutationObserver: MO } = this.env;
+    this.rootObserver = new MO(() => this.retargetIfBodyChanged());
+    this.rootObserver.observe(docEl, { childList: true });
+  }
+
+  private retargetIfBodyChanged(): void {
+    if (this.destroyed || !this.started) return;
+    const current = this.env.document.body as HTMLElement | null;
+    if (current === this.watchedBody) return;
+    if (current) {
+      this.attachBodyObserver(current);
+      this.scheduleMutate(); // the swap itself is page change: dispatch now
+    } else {
+      // Body-less gap mid-swap: drop the dead body, keep watching <html>
+      // so the next body that appears gets observed.
+      if (this.observer) {
+        this.observer.disconnect();
+        this.observer = null;
+      }
+      this.watchedBody = null;
+    }
+  }
+
+  private attachToBody(body: HTMLElement): void {
+    const { window: win } = this.env;
+    this.attachBodyObserver(body);
+    this.ensureRootObserver();
     win.addEventListener("hashchange", this.handleNavigate);
     win.addEventListener("popstate", this.handleNavigate);
     this.patchHistory();
@@ -160,6 +213,11 @@ export class PageLifecycle {
       this.observer.disconnect();
       this.observer = null;
     }
+    if (this.rootObserver) {
+      this.rootObserver.disconnect();
+      this.rootObserver = null;
+    }
+    this.watchedBody = null;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

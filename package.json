@@ -1,6 +1,6 @@
 {
   "name": "tornscope",
-  "version": "2.15.2",
+  "version": "2.16.0",
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "description": "TornScope - self-hostable Torn.com analytics and history portal",
@@ -15,7 +15,12 @@
       "esbuild",
       "msgpackr-extract",
       "prisma"
-    ]
+    ],
+    "overrides": {
+      "effect@3.21.0": "3.22.6",
+      "deepmerge-ts@7.1.5": "8.0.2",
+      "source-map-js@1.2.1": "1.2.2"
+    }
   },
   "scripts": {
     "build": "tsc -b && pnpm --filter @tornscope/companion build && node scripts/ci/companion-bundle-check.mjs && pnpm --filter @tornscope/web build",
@@ -34,15 +39,17 @@
     "backfill": "tsx scripts/analytics-backfill.ts",
     "verify": "pnpm lint && pnpm typecheck && pnpm --filter @tornscope/web exec svelte-check --tsconfig ./tsconfig.json && pnpm test && pnpm build && docker compose config --quiet",
     "check:web": "pnpm --filter @tornscope/web exec svelte-check --tsconfig ./tsconfig.json",
-    "benchmark:decision": "tsx scripts/benchmark-decision-intelligence.ts"
+    "benchmark:decision": "tsx scripts/benchmark-decision-intelligence.ts",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.5.2",
+    "@vitest/coverage-v8": "^3.2.7",
     "bullmq": "^5.34.6",
     "concurrently": "^9.2.1",
     "eslint": "^9.36.0",
-    "prisma": "^6.16.2",
+    "prisma": "^6.19.3",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.70.0",

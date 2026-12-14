@@ -126,30 +126,55 @@ export async function buildSummaryForRange(
   const userId = user.id;
   const ctx = await loadAvailabilityContext(userId);
 
+  // AUD-08 (J-1): bounded newest-first reads (dashboard/economy pattern).
+  // A single day/week cannot hold a full ledger, but a pathological range
+  // (or a future caller widening the frame) must never load unbounded.
+  // Caps sit far above real per-day volumes; hitting one flags
+  // analysisTruncated and degrades affected availabilities to incomplete.
+  // Env-injectable for tests.
+  const envCap = (raw: string | undefined, fallback: number): number => {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 100 ? Math.round(parsed) : fallback;
+  };
+  const MAX_MONEY_ROWS = envCap(process.env.DAILY_SUMMARY_MAX_MONEY_ROWS, 50_000);
+  const MAX_AUX_ROWS = envCap(process.env.DAILY_SUMMARY_MAX_AUX_ROWS, 20_000);
+
   const [moneyRows, drugRows, consumptionRows, rehabRows, travelEvents, travelItems, marketPrices, xanaxItem, nwPeriod, crimeRows, combatRows, accountEvents, walletStart, walletEnd] = await Promise.all([
     db.moneyEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_MONEY_ROWS,
       select: { occurredAt: true, category: true, subcategory: true, direction: true, amount: true, description: true, metadata: true },
     }),
     db.drugEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, drugItemId: true, drugName: true, outcome: true },
     }),
     db.consumptionEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, category: true, quantity: true, totalValue: true },
     }),
     db.rehabEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, cost: true, sessions: true, rehabPercent: true },
     }),
     // Trips that DEPARTED in the day (same convention as Overview/Travel).
     db.travelEvent.findMany({
       where: { userId, departedAt: { gte: new Date((range.from - 7 * 86_400) * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ departedAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { id: true, destination: true, departedAt: true, returnedAt: true, durationSeconds: true },
     }),
     db.travelItemEvent.findMany({
       where: { userId, occurredAt: { gte: new Date((range.from - 7 * 86_400) * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { id: true, travelEventId: true, itemId: true, itemName: true, category: true, quantity: true, unitCost: true, totalCost: true },
     }),
     loadMarketPrices(db),
@@ -157,10 +182,14 @@ export async function buildSummaryForRange(
     getNetworthPeriodForRange(userId, range.from, range.to),
     db.crimeEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, success: true, moneyDelta: true, itemsValue: true },
     }),
     db.combatEvent.findMany({
       where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, direction: true, result: true },
     }),
     db.timelineEvent.findMany({
@@ -183,6 +212,23 @@ export async function buildSummaryForRange(
       select: { capturedAt: true, wallet: true },
     }),
   ]);
+
+  // AUD-08: desc fetches reversed to the ascending order consumers expect;
+  // cap hits (length >= cap, sibling pattern) recorded before reversing.
+  const moneyTruncated = moneyRows.length >= MAX_MONEY_ROWS;
+  const travelTruncated = travelEvents.length >= MAX_AUX_ROWS || travelItems.length >= MAX_AUX_ROWS;
+  const drugsTruncated = drugRows.length >= MAX_AUX_ROWS || consumptionRows.length >= MAX_AUX_ROWS;
+  const rehabTruncated = rehabRows.length >= MAX_AUX_ROWS;
+  const crimeCombatTruncated = crimeRows.length >= MAX_AUX_ROWS || combatRows.length >= MAX_AUX_ROWS;
+  const analysisTruncated = moneyTruncated || travelTruncated || drugsTruncated || rehabTruncated || crimeCombatTruncated;
+  moneyRows.reverse();
+  drugRows.reverse();
+  consumptionRows.reverse();
+  rehabRows.reverse();
+  travelEvents.reverse();
+  travelItems.reverse();
+  crimeRows.reverse();
+  combatRows.reverse();
 
   /* ----------------------------- confidence ------------------------------ */
   const moneyConfidence = resourceConfidence(ctx, "money_logs", { range });
@@ -255,6 +301,7 @@ export async function buildSummaryForRange(
   let moneyAvailability = datasetAvailability(moneyConfidence);
   const unknownCount = sem.unknownCount;
   if (unknownCount > 0) moneyAvailability = worstKpiAvailability(moneyAvailability, "incomplete");
+  if (moneyTruncated) moneyAvailability = worstKpiAvailability(moneyAvailability, "incomplete");
   if (moneyRows.length === 0 && moneyAvailability === "ok" && !emptyDayCountsAsZero(moneyConfidence, "money_logs")) {
     moneyAvailability = "unavailable";
   }
@@ -318,6 +365,7 @@ export async function buildSummaryForRange(
     travelAvailability = travel.estimatedProfit === null ? "incomplete" : "ok";
   }
   travelAvailability = worstKpiAvailability(travelAvailability, datasetAvailability(travelConfidence));
+  if (travelTruncated) travelAvailability = worstKpiAvailability(travelAvailability, "incomplete");
   const travelProfitValue = travelAvailability === "unavailable" ? null : travel.estimatedProfit;
 
   /* --------------------------- drugs and rehab ---------------------------- */
@@ -336,7 +384,7 @@ export async function buildSummaryForRange(
   }));
   const consumption = aggregateConsumption(consumptionEvents, range.from, range.to);
   const consumptionAvailability = worstKpiAvailability(
-    datasetAvailability(drugsConfidence),
+    worstKpiAvailability(datasetAvailability(drugsConfidence), drugsTruncated ? "incomplete" : "ok"),
     consumption.uses === 0 ? "unavailable" : consumption.valueUnknownCount > 0 ? "incomplete" : "ok"
   );
 
@@ -360,7 +408,10 @@ export async function buildSummaryForRange(
   const rehabCost: KpiValue = {
     value: rehab.totalSpend ?? (rehab.visits === 0 ? 0 : null),
     provenance: "exact",
-    availability: worstKpiAvailability(datasetAvailability(rehabConfidence), rehabCostAvailability),
+    availability: worstKpiAvailability(
+      worstKpiAvailability(datasetAvailability(rehabConfidence), rehabTruncated ? "incomplete" : "ok"),
+      rehabCostAvailability
+    ),
   };
 
   /* ------------------------------- net worth ------------------------------ */
@@ -418,6 +469,10 @@ export async function buildSummaryForRange(
     } else if (overall.reason === null) {
       overall = { ...overall, reason: frame.ongoingReason };
     }
+  }
+  // AUD-08: a truncated analysis can never claim complete confidence.
+  if (analysisTruncated && overall.confidence === "complete") {
+    overall = { ...overall, confidence: "partial", reason: "analysis_truncated" };
   }
 
   // Compact Progression glimpse — battlestat gain + inferred training energy.
@@ -508,6 +563,7 @@ export async function buildSummaryForRange(
       confidence: drugsConfidence ?? moneyConfidence,
     },
     overallConfidence: overall,
+    analysisTruncated,
   };
 }
 

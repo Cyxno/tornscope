@@ -47,6 +47,41 @@ describe("TradingTransactionCreateInputSchema", () => {
     expect(parse({ type: "buy", itemId: 1, quantity: 1, source: "system" }).success).toBe(false);
   });
 
+  /* AUD-14 (C-02): future journal dates are refused beyond a small
+   * clock-skew tolerance (300s, exported as the single source). */
+  it("AUD-14 rejects occurredAt materially in the future, accepts now/within tolerance", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    expect(parse({ type: "buy", itemId: 1, quantity: 1, occurredAt: nowSec + 3600 }).success).toBe(false);
+    expect(parse({ type: "sell", itemId: 1, quantity: 1, occurredAt: nowSec + 24 * 3600 }).success).toBe(false);
+    expect(parse({ type: "buy", itemId: 1, quantity: 1, occurredAt: nowSec }).success).toBe(true);
+    expect(parse({ type: "buy", itemId: 1, quantity: 1, occurredAt: nowSec + 120 }).success).toBe(true);
+    expect(parse({ type: "buy", itemId: 1, quantity: 1, occurredAt: nowSec - 86_400 }).success).toBe(true);
+  });
+
+  /* AUD-44 (C-05): fee above gross sell proceeds is rejected; fee==gross ok. */
+  it("AUD-44 rejects sell fee above gross proceeds, accepts fee == gross (boundary)", () => {
+    expect(parse({ type: "sell", itemId: 1, quantity: 5, unitPrice: 100, fee: 501 }).success).toBe(false);
+    expect(parse({ type: "sell", itemId: 1, quantity: 5, unitPrice: 100, fee: 500 }).success).toBe(true);
+    expect(parse({ type: "sell", itemId: 1, quantity: 1, unitPrice: 100, fee: 101 }).success).toBe(false);
+    // Unknown price: no gross to compare — fee alone stays allowed.
+    expect(parse({ type: "sell", itemId: 1, quantity: 5, fee: 600 }).success).toBe(true);
+  });
+
+  /* AUD-44 (C-05): fields the replay ignores must be explicit rejects,
+   * never silently dropped. */
+  it("AUD-44 rejects ignored fee on adjustment/deposit(item)/withdrawal(item)", () => {
+    expect(parse({ type: "adjustment", itemId: 1, quantity: -2, fee: 50 }).success).toBe(false);
+    expect(parse({ type: "adjustment", itemId: 1, quantity: -2, unitPrice: 100 }).success).toBe(true);
+    expect(parse({ type: "deposit", itemId: 1, quantity: 2, fee: 50 }).success).toBe(false);
+    expect(parse({ type: "deposit", itemId: 1, quantity: 2, unitPrice: 100 }).success).toBe(true);
+    expect(parse({ type: "withdrawal", itemId: 1, quantity: 2, fee: 50 }).success).toBe(false);
+  });
+
+  it("AUD-44 rejects unitPrice on item withdrawal (replay reduces proportionally, price is ignored)", () => {
+    expect(parse({ type: "withdrawal", itemId: 1, quantity: 2, unitPrice: 100 }).success).toBe(false);
+    expect(parse({ type: "withdrawal", itemId: 1, quantity: 2 }).success).toBe(true);
+  });
+
   it("rejects negative or fractional money", () => {
     expect(parse({ type: "buy", itemId: 1, quantity: 1, unitPrice: -5 }).success).toBe(false);
     expect(parse({ type: "buy", itemId: 1, quantity: 1, unitPrice: 10.5 }).success).toBe(false);

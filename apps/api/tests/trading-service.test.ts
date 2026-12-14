@@ -306,4 +306,45 @@ suite("trading service", () => {
     // No snapshots ⇒ no movers, by design (never invented movement):
     expect((await getTradingOverview(userB)).watchlistMovers).toEqual([]);
   });
+
+  /* AUD-14/16/45 service-level guards (2.16.0). */
+  it("AUD-14 service refuses a future-dated journal entry (400)", async () => {
+    const futureSec = Math.floor(Date.now() / 1000) + 86_400;
+    await expect(createTransaction(userB, { type: "buy", itemId: ITEM_B, quantity: 1, unitPrice: 100, occurredAt: futureSec })).rejects.toMatchObject({
+      statusCode: 400,
+    });
+  });
+
+  it("AUD-16 stale latest observation gates position valuation (aged-price fixture)", async () => {
+    await clearSnapshots(ITEM_A);
+    try {
+      await seedSnapshots(ITEM_A, [{ daysAgo: 30, price: 12_000n }]);
+      const pos = (await listPortfolio(userA)).positions.find((p) => p.itemId === ITEM_A);
+      expect(pos).toBeTruthy();
+      expect(pos!.marketValue).toBeNull();
+      expect(pos!.unrealizedPnl).toBeNull();
+      // Basis-derived figures are unaffected by price staleness:
+      expect(pos!.costBasisKnown).toBe(true);
+    } finally {
+      await clearSnapshots(ITEM_A);
+    }
+    // No observation at all ⇒ legacy path (freshness unknowable): valued.
+    const posAfter = (await listPortfolio(userA)).positions.find((p) => p.itemId === ITEM_A);
+    expect(posAfter!.marketValue).not.toBeNull();
+  });
+
+  it("AUD-45 zero-quantity ghost position is excluded from coverage denominators", async () => {
+    await createTransaction(userB, { type: "buy", itemId: ITEM_B, quantity: 2, unitPrice: 100 });
+    const sell = await createTransaction(userB, { type: "sell", itemId: ITEM_B, quantity: 2, unitPrice: 150 });
+    expect(sell.transaction.quantity).toBe(2);
+    const portfolio = await listPortfolio(userB);
+    const ghost = portfolio.positions.find((p) => p.itemId === ITEM_B);
+    expect(ghost?.quantity).toBe(0);
+    expect(portfolio.coverage.totalPositions).toBe(0);
+    expect(portfolio.coverage.pricedPositions).toBe(0);
+    const overview = await getTradingOverview(userB);
+    expect(overview.coverage.totalPositions).toBe(0);
+    expect(overview.bestPerformers).toEqual([]);
+    expect(overview.worstPerformers).toEqual([]);
+  });
 });

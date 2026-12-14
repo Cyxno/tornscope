@@ -141,21 +141,33 @@ export async function getGoalFacts(db: PrismaClientType, userId: string, nowSec:
 /* Insight inputs                                                              */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * AUD-09 (J-2): per-family row cap for trip windows (newest-first, reversed
+ * back to asc). Callers with all-time windows (from=0) previously loaded
+ * unbounded travel history; the cap bounds every caller (insights/decision
+ * windows are far below it in practice).
+ */
+export const TRIPS_WINDOW_MAX_ROWS = 20_000;
+
 /** Fetch assembled trips (departed in window) with catalog-valued items. */
 export async function loadTripsWindow(db: PrismaClientType, userId: string, from: number, to: number): Promise<TravelTripLike[]> {
-  const [tripRows, itemRows, marketPrices] = await Promise.all([
+  const [tripRowsDesc, itemRowsDesc, marketPrices] = await Promise.all([
     db.travelEvent.findMany({
       where: { userId, departedAt: { gte: new Date((from - 7 * DAY) * 1000), lte: new Date(to * 1000) } },
-      orderBy: { departedAt: "asc" },
+      orderBy: [{ departedAt: "desc" }, { id: "desc" }],
+      take: TRIPS_WINDOW_MAX_ROWS,
       select: { id: true, destination: true, departedAt: true, returnedAt: true, durationSeconds: true },
     }),
     db.travelItemEvent.findMany({
       where: { userId, occurredAt: { gte: new Date((from - 7 * DAY) * 1000), lte: new Date(to * 1000) } },
-      orderBy: { occurredAt: "asc" },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: TRIPS_WINDOW_MAX_ROWS,
       select: { id: true, travelEventId: true, itemId: true, itemName: true, category: true, quantity: true, unitCost: true, totalCost: true },
     }),
     loadMarketPrices(db),
   ]);
+  const tripRows = tripRowsDesc.reverse();
+  const itemRows = itemRowsDesc.reverse();
   const itemsByTrip = new Map<string, TravelTripLike["items"]>();
   for (const r of itemRows) {
     if (!r.travelEventId) continue;
@@ -413,16 +425,28 @@ export async function gatherDecisionFacts(db: PrismaClientType, userId: string, 
 /* Personal Records facts (C-01)                                               */
 /* -------------------------------------------------------------------------- */
 
+/** AUD-09 (J-2): records-gather row cap, mirroring the 20k sibling families. */
+export const RECORDS_MAX_ROWS = 20_000;
+
+/**
+ * AUD-09 (J-2): records-gather datavenster — trailing 3 years (a period
+ * slice may start later, never earlier; one day of predecessor margin is
+ * kept for the period-growth edge in analytics).
+ */
+export const RECORDS_WINDOW_DAYS = 1_095;
+
 /**
  * All-time fact gather for `buildPersonalRecords` — deliberately NOT the
- * 130d insight gather: records captioned "all stored history" must be
- * computed over all stored rows. Bounds: bars fetch newest-first capped
- * at 250k rows (~2.4 years at 5-min cadence; the training window caption
- * reflects the sessions actually covered), session-evidence families
- * capped at 20k rows each (oldest-first, sparse families), snapshots and
- * money uncapped like the existing Economy records gather (their row
- * shapes are narrow; multi-year ledgers stay a documented follow-up if
- * measurements ever demand SQL aggregation).
+ * 130d insight gather. AUD-09 (J-2) bounds every family: bars fetch
+ * newest-first capped at 250k rows (~2.4 years at 5-min cadence; the
+ * training window caption reflects the sessions actually covered), all
+ * other families capped at 20k rows newest-first inside a trailing-3y
+ * datavenster (period slices start at their own from − 1d, never before
+ * the window). Previously networth/money/drug/stat/trips were UNCAPPED
+ * all-history reads mixing with the capped siblings in one Promise.all —
+ * cold cost was O(full user history). Records over histories exceeding
+ * the caps are therefore partial (newest retained) exactly like the
+ * capped sibling families already were.
  */
 export async function gatherRecordsFacts(
   db: PrismaClientType,
@@ -430,18 +454,30 @@ export async function gatherRecordsFacts(
   nowSec: number,
   period?: { from: number; to: number; label: string },
 ): Promise<PersonalRecordsInput> {
-  const [networthRows, moneyRows, trips, drugRows, barsDescRows, statRows, refillRows, xanaxEcstasyRows, consumptionRows, combatRows, latestStats] =
+  const windowFromSec = Math.min(
+    nowSec,
+    Math.max(nowSec - RECORDS_WINDOW_DAYS * DAY, period ? period.from - DAY : 0),
+  );
+  const windowFrom = new Date(windowFromSec * 1000);
+  const [networthRowsDesc, moneyRowsDesc, trips, drugRowsDesc, barsDescRows, statRowsDesc, refillRows, xanaxEcstasyRows, consumptionRows, combatRows, latestStats] =
     await Promise.all([
-      db.networthSnapshot.findMany({ where: { userId }, orderBy: { capturedAt: "asc" }, select: SNAPSHOT_SELECT }),
+      db.networthSnapshot.findMany({
+        where: { userId, capturedAt: { gte: windowFrom } },
+        orderBy: [{ capturedAt: "desc" }, { id: "desc" }],
+        take: RECORDS_MAX_ROWS,
+        select: SNAPSHOT_SELECT,
+      }),
       db.moneyEvent.findMany({
-        where: { userId },
-        orderBy: { occurredAt: "asc" },
+        where: { userId, occurredAt: { gte: windowFrom } },
+        orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+        take: RECORDS_MAX_ROWS,
         select: { id: true, occurredAt: true, category: true, direction: true, amount: true },
       }),
-      loadTripsWindow(db, userId, 0, nowSec),
+      loadTripsWindow(db, userId, windowFromSec, nowSec),
       db.drugEvent.findMany({
-        where: { userId },
-        orderBy: { occurredAt: "asc" },
+        where: { userId, occurredAt: { gte: windowFrom } },
+        orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+        take: RECORDS_MAX_ROWS,
         select: { occurredAt: true, outcome: true },
       }),
       db.barsSnapshot.findMany({
@@ -451,33 +487,35 @@ export async function gatherRecordsFacts(
         select: { capturedAt: true, energyCurrent: true, energyMaximum: true, happyCurrent: true },
       }),
       db.personalStatSnapshot.findMany({
-        where: { userId },
-        orderBy: { capturedAt: "asc" },
+        where: { userId, capturedAt: { gte: windowFrom } },
+        orderBy: [{ capturedAt: "desc" }, { id: "desc" }],
+        take: RECORDS_MAX_ROWS,
         select: { capturedAt: true, stats: true },
       }),
       // H3: evidence fetched NEWEST-first (desc + reverse below) so caps
       // align with the bars window — oldest-first caps silently dropped
       // all recent competing/gain evidence and fabricated sessions.
+      // AUD-09: siblings also bound to the same datavenster.
       db.timelineEvent.findMany({
-        where: { userId, title: "Points energy refill use" },
+        where: { userId, title: "Points energy refill use", occurredAt: { gte: windowFrom } },
         orderBy: { occurredAt: "desc" },
         take: 20_000,
         select: { occurredAt: true, metadata: true },
       }),
       db.drugEvent.findMany({
-        where: { userId, drugName: { in: ["Xanax", "Ecstasy"] } },
+        where: { userId, drugName: { in: ["Xanax", "Ecstasy"] }, occurredAt: { gte: windowFrom } },
         orderBy: { occurredAt: "desc" },
         take: 20_000,
         select: { occurredAt: true, drugName: true, outcome: true },
       }),
       db.consumptionEvent.findMany({
-        where: { userId, category: { in: ["energy", "candy", "happy_jump"] } },
+        where: { userId, category: { in: ["energy", "candy", "happy_jump"] }, occurredAt: { gte: windowFrom } },
         orderBy: { occurredAt: "desc" },
         take: 20_000,
         select: { occurredAt: true, category: true, metadata: true },
       }),
       db.combatEvent.findMany({
-        where: { userId, direction: "outgoing" },
+        where: { userId, direction: "outgoing", occurredAt: { gte: windowFrom } },
         orderBy: { occurredAt: "desc" },
         take: 20_000,
         select: { occurredAt: true },
@@ -490,6 +528,12 @@ export async function gatherRecordsFacts(
     ]);
 
   const barsRows = [...barsDescRows].reverse();
+  // AUD-09: newest-first capped fetches reversed to the asc order the
+  // downstream builders expect.
+  const networthRows = networthRowsDesc.reverse();
+  const moneyRows = moneyRowsDesc.reverse();
+  const drugRows = drugRowsDesc.reverse();
+  const statRows = statRowsDesc.reverse();
   const bars: EnergyObservation[] = barsRows.map((r) => ({
     t: Math.floor(r.capturedAt.getTime() / 1000),
     energyCurrent: r.energyCurrent,
@@ -514,7 +558,30 @@ export async function gatherRecordsFacts(
     latestStats ? Math.floor(latestStats.capturedAt.getTime() / 1000) : null,
   );
 
+  // AUD-09 review (M1): disclose bounded reads upward so record labels
+  // cannot claim complete stored history. Cap-hit detection mirrors the
+  // dashboard pattern (length >= cap; exact-cap may false-positive).
+  let truncated =
+    networthRows.length >= RECORDS_MAX_ROWS ||
+    moneyRows.length >= RECORDS_MAX_ROWS ||
+    drugRows.length >= RECORDS_MAX_ROWS ||
+    statRows.length >= RECORDS_MAX_ROWS ||
+    trips.length >= RECORDS_MAX_ROWS;
+  if (!truncated) {
+    // AUD-09 review F3: rows older than the trailing-3y window are also
+    // excluded even when nothing hit the row cap — probe existence so the
+    // "all stored history" label never overclaims for sparse histories.
+    const [oldMoney, oldDrugs, oldNetworth, oldTravel] = await Promise.all([
+      db.moneyEvent.count({ where: { userId, occurredAt: { lt: windowFrom } } }),
+      db.drugEvent.count({ where: { userId, occurredAt: { lt: windowFrom } } }),
+      db.networthSnapshot.count({ where: { userId, capturedAt: { lt: windowFrom } } }),
+      db.travelEvent.count({ where: { userId, departedAt: { lt: windowFrom } } }),
+    ]);
+    truncated = oldMoney > 0 || oldDrugs > 0 || oldNetworth > 0 || oldTravel > 0;
+  }
+
   return {
+    truncated,
     networthSnapshots: networthRows.map(networthRowToFields),
     moneyEvents: moneyRows.map((r) => ({
       id: r.id,

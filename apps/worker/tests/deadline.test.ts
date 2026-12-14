@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { SYNC_JOB_DEADLINE_MS, SyncDeadlineError, createPhaseTracker, withDeadline } from "../src/sync/deadline.js";
+import {
+  SYNC_JOB_DEADLINE_MS,
+  SyncAbortedError,
+  SyncDeadlineError,
+  createPhaseTracker,
+  throwIfAborted,
+  withDeadline,
+} from "../src/sync/deadline.js";
 
 describe("sync job deadline", () => {
   it("passes a fast result through untouched", async () => {
@@ -27,5 +34,34 @@ describe("sync job deadline", () => {
 
   it("deadline default is bounded and configurable", () => {
     expect(SYNC_JOB_DEADLINE_MS).toBeGreaterThanOrEqual(60_000);
+  });
+});
+
+// AUD-20 (I-5): when the deadline fires, the linked AbortController aborts so
+// handler checkpoints can stop the zombie instead of letting it keep
+// fetching/writing next to the BullMQ retry attempt.
+describe("deadline abort signal (AUD-20)", () => {
+  it("aborts the controller when the deadline fires", async () => {
+    const controller = new AbortController();
+    const tracker = createPhaseTracker("handler:start");
+    const hung = new Promise<never>(() => undefined);
+    await expect(withDeadline(hung, tracker, 20, { controller })).rejects.toBeInstanceOf(SyncDeadlineError);
+    expect(controller.signal.aborted).toBe(true);
+  });
+
+  it("does NOT abort when the work finishes in time", async () => {
+    const controller = new AbortController();
+    const tracker = createPhaseTracker("handler:start");
+    await expect(withDeadline(Promise.resolve("done"), tracker, 1_000, { controller })).resolves.toBe("done");
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it("throwIfAborted is a no-op without a signal and throws SyncAbortedError once aborted", () => {
+    expect(() => throwIfAborted(undefined)).not.toThrow();
+    const controller = new AbortController();
+    expect(() => throwIfAborted(controller.signal)).not.toThrow();
+    controller.abort();
+    expect(() => throwIfAborted(controller.signal)).toThrow(SyncAbortedError);
+    expect(() => throwIfAborted(controller.signal)).toThrow(/aborted/);
   });
 });

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { getPrismaClient } from "@tornscope/database";
 import { TtlMap } from "@tornscope/shared";
-import { env, parseAllowedOrigins } from "./env.js";
+import { env, parseAllowedOrigins, resolveProfileCreationLimit } from "./env.js";
 import { AppError } from "./errors.js";
 
 /**
@@ -144,8 +144,11 @@ async function userForSession(
  *  guard). Env-tunable for self-hosters; defaults are deliberately
  *  conservative for a public single-node deployment. The map is TTL-bounded
  *  (TtlMap): an IP whose last hit is older than the window is fully dropped
- *  from retained state, so one-time visitor IPs cannot grow it forever. */
-const PROFILE_CREATION_LIMIT = env.hosted.profileCreationsPerIpPerHour;
+ *  from retained state, so one-time visitor IPs cannot grow it forever.
+ *  AUD-38 (F-2): the EFFECTIVE limit resolves through
+ *  resolveProfileCreationLimit — with TRUST_PROXY unset (missing proxy
+ *  config) it drops to the fail-safe cap instead of the configured one. */
+const PROFILE_CREATION_LIMIT = resolveProfileCreationLimit(process.env.TRUST_PROXY, env.hosted.profileCreationsPerIpPerHour);
 const PROFILE_CREATION_WINDOW_MS = 3600_000;
 const profileCreationHits = new TtlMap<number[]>({
   ttlMs: PROFILE_CREATION_WINDOW_MS,
@@ -390,18 +393,29 @@ export async function revokeSessionsFor(db: ReturnType<typeof getPrismaClient>, 
  */
 export async function enforceSessionCap(db: ReturnType<typeof getPrismaClient>, userId: string): Promise<void> {
   const cap = env.hosted.maxSessionsPerProfile;
-  const active = await db.userSession.findMany({
-    where: { userId, revokedAt: null },
-    orderBy: { lastSeenAt: "asc" },
-    select: { id: true },
-  });
-  // After adding the incoming session there must be at most `cap`.
-  const excess = active.length - (cap - 1);
-  if (excess <= 0) return;
-  const stalest = active.slice(0, excess);
-  await db.userSession.updateMany({
-    where: { id: { in: stalest.map((s) => s.id) } },
-    data: { revokedAt: new Date() },
+  // AUD-53 (D-4): read+revoke run in one transaction so two concurrent
+  // enforcements for the same profile cannot both read the same pre-revoke
+  // snapshot and under-revoke. Residual hygiene boundary (documented, by
+  // design): the cap is enforced BEFORE the insert at the single session
+  // creation site (createAnonymousSession, for a brand-new profile), so a
+  // hypothetical race could only ever exceed the cap with the profile's OWN
+  // sessions — it grants an attacker nothing beyond their own profile, and
+  // the guest-mint rate cap bounds creation velocity. A hard guarantee
+  // would need a DB constraint/lock per profile, disproportionate here.
+  await db.$transaction(async (tx) => {
+    const active = await tx.userSession.findMany({
+      where: { userId, revokedAt: null },
+      orderBy: { lastSeenAt: "asc" },
+      select: { id: true },
+    });
+    // After adding the incoming session there must be at most `cap`.
+    const excess = active.length - (cap - 1);
+    if (excess <= 0) return;
+    const stalest = active.slice(0, excess);
+    await tx.userSession.updateMany({
+      where: { id: { in: stalest.map((s) => s.id) } },
+      data: { revokedAt: new Date() },
+    });
   });
 }
 

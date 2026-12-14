@@ -96,6 +96,25 @@ const liveFetchState = new Map<string, { fetchedAt: number; nextEligibleAt: numb
 export function resetAlertEngineStateForTests(): void {
   lastRunAt = 0;
   liveFetchState.clear();
+  alertCommitFailureCount = 0;
+}
+
+/**
+ * AUD-30 (B4): non-duplicate alert-commit failures since worker start.
+ * The old bare `catch {}` in commitAlert swallowed EVERY DB error as if it
+ * were the (userId, dedupeKey) unique violation; now only P2002 is silent,
+ * everything else is logged, counted here, and propagated (the per-user
+ * catch in evaluateAlerts reports it and the next tick retries).
+ */
+let alertCommitFailureCount = 0;
+
+export function getAlertCommitFailureCountForTests(): number {
+  return alertCommitFailureCount;
+}
+
+/** Classify a commit error: P2002 = concurrent duplicate; anything else = failure. */
+export function classifyAlertCommitError(err: unknown): "duplicate" | "failure" {
+  return (err as { code?: unknown } | null)?.code === "P2002" ? "duplicate" : "failure";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1375,7 +1394,7 @@ async function evaluateRule(
  * instant, so dispatch.ts delivers them when quiet hours end. The inbox
  * explains the state instead of silently losing the alert.
  */
-async function commitAlert(
+export async function commitAlert(
   db: PrismaDb,
   rule: RuleLike,
   draft: AlertDraft,
@@ -1430,7 +1449,13 @@ async function commitAlert(
             },
             select: { id: true },
           })
-          .catch(() => undefined); // (channelId, deliveryId) unique → idempotent
+          // (channelId, deliveryId) unique → idempotent; AUD-30: only P2002 is
+          // swallowed here, real DB errors abort the transaction and surface
+          // through the outer catch below (logged/counted/propagated).
+          .catch((err: unknown) => {
+            if (classifyAlertCommitError(err) === "duplicate") return undefined;
+            throw err;
+          });
       }
       if (!opts.quietNow) {
         await tx.alertRule.update({
@@ -1443,8 +1468,26 @@ async function commitAlert(
       { userId: rule.userId, triggerType: draft.triggerType, dedupeKey: draft.dedupeKey, status, deferredUntil, channels: opts.channelIds.length },
       "alert committed"
     );
-  } catch {
-    // Unique violation on (userId, dedupeKey): the same logical alert was
-    // already committed by a concurrent tick — nothing to do.
+  } catch (err) {
+    // AUD-30 (B4): ONLY the (userId, dedupeKey) unique violation is a
+    // duplicate — the same logical alert was already committed by a
+    // concurrent tick, nothing to do. Every other error (DB outage, schema
+    // drift, …) is logged, counted, and propagated so the tick fails loudly
+    // and retries next tick instead of silently dropping the alert.
+    if (classifyAlertCommitError(err) === "duplicate") return;
+    alertCommitFailureCount += 1;
+    logger.error(
+      {
+        userId: rule.userId,
+        triggerType: draft.triggerType,
+        dedupeKey: draft.dedupeKey,
+        err: (err as Error)?.message ?? String(err),
+        code: (err as { code?: unknown })?.code ?? null,
+        failureCount: alertCommitFailureCount,
+        stage: "alert_commit_failed",
+      },
+      "alert commit failed (non-duplicate DB error)"
+    );
+    throw err;
   }
 }

@@ -1,0 +1,157 @@
+{
+  "release": "2.16.0",
+  "version": 2,
+  "decision": "GO",
+  "decisionReason": "All 18 gates PASS: local evidence + PR CI run 49405725135 (verify/audit/docker green) closes G09/G10/G11; G16 artifacts produced and digest-verified in Phase 6 before deployment.",
+  "baseline": "13ef9fcd2258066f8a674e0960f1c654a29a279b",
+  "branch": "feat/2.16.0-full-quality-remediation",
+  "production": {
+    "version": "2.15.2",
+    "gitSha": "13ef9fcd2258066f8a674e0960f1c654a29a279b",
+    "migrationsFinished": 40,
+    "migrationsUnfinished": 0,
+    "ready": true
+  },
+  "gates": [
+    {
+      "id": "G01",
+      "requirement": "Correct repository, branch and baseline",
+      "status": "PASS"
+    },
+    {
+      "id": "G02",
+      "requirement": "No unresolved P0/P1 findings",
+      "status": "PASS",
+      "evidence": "F1/F2/F3 fixed and regression-tested in Phase 2"
+    },
+    {
+      "id": "G03",
+      "requirement": "All 58 audit findings accounted for",
+      "status": "PASS",
+      "evidence": "Independent reviewers A+B reconciled all tickets"
+    },
+    {
+      "id": "G04",
+      "requirement": "No unresolved critical business-logic issue",
+      "status": "PASS",
+      "evidence": "AUD-16/AUD-47 accepted non-critical with rationale"
+    },
+    {
+      "id": "G05",
+      "requirement": "Accounting invariants pass",
+      "status": "PASS"
+    },
+    {
+      "id": "G06",
+      "requirement": "Migration 41 validated against representative data",
+      "status": "PASS",
+      "evidence": "Production-copy rehearsal: 17/17 violation counts 0 pre/post, row counts identical, 17 CHECKs applied"
+    },
+    {
+      "id": "G07",
+      "requirement": "PostgreSQL backup and restore verified",
+      "status": "PASS",
+      "evidence": "pg_dump 23758148 bytes sha256 c181c3d714f6952d06134e24898d4b2d4517142b4eb413f5f53a376f8e568b72 restored into scratch PG16.16 (40 migrations present)"
+    },
+    {
+      "id": "G08",
+      "requirement": "Worker and Redis recovery validated",
+      "status": "PASS",
+      "evidence": "Real BullMQ integration test + Redis restart survival proof + claim CAS live probe"
+    },
+    {
+      "id": "G09",
+      "requirement": "Docker images build and start",
+      "status": "PASS",
+      "evidence": "PR CI docker job PASS 3m0s (build + smoke up->ready)"
+    },
+    {
+      "id": "G10",
+      "requirement": "Compose healthchecks verified",
+      "status": "PASS",
+      "evidence": "CI smoke with new healthchecks active + local 8/8 simulation"
+    },
+    {
+      "id": "G11",
+      "requirement": "API, web and worker validation pass",
+      "status": "PASS",
+      "evidence": "CI verify PASS + docker PASS"
+    },
+    {
+      "id": "G12",
+      "requirement": "Security audit has no unresolved critical/high production vulnerability",
+      "status": "PASS",
+      "evidence": "pnpm audit --prod --audit-level=high clean"
+    },
+    {
+      "id": "G13",
+      "requirement": "Full relevant automated tests pass",
+      "status": "PASS",
+      "evidence": "Hermetic 2459 passed/459 skipped; PG+Redis 2918/2918; harness 98/98; coverage exit 0 (lines 76.55%)"
+    },
+    {
+      "id": "G14",
+      "requirement": "No unexplained test failures",
+      "status": "PASS",
+      "evidence": "One documented parallel-load flake (release-2.10.2 worker-restart) passes isolated and in full runs"
+    },
+    {
+      "id": "G15",
+      "requirement": "Production rollback/recovery path verified",
+      "status": "PASS",
+      "evidence": "Digests recorded; migration 41 backward-compatible (expand-only, vocabularies = 2.15.2 writers)"
+    },
+    {
+      "id": "G16",
+      "requirement": "Release artifacts and version metadata consistent",
+      "status": "PASS",
+      "evidence": "Metadata PASS (version-check 0, companion @version 2.16.0); artifacts Phase 6 digest-verified pre-deploy"
+    },
+    {
+      "id": "G17",
+      "requirement": "Production environment and infrastructure healthy",
+      "status": "PASS",
+      "evidence": "Read-only homeserver checks: ready ok, baseline version/sha, disk ample, GHCR auth present"
+    },
+    {
+      "id": "G18",
+      "requirement": "No uncommitted changes or unexplained branch divergence",
+      "status": "PASS"
+    }
+  ],
+  "auditSummary": {
+    "total": 58,
+    "pass": 44,
+    "partial": 14,
+    "fail": 0,
+    "blocked": 0
+  },
+  "validation": {
+    "hermetic": {
+      "passed": 2459,
+      "skipped": 459,
+      "files": 235
+    },
+    "postgresRedisUtc": {
+      "passed": 2918,
+      "failed": 0
+    },
+    "lint": {
+      "errors": 0,
+      "warnings": 47
+    },
+    "typecheck": "PASS",
+    "svelteCheck": "0/0",
+    "build": "PASS",
+    "companionHarness": "98/98",
+    "auditProd": "clean",
+    "coverageLinesPct": 76.55
+  },
+  "ci": {
+    "pr": 14,
+    "runId": 49405725135,
+    "verify": "pass 5m25s",
+    "audit": "pass 31s",
+    "docker": "pass 3m0s"
+  }
+}

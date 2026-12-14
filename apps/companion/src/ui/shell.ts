@@ -12,7 +12,7 @@
  * Graphite Ledger visual language with Paper/Ink variants (unchanged).
  * All server-supplied strings are rendered via textContent.
  */
-import { isInsecureHttpUrl, type CompanionSettings, type PanelPosition } from "../core/settings.js";
+import { getLastSettingsPersistError, isInsecureHttpUrl, type CompanionSettings, type PanelPosition } from "../core/settings.js";
 import { el } from "./widgets.js";
 import type { CompanionTheme } from "./theme.js";
 
@@ -112,6 +112,7 @@ const CSS = `
 .ts-check { display: flex; gap: 7px; align-items: flex-start; margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
 .ts-check input { margin-top: 2px; }
 .ts-hidden { display: none !important; }
+.ts-settings-notice { margin: 0 12px; padding: 7px 10px; border-bottom: 1px solid var(--line); color: var(--bad); }
 `;
 
 export interface ShellCallbacks {
@@ -137,6 +138,10 @@ export class CompanionShell {
   private readonly moduleBody: HTMLElement;
   private readonly settingsBody: HTMLElement;
   private readonly hudStrip: HTMLElement;
+  /** Persistent persist-failure strip (AUD-03/H-1): sibling of body, like the HUD strip, so module renders never overwrite it. */
+  private readonly settingsNotice: HTMLElement;
+  /** Live settings-form error box while the form is open (persist failures land here); null when closed. */
+  private settingsErrorBox: HTMLElement | null = null;
   private settingsOpen = false;
   private readonly nav: HTMLElement;
   private readonly statusDot: HTMLElement;
@@ -212,7 +217,11 @@ export class CompanionShell {
     // summary) and module switches by construction.
     this.hudStrip = el("div", "ts-hud-strip ts-hidden");
     this.hudStrip.id = "ts-hud-strip";
-    this.panel.append(head, this.nav, this.hudStrip, this.body);
+    // NOTE: deliberately NOT class "ts-err" — module errors use that class
+    // inside .ts-body; reusing it here (before body in tree order) would
+    // shadow the real error node for querySelector(".ts-err") probes.
+    this.settingsNotice = el("div", "ts-note ts-settings-notice ts-hidden");
+    this.panel.append(head, this.nav, this.hudStrip, this.settingsNotice, this.body);
     this.root.appendChild(this.panel);
     shadow.append(style, this.root);
     document.documentElement.appendChild(host);
@@ -314,9 +323,42 @@ export class CompanionShell {
   /** Hide the settings form and show module content again. */
   closeSettings(): void {
     this.settingsOpen = false;
+    // A persist failure shown only inside the (now destroyed) form must
+    // not vanish with it: move it to the persistent notice strip.
+    if (this.settingsErrorBox && this.settingsErrorBox.textContent) {
+      this.settingsNotice.textContent = this.settingsErrorBox.textContent;
+      this.settingsNotice.classList.remove("ts-hidden");
+    }
+    this.settingsErrorBox = null;
     this.settingsBody.textContent = "";
     this.settingsBody.classList.add("ts-hidden");
     this.moduleBody.classList.remove("ts-hidden");
+  }
+
+  /**
+   * Surface a settings persist failure (AUD-03/H-1) where the user can
+   * actually see it: the open form's error box while settings are open,
+   * otherwise the persistent notice strip above the panel body (module
+   * re-renders never touch it).
+   */
+  showSettingsError(message: string): void {
+    if (this.settingsOpen && this.settingsErrorBox) {
+      this.settingsErrorBox.textContent = message;
+      this.settingsErrorBox.classList.remove("ts-hidden");
+      return;
+    }
+    this.settingsNotice.textContent = message;
+    this.settingsNotice.classList.remove("ts-hidden");
+  }
+
+  /** Clear any persist-failure surfacing (called after a successful save). */
+  clearSettingsNotice(): void {
+    this.settingsNotice.textContent = "";
+    this.settingsNotice.classList.add("ts-hidden");
+    if (this.settingsErrorBox) {
+      this.settingsErrorBox.textContent = "";
+      this.settingsErrorBox.classList.add("ts-hidden");
+    }
   }
 
   showLoading(text = "Loading TornScope context…"): void {
@@ -413,6 +455,14 @@ export class CompanionShell {
     }
 
     const errorBox = el("div", "ts-note ts-err ts-hidden");
+    this.settingsErrorBox = errorBox;
+    // A persist failure from before the form opened (e.g. a failed
+    // collapse toggle) is shown here immediately (AUD-03/H-1).
+    const priorPersistError = getLastSettingsPersistError();
+    if (priorPersistError) {
+      errorBox.textContent = priorPersistError;
+      errorBox.classList.remove("ts-hidden");
+    }
 
     // Module enablement toggles (registered modules only; the registry
     // remains the source of truth, this form edits settings.modules).

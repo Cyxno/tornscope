@@ -26,10 +26,11 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     loading = true;
     error = null;
     try {
-      const res = await deepAnalytics.energySummary({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to });
+      const res = await deepAnalytics.energySummary({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, { signal });
       if (!guard.isCurrent(seq)) return;
       data = res;
     } catch (err) {

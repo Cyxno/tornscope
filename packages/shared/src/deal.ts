@@ -295,6 +295,11 @@ export interface DealEvaluationView {
   gatesPassed: boolean;
   gateReasons: DealGateReason[];
   opportunityScore: number | null;
+  /** 2.16.0 AUD-46 (additive): coverage cap applied to opportunityScore
+   *  (39 thin / 59 partial / 100 uncapped). The Deal Finder service always
+   *  sends it; optional only so older companion payloads/literals stay valid.
+   *  Clients render it verbatim — never recompute it from scoreFactors. */
+  scoreCap?: number;
   scoreFactors: DealScoreFactor[];
   dataConfidence: DealDataConfidence;
   confidenceReasons: string[];
@@ -335,6 +340,8 @@ export interface MarketTopSignalView {
   referencePrice: number | null;
   deviationPct: number | null;
   opportunityScore: number;
+  /** 2.16.0 AUD-46 (additive): coverage cap applied to opportunityScore. */
+  scoreCap: number;
   dataConfidence: DealDataConfidence;
   liquidityTier: DealLiquidityTier;
 }
@@ -359,6 +366,13 @@ export interface MarketOverviewResponse {
     lastObservedDay: string | null;
   };
   topMovers7d: MarketMoverView[];
+  /** 2.16.0 AUD-17 (additive): true when more than moverCandidateLimit items
+   *  qualified as mover candidates in the exact 30d window and only the
+   *  lowest-itemId subset was considered — the mover list may then miss
+   *  larger movers beyond the cap. False = the scan covered every candidate. */
+  moversTruncated: boolean;
+  /** 2.16.0 AUD-17 (additive): mover-candidate cap applied server-side. */
+  moverCandidateLimit: number;
   topSignals: MarketTopSignalView[];
 }
 

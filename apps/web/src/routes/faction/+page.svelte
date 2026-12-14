@@ -31,17 +31,18 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     loading = true;
     error = null;
     try {
       const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
       const activeTab = tab;
       const [ov, extra] = await Promise.all([
-        endpoints.factionOverview(range),
-        activeTab === "wars" ? endpoints.factionRankedWars(range)
-        : activeTab === "members" ? endpoints.factionMembers(range)
-        : activeTab === "oc" ? endpoints.factionOcs(range)
-        : activeTab === "ledger" ? endpoints.factionLedger(range)
+        endpoints.factionOverview(range, { signal }),
+        activeTab === "wars" ? endpoints.factionRankedWars(range, { signal })
+        : activeTab === "members" ? endpoints.factionMembers(range, { signal })
+        : activeTab === "oc" ? endpoints.factionOcs(range, { signal })
+        : activeTab === "ledger" ? endpoints.factionLedger(range, { signal })
         : Promise.resolve(null),
       ]);
       if (!guard.isCurrent(seq)) return; // a newer range/tab superseded this response

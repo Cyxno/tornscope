@@ -20,12 +20,17 @@
   let disabled = $state(false);
   let error = $state<string | null>(null);
   let label = $state("");
-  let expiresDays = $state("");
+  // AUD-11: the server default (omitted expiresInDays) is 90 days, so the
+  // select now defaults to 90 explicitly instead of a misleading
+  // "Never expires" that actually created a 90-day token.
+  let expiresDays = $state("90");
   let scopeChoice = $state<"readonly" | "current" | "with-player">("current");
   let creating = $state(false);
   let fresh = $state<CompanionTokenCreatedView | null>(null);
   let copied = $state(false);
   let confirmRevokeId = $state<string | null>(null);
+  // AUD-51: busy-guard so a double-click cannot revoke twice concurrently.
+  let revokingId = $state<string | null>(null);
 
   // What this instance actually offers at the install/update URL right
   // now (fetched, not assumed): version from the metadata banner, and
@@ -87,7 +92,10 @@
             : ["context:read", "watchlist:write"];
       fresh = await endpoints.createCompanionToken(
         label.trim() ? label.trim() : undefined,
-        expiresDays ? Number(expiresDays) : undefined,
+        // "never" is the explicit opt-out: sent as null (api.ts preserves
+        // it). A numeric choice is sent as-is; the 90-day default is also
+        // the server-side default when the value is omitted entirely.
+        expiresDays === "never" ? null : expiresDays ? Number(expiresDays) : undefined,
         scopes
       );
       label = "";
@@ -100,6 +108,8 @@
   }
 
   async function revoke(id: string): Promise<void> {
+    if (revokingId !== null) return;
+    revokingId = id;
     error = null;
     try {
       await endpoints.revokeCompanionToken(id);
@@ -107,6 +117,8 @@
       await load();
     } catch (err) {
       error = err instanceof ApiClientError ? err.message : "Could not revoke that token.";
+    } finally {
+      revokingId = null;
     }
   }
 
@@ -212,10 +224,10 @@
         class="input min-w-0 flex-1"
       />
       <select bind:value={expiresDays} class="input" aria-label="Token expiry">
-        <option value="">Never expires</option>
+        <option value="90">Expires in 90 days (default)</option>
         <option value="30">Expires in 30 days</option>
-        <option value="90">Expires in 90 days</option>
         <option value="365">Expires in 365 days</option>
+        <option value="never">Never expires (explicit opt-out)</option>
       </select>
       <select bind:value={scopeChoice} class="input" aria-label="Token scopes">
         <option value="readonly">Read-only (context:read)</option>
@@ -235,9 +247,14 @@
       Read-only tokens can display all Companion context but cannot add to your watchlist from Torn.com.
       The full option matches the pre-2.15.0 default. Existing tokens keep their current rights unchanged.
     </p>
+    <p class="mt-1.5 max-w-xl text-xs leading-relaxed text-fg-faint">
+      Tokens expire after <span class="font-medium text-fg-muted">90 days by default</span> — after that, create a
+      new token and paste it into the Companion. “Never expires” is an explicit opt-out: a leaked token then
+      stays valid until you revoke it below.
+    </p>
 
     {#if error}
-      <p class="mt-3 rounded-tile border border-negative/30 bg-negative/5 p-3 text-[13px] text-negative">{error}</p>
+      <p role="alert" class="mt-3 rounded-tile border border-negative/30 bg-negative/5 p-3 text-[13px] text-negative">{error}</p>
     {/if}
 
     {#if fresh}
@@ -280,11 +297,13 @@
             {#if tok.revokedAt === null}
               {#if confirmRevokeId === tok.id}
                 <span class="flex items-center gap-2">
-                  <button class="btn btn-sm btn-danger" onclick={() => void revoke(tok.id)}>Confirm revoke</button>
-                  <button class="btn btn-sm" onclick={() => (confirmRevokeId = null)}>Cancel</button>
+                  <button class="btn btn-sm btn-danger" disabled={revokingId !== null} onclick={() => void revoke(tok.id)}>
+                    {revokingId === tok.id ? "Revoking…" : "Confirm revoke"}
+                  </button>
+                  <button class="btn btn-sm" disabled={revokingId !== null} onclick={() => (confirmRevokeId = null)}>Cancel</button>
                 </span>
               {:else}
-                <button class="btn btn-sm btn-danger" onclick={() => (confirmRevokeId = tok.id)}>Revoke</button>
+                <button class="btn btn-sm btn-danger" disabled={revokingId !== null} onclick={() => (confirmRevokeId = tok.id)}>Revoke</button>
               {/if}
             {/if}
           </li>

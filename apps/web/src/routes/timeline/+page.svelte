@@ -53,11 +53,12 @@
   const guard = createLoadGuard();
   async function load(reset = true) {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     if (reset) loading = true;
     error = null;
     try {
       const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
-      const result = await endpoints.timeline(range, { limit: 50, cursor: reset ? undefined : (events?.nextCursor ?? undefined), type: typeFilter || undefined });
+      const result = await endpoints.timeline(range, { limit: 50, cursor: reset ? undefined : (events?.nextCursor ?? undefined), type: typeFilter || undefined }, { signal });
       if (!guard.isCurrent(seq)) return; // a newer range/type superseded this response
       events = reset ? result : { items: [...(events?.items ?? []), ...result.items], nextCursor: result.nextCursor };
     } catch (err) {

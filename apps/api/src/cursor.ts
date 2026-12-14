@@ -37,9 +37,19 @@ export function cursorWhere(cursor: string | undefined): Record<string, unknown>
   };
 }
 
+/**
+ * AUD-43 exact-end contract: `items` MUST be the raw rows fetched with
+ * `take: limit + 1` (the extra probe row proves a next page exists).
+ * Returns null when there is no next page — including the exact-end case
+ * `items.length === limit`, which previously emitted a cursor leading to
+ * one trailing EMPTY page. When a next page exists, the cursor points at
+ * the last row OF THE PAGE (`items[limit - 1]`, probe row excluded), so
+ * the continuation starts exactly at the probe row — nothing skipped,
+ * nothing duplicated. Callers render `items.slice(0, limit)`.
+ */
 export function nextPageCursor<T extends { occurredAt: Date; id: string }>(items: T[], limit: number): string | null {
-  if (items.length < limit) return null;
-  const last = items[items.length - 1];
+  if (items.length <= limit) return null;
+  const last = items[limit - 1];
   if (!last) return null;
   return encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id });
 }

@@ -68,7 +68,18 @@
   // The API validates the key and owns week semantics.
   const weekParam = $derived(page.url.searchParams.get("week") ?? "");
 
+  // AUD-51 (G-5): poll (45s) + visibility reload + 4s stale recheck +
+  // manual refresh must never run concurrently — overlapping loads are
+  // coalesced into one follow-up run instead of racing last-finisher.
+  let loadInFlight = false;
+  let loadAgain = false;
+
   async function load() {
+    if (loadInFlight) {
+      loadAgain = true;
+      return;
+    }
+    loadInFlight = true;
     refreshing = true;
     try {
       data = await endpoints.today();
@@ -101,6 +112,11 @@
     } finally {
       loading = false;
       refreshing = false;
+      loadInFlight = false;
+      if (loadAgain) {
+        loadAgain = false;
+        void load();
+      }
     }
   }
 

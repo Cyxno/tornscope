@@ -1,10 +1,18 @@
 import pino from "pino";
+import { clampIntEnv } from "@tornscope/shared";
 
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
   redact: {
     // Defense in depth: never log secrets even if they end up in an object.
-    paths: ["apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization"],
+    // AUD-54 (F-7): widened to the same name set as the API loggers — push
+    // `endpoint` embeds the subscription capability token; `auth`/`p256dh`
+    // are push key material; `token`/`encryptedKey` are credential material.
+    paths: [
+      "apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization",
+      "endpoint", "token", "url", "p256dh", "auth", "encryptedKey",
+      "*.endpoint", "*.token", "*.url", "*.p256dh", "*.auth", "*.encryptedKey",
+    ],
     censor: "[REDACTED]",
   },
 });
@@ -39,13 +47,10 @@ export const env = {
   },
   alerts: {
     enabled: !/^(false|0|off|no)$/i.test((process.env.ALERTS_ENABLED ?? "").trim()),
-    discordTimeoutMs: clampNumber(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),
-    deliveryMaxRetries: clampNumber(process.env.ALERT_DELIVERY_MAX_RETRIES, 5, 0, 10),
+    discordTimeoutMs: clampIntEnv(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),
+    deliveryMaxRetries: clampIntEnv(process.env.ALERT_DELIVERY_MAX_RETRIES, 5, 0, 10),
   },
 } as const;
 
-function clampNumber(raw: string | undefined, fallback: number, min: number, max: number): number {
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(parsed)));
-}
+// AUD-41: clampIntEnv imported from @tornscope/shared (was a local copy,
+// byte-identical to the API's clampInt).

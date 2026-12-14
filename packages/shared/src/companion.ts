@@ -46,12 +46,24 @@ export const COMPANION_DEFAULT_SCOPES: CompanionScope[] = ["context:read", "watc
 /* Token management inputs/views                                               */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Default Companion-token lifetime in days when `expiresInDays` is omitted
+ * (AUD-11 / F-1): a leaked userscript token must not be a permanent
+ * credential. 90 days balances pairing convenience against leak exposure —
+ * re-pairing is cheap (one settings visit), a leaked token is not.
+ */
+export const COMPANION_TOKEN_DEFAULT_EXPIRES_IN_DAYS = 90;
+
 export const CompanionTokenCreateInputSchema = z
   .object({
     /** Display label only (e.g. "Desktop Chrome"); never secret material. */
     label: z.string().trim().min(1).max(60).optional(),
-    /** Optional lifetime in days (1–365); omitted = never expires (revoke to end it). */
-    expiresInDays: z.number().int().min(1).max(365).optional(),
+    /**
+     * Lifetime in days (1–365). Omitted = {@link COMPANION_TOKEN_DEFAULT_EXPIRES_IN_DAYS}
+     * (90). Explicit `null` is the ONLY opt-out: never expires (revoke to end
+     * it). Existing tokens are never retroactively expired by this default.
+     */
+    expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
     /**
      * Granted scopes (2.15.0): a non-empty subset of COMPANION_SCOPES,
      * e.g. ["context:read"] for a read-only token. Omitted = the legacy

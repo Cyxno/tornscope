@@ -295,7 +295,12 @@ export const TornItemSchema = loose({
   name: z.string(),
   type: z.string(),
   is_tradable: z.boolean().optional(),
-  value: loose({ market_price: z.number() }).optional(),
+  // 2.16.0 AUD-18 (C-10): market_price is deliberately `unknown`, and value
+  // itself nullable — one non-numeric Torn price (null/string/{}) must NOT
+  // abort the whole catalog+snapshot sync via Zod. The raw value passes
+  // through; the worker's parseCatalogMarketPrice guard decides per item
+  // whether it is a usable positive safe-integer price.
+  value: loose({ market_price: z.unknown().optional() }).nullable().optional(),
 });
 export type TornItem = z.infer<typeof TornItemSchema>;
 

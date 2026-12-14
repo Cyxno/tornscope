@@ -76,4 +76,35 @@ suite("subscribe rate limit", () => {
       await app.close();
     }
   });
+
+  // AUD-43/B5: GET /api/notifications with an invalid endpoint query must
+  // answer 400 validation_error — never silently degrade to null (which
+  // reads as "no current device" and hid client bugs).
+  it("GET /api/notifications rejects an invalid endpoint query with 400", async () => {
+    const app = await buildServer();
+    try {
+      const bootstrap = await app.inject({
+        method: "GET",
+        url: "/api/me",
+        headers: { "x-forwarded-for": "198.51.100.11" },
+      });
+      expect(bootstrap.statusCode).toBe(200);
+      cleanupUserIds.push(bootstrap.json().userId);
+      const cookie = setCookieOf(bootstrap);
+
+      const bad = await app.inject({
+        method: "GET",
+        url: "/api/notifications?endpoint=not-a-url",
+        headers: { cookie },
+      });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error.code).toBe("validation_error");
+
+      // No endpoint at all stays valid (currentEndpoint omitted by clients).
+      const ok = await app.inject({ method: "GET", url: "/api/notifications", headers: { cookie } });
+      expect(ok.statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
 });

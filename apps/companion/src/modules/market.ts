@@ -229,6 +229,9 @@ export class MarketModule implements CompanionModule {
     const chips = el("div");
     if (item.opportunityScore !== null) {
       chip(chips, `Score ${item.opportunityScore}`, "accent");
+      // AUD-46 review: disclose the confidence cap like web does — factors
+      // above the cap are not part of the shown score.
+      if (item.scoreCap != null && item.scoreCap < 100) chip(chips, `capped at ${item.scoreCap}`, "warn");
     }
     chip(chips, `Data ${item.dataConfidence}`, confidenceChipClass(item.dataConfidence));
     chip(chips, `Liquidity ${item.liquidityTier}`, liquidityChipClass(item.liquidityTier));

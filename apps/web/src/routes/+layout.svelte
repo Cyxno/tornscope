@@ -71,6 +71,13 @@
      + colophon. The permanent sidebar / header / tab-bar shell is retired;
      navigation IA (lib/nav.ts) and all data behavior are unchanged. -->
 <div class="flex min-h-screen flex-col bg-bg text-fg" style="padding-bottom: env(safe-area-inset-bottom);">
+  <!-- AUD-51 (G-4): skip link — first focusable element, jumps straight to
+       the main landmark (id + tabindex="-1" so AT/keyboard focus lands
+       there instead of only scrolling). -->
+  <a
+    href="#main-content"
+    class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-[var(--radius-control)] focus:border focus:border-border focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-fg"
+  >Skip to main content</a>
   <Masthead />
   <LiveStatusStrip />
 
@@ -91,7 +98,7 @@
     </div>
   {/if}
 
-  <main class="page-shell w-full flex-1">
+  <main id="main-content" tabindex="-1" class="page-shell w-full flex-1 outline-none">
     {#if me.loaded && me.error}
       <Notice tone="error" class="mb-8">
         <span>Could not reach the TornScope API: {me.error}</span>

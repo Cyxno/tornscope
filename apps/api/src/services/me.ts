@@ -15,6 +15,7 @@ import {
   resourceRequirementLabel,
   SYNC_RESOURCES,
   buildSyncJobId,
+  buildSyncJobOptions,
   SYNC_JOB_NAME,
   DEMO_USER_EMAIL,
   normalizeTypeConfig,
@@ -464,7 +465,7 @@ async function enqueueInitialBackfill(ctx: ReturnType<typeof getApiContext>, use
       await ctx.syncQueue.add(
         SYNC_JOB_NAME,
         { userId, resource, manual: true },
-        { jobId: buildSyncJobId(userId, resource, `init${Date.now()}`) }
+        buildSyncJobOptions(buildSyncJobId(userId, resource, `init${Date.now()}`))
       );
     } catch (err) {
       enqueueErrors.push(`${resource}: ${(err as Error).message}`);

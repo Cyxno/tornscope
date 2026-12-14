@@ -85,24 +85,41 @@ export async function claimResource(db: PrismaClientType, userId: string, resour
     });
     if (!state) return { claimed: false, state: null };
 
+    // AUD-19 (I-4): compare-and-swap claim. The previous check-then-update
+    // (read status, then unconditional update by id) let two concurrent
+    // claimers — e.g. a second worker replica — both win. Every transition
+    // below is an updateMany CONDITIONED on the observed row state, so
+    // exactly one claimant can move the row; the loser re-reads and backs
+    // off. Prerequisite for any worker-replica scaling.
     if (state.status === "running") {
       if (now.getTime() - runLivenessMs(state) < RUNNING_STALE_AFTER_MS) {
         return { claimed: false, state };
       }
-      // Stale run from a crashed worker - recover. The interruption is
-      // recorded as the machine reason of record (surface in Sync Status as
-      // "worker interrupted", never as raw internals).
-      await tx.syncState.update({
-        where: { id: state.id },
-        data: { status: "failed", errorMessage: "previous run timed out (recovered)", lastErrorKind: "worker_interrupted" },
+      // Stale run from a crashed worker - recover, but ONLY if the row is
+      // still the exact stale snapshot we observed (status + heartbeat +
+      // started stamps). The interruption is recorded as the machine reason
+      // of record (surface in Sync Status as "worker interrupted", never as
+      // raw internals) — same final row the old two-write recovery produced.
+      const recovered = await tx.syncState.updateMany({
+        where: { id: state.id, status: "running", lastHeartbeatAt: state.lastHeartbeatAt, lastStartedAt: state.lastStartedAt },
+        data: { status: "running", lastStartedAt: now, lastAttemptAt: now, lastHeartbeatAt: now, errorMessage: null, lastErrorKind: "worker_interrupted" },
       });
+      if (recovered.count !== 1) {
+        // Another claimer recovered/moved the row first.
+        return { claimed: false, state: await tx.syncState.findUnique({ where: { id: state.id } }) };
+      }
+      return { claimed: true, state: await tx.syncState.findUnique({ where: { id: state.id } }) };
     }
 
-    const updated = await tx.syncState.update({
-      where: { id: state.id },
+    const claimed = await tx.syncState.updateMany({
+      where: { id: state.id, status: state.status },
       data: { status: "running", lastStartedAt: now, lastAttemptAt: now, lastHeartbeatAt: now, errorMessage: null },
     });
-    return { claimed: true, state: updated };
+    if (claimed.count !== 1) {
+      // Status moved under us (concurrent claim won) — back off.
+      return { claimed: false, state: await tx.syncState.findUnique({ where: { id: state.id } }) };
+    }
+    return { claimed: true, state: await tx.syncState.findUnique({ where: { id: state.id } }) };
   });
 }
 

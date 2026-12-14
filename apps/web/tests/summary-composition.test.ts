@@ -71,7 +71,7 @@ describe("progression Section E account timeline (D-01)", () => {
   });
 
   it("events strip degrades independently — timeline failure never blocks progression", () => {
-    expect(progression).toContain("endpoints.timeline(range, { limit: 12 })");
+    expect(progression).toContain("endpoints.timeline(range, { limit: 12 }, { signal })");
   });
 });
 
@@ -90,7 +90,7 @@ describe("2.13 editorial migration pins (G2 Character — deliberate additions)"
   });
 
   it("wealth is fetched additively and degrades to null", () => {
-    expect(progression).toContain(".dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to })");
+    expect(progression).toContain(".dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, { signal })");
     expect(progression).toContain(".catch(() => null)");
     expect(progression).toContain("wealthSeries = dash?.networthSeries ?? null");
   });

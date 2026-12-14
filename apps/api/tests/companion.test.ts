@@ -114,6 +114,26 @@ suite("companion token lifecycle (service)", () => {
     expect(resolved?.userId).toBe(userA);
   });
 
+  it("AUD-11: omitted expiresInDays defaults to 90 days; explicit null never expires", async () => {
+    const defaulted = await createCompanionToken(userA, { label: "default-expiry" });
+    expect(defaulted.expiresAt).not.toBeNull();
+    const lifetimeSec = defaulted.expiresAt! - defaulted.createdAt;
+    expect(lifetimeSec).toBeGreaterThan(89 * 86_400);
+    expect(lifetimeSec).toBeLessThanOrEqual(90 * 86_400);
+    // The defaulted token still authenticates (expiry is in the future).
+    expect((await resolveCompanionToken(defaulted.token))?.userId).toBe(userA);
+
+    const permanent = await createCompanionToken(userA, { label: "opt-out", expiresInDays: null });
+    expect(permanent.expiresAt).toBeNull();
+    expect((await resolveCompanionToken(permanent.token))?.userId).toBe(userA);
+
+    // Hygiene: this suite shares userA across tests and the per-user token
+    // cap (10 active) is cumulative — revoke the tokens created above so
+    // later HTTP-surface tests are not starved by this test's creates.
+    await revokeCompanionToken(userA, defaulted.id);
+    await revokeCompanionToken(userA, permanent.id);
+  });
+
   it("expiry: expiresInDays stamps expiresAt; an elapsed token resolves null", async () => {
     const created = await createCompanionToken(userA, { expiresInDays: 30 });
     expect(created.expiresAt).not.toBeNull();
@@ -365,7 +385,8 @@ suite("companion HTTP surface (token-only context, session token management)", (
       const cookie = setCookieOf(boot)!;
       const headers = { cookie, origin: "http://localhost:5173", host: "localhost:5173", "content-type": "application/json" };
       const created = await app.inject({ method: "POST", url: "/api/companion/tokens", headers, payload: JSON.stringify({ label: "via http" }) });
-      expect(created.statusCode).toBe(200);
+      // AUD-43: creations answer 201.
+      expect(created.statusCode).toBe(201);
       const body = created.json();
       expect(body.token.startsWith("tsc_")).toBe(true);
 
@@ -404,7 +425,7 @@ suite("companion HTTP surface (token-only context, session token management)", (
         headers,
         payload: JSON.stringify({ label: "read only", scopes: ["context:read"] }),
       });
-      expect(ro.statusCode).toBe(200);
+      expect(ro.statusCode).toBe(201);
       expect(ro.json().scopes).toEqual(["context:read"]);
 
       const read = await app.inject({

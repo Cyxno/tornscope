@@ -16,6 +16,8 @@ Start with the [README](../README.md) (quick start, deployment, configuration es
 - [Backup & restore](BACKUP.md)
 - [Database migrations: rules, release strategy and the upgrade rehearsal](DATABASE-MIGRATIONS.md)
 - [Sync reliability & incident visibility](SYNC-RELIABILITY.md)
+- [Runbooks](runbooks/README.md) — DLQ/replay, Redis-loss recovery, wedged scheduler, GHCR private pull, master-key rotation, CHECK-migration rehearsal.
+- [Architecture decisions (ADR)](adr/README.md) — retroactive records: expand-only migrations, shared queue factory, scheduler deadline/heartbeat, token default expiry.
 - [PWA & iOS (home screen, notifications, service worker)](PWA-IOS.md)
 
 ## Architecture
@@ -44,7 +46,7 @@ Start with the [README](../README.md) (quick start, deployment, configuration es
 
 - [Contributing](../CONTRIBUTING.md)
 - [Release checklist](RELEASE-CHECKLIST.md)
-- Latest release notes: [2.14.2 — Deal Finder](RELEASE-NOTES-2.14.2.md) · [2.14.1 — Market Intelligence](RELEASE-NOTES-2.14.1.md) · [2.14.0 — Trading Foundation](RELEASE-NOTES-2.14.0.md) · [2.13.3 — Quality, Notifications & Live UX](RELEASE-NOTES-2.13.3.md) · [2.13.2 — Live & Today](RELEASE-NOTES-2.13.2.md) · [2.13.1](RELEASE-NOTES-2.13.1.md) · [2.13.0 — Editorial Financial Intelligence](RELEASE-NOTES-2.13.0.md)
+- Latest release notes: [2.16.0 — Full Quality Remediation](RELEASE-NOTES-2.16.0.md) · [2.15.2 — Market Intelligence](RELEASE-NOTES-2.15.2.md) · [2.14.2 — Deal Finder](RELEASE-NOTES-2.14.2.md) · [2.14.1 — Market Intelligence](RELEASE-NOTES-2.14.1.md) · [2.14.0 — Trading Foundation](RELEASE-NOTES-2.14.0.md) · [2.13.3 — Quality, Notifications & Live UX](RELEASE-NOTES-2.13.3.md) · [2.13.2 — Live & Today](RELEASE-NOTES-2.13.2.md) · [2.13.1](RELEASE-NOTES-2.13.1.md) · [2.13.0 — Editorial Financial Intelligence](RELEASE-NOTES-2.13.0.md).
 - All release notes follow the `RELEASE-NOTES-<version>.md` naming in this directory; the canonical history is [GitHub Releases](https://github.com/Cyxno/tornscope/releases) (and the in-app `/changelog`).
 
 ## Design history (evidence, preserved)

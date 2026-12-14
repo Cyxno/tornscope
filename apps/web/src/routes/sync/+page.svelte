@@ -150,13 +150,21 @@
     return parts.length > 0 ? parts.join(" · ") : null;
   }
 
+  // AUD-51 (G-5): the 10s poll must not overlap itself, and a failed poll
+  // keeps the loaded health visible instead of replacing it with the
+  // error state (keep-data pattern).
+  let loadInFlight = false;
+
   async function load() {
-    error = null;
+    if (loadInFlight) return;
+    loadInFlight = true;
     try {
       health = await endpoints.syncHealth();
+      error = null;
     } catch (err) {
-      error = err instanceof ApiClientError ? err.message : (err as Error).message;
+      if (!health) error = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
+      loadInFlight = false;
       loading = false;
     }
   }

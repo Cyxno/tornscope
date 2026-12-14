@@ -373,6 +373,12 @@ function gmStubScript(kind, baseUrl) {
     });
     let store = load();
     if (!store["ts_companion_v2"]) { store["ts_companion_v2"] = seed(); save(store); }
+    // AUD-03 two-tabs fixture: EVERY operation reloads the shared store,
+    // like a real manager backend shared by two tabs. (The previous
+    // per-page snapshot let each tab's writes clobber the other's whole
+    // store — a stub artifact no bundle code could defend against.)
+    // window.__gmfixture_failWrites = true makes writes throw (S16).
+    const failWrites = () => window.__gmfixture_failWrites === true;
     const doFetch = async (details) => {
       const r = await window.fetch(details.url, {
         method: details.method ?? "GET",
@@ -381,21 +387,29 @@ function gmStubScript(kind, baseUrl) {
       });
       return { status: r.status, responseText: await r.text() };
     };
+    // Capture menu commands so scenarios can invoke them like a user
+    // clicking the manager menu (S19 double-invoke). Previously the stub
+    // discarded the callback, leaving showSettings re-entry untestable.
+    const registerMenu = (caption, callback) => {
+      const cmds = window.__gmfixture_menuCommands ?? (window.__gmfixture_menuCommands = []);
+      cmds.push({ caption, callback });
+      return cmds.length;
+    };
     if (${JSON.stringify(kind)} === "legacy") {
-      window.GM_getValue = (k, dflt) => (k in store ? store[k] : dflt);
-      window.GM_setValue = (k, v) => { store[k] = v; save(store); };
-      window.GM_deleteValue = (k) => { delete store[k]; save(store); };
-      window.GM_registerMenuCommand = () => 1;
+      window.GM_getValue = (k, dflt) => { const s = load(); return k in s ? s[k] : dflt; };
+      window.GM_setValue = (k, v) => { if (failWrites()) throw new Error("GM fixture write failure"); const s = load(); s[k] = v; save(s); };
+      window.GM_deleteValue = (k) => { const s = load(); delete s[k]; save(s); };
+      window.GM_registerMenuCommand = registerMenu;
       window.GM_xmlhttpRequest = (details) => {
         doFetch(details).then(details.onload).catch((e) => details.onerror?.(e));
       };
     } else if (${JSON.stringify(kind)} === "modern") {
       window.GM = {
-        getValue: async (k, dflt) => (k in store ? store[k] : dflt),
-        setValue: async (k, v) => { store[k] = v; save(store); },
-        deleteValue: async (k) => { delete store[k]; save(store); },
+        getValue: async (k, dflt) => { const s = load(); return k in s ? s[k] : dflt; },
+        setValue: async (k, v) => { if (failWrites()) throw new Error("GM fixture write failure"); const s = load(); s[k] = v; save(s); },
+        deleteValue: async (k) => { const s = load(); delete s[k]; save(s); },
         xmlHttpRequest: async (details) => doFetch(details),
-        registerMenuCommand: async () => 1,
+        registerMenuCommand: async (caption, callback) => registerMenu(caption, callback),
       };
     }
   })();
@@ -548,6 +562,98 @@ async function waitForVisibleNodeText(cdp, selector, needle, timeoutMs = 9000) {
     await new Promise((r) => setTimeout(r, 200));
   }
   return false;
+}
+
+/** Count ALL nodes matching `selector` across containers incl. shadow roots (S19). */
+async function countSelector(cdp, selector) {
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+  const queue = [root];
+  const seen = new Set();
+  const containers = [];
+  while (queue.length > 0) {
+    const node = queue.shift();
+    if (!node || seen.has(node.nodeId)) continue;
+    seen.add(node.nodeId);
+    containers.push(node.nodeId);
+    for (const child of node.children ?? []) queue.push(child);
+    for (const shadow of node.shadowRoots ?? []) queue.push(shadow);
+    for (const tmpl of node.templateContent?.children ?? []) queue.push(tmpl);
+  }
+  let total = 0;
+  for (const id of containers) {
+    try {
+      const r = await cdp.send("DOM.querySelectorAll", { nodeId: id, selector });
+      total += r.nodeIds?.length ?? 0;
+    } catch { /* not a container */ }
+  }
+  return total;
+}
+
+/** Focus the first node matching `selector`; true when it became the shadow root's active element. */
+async function focusSelector(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return false;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId });
+  const res = await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function() { this.focus(); return this.getRootNode()?.activeElement === this; }",
+    returnByValue: true,
+  });
+  return res.result?.value === true;
+}
+
+async function nodeValue(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return null;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId });
+  const res = await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function() { return this.value ?? null; }",
+    returnByValue: true,
+  });
+  return res.result?.value ?? null;
+}
+
+async function waitForNodeValue(cdp, selector, expected, timeoutMs = 9000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await nodeValue(cdp, selector)) === expected) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+/** Typed-value + expando marker on the settings token input (S14 pattern, shared by S17/S19). */
+async function setPasswordMarker(cdp, value = "MARKER42") {
+  const nid = await findSelectorNodeId(cdp, 'input[type="password"]');
+  if (!nid) return false;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId: nid });
+  await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: `function() { this.value = '${value}'; this.__tsMark42 = 42; this.dispatchEvent(new Event('input', { bubbles: true })); }`,
+  });
+  return true;
+}
+
+async function readPasswordMarker(cdp) {
+  const nid = await findSelectorNodeId(cdp, 'input[type="password"]');
+  if (!nid) return { present: false, value: "", mark: null };
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId: nid });
+  const v = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function() { return this.value; }", returnByValue: true });
+  const m = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function() { return this.__tsMark42 ?? null; }", returnByValue: true });
+  return { present: true, value: v.result?.value ?? "", mark: m.result?.value ?? null };
+}
+
+/** Set a node property by selector via CDP (settings form inputs live in the closed shadow root). */
+async function setNodeValue(cdp, selector, value) {
+  const nid = await findSelectorNodeId(cdp, selector);
+  if (!nid) return false;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId: nid });
+  await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: `function() { this.value = ${JSON.stringify(value)}; this.dispatchEvent(new Event('input', { bubbles: true })); }`,
+  });
+  return true;
 }
 
 async function injectBundle(page) {
@@ -988,6 +1094,207 @@ async function main() {
       await page.waitForTimeout(2500);
       const afterClose = await readMarker();
       check("S14: manual close stays closed across ticks", afterClose.present === false);
+      await ctx.close();
+    }
+
+    /* S15 — AUD-03/H-1 two-context "tabs": one browser context, two pages
+       sharing the GM stub backend (load-per-op). Tab A re-pairs (async
+       saveSettings); Tab B — still holding the stale in-memory token —
+       toggles collapse via the SYNCHRONOUS path. Assert A's token
+       survives B's toggle and B adopts it. Pre-fix, B's stale whole-doc
+       write resurrected the old token. */
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const pageA = await ctx.newPage();
+      await pageA.addInitScript(gmStubScript("modern", base));
+      const cdpA = await cdpFor(ctx, pageA);
+      const pageB = await ctx.newPage();
+      await pageB.addInitScript(gmStubScript("modern", base));
+      const cdpB = await cdpFor(ctx, pageB);
+      await pageA.goto(`${base}/imarket.php`);
+      await injectBundle(pageA);
+      await pageB.goto(`${base}/imarket.php`);
+      await injectBundle(pageB);
+      check("S15 two-tab: both tabs render the market", (await waitForText(cdpA, "Score 72")) && (await waitForText(cdpB, "Score 72")));
+      // Tab A re-pairs with a fresh token.
+      await clickSelector(cdpA, ".ts-gear");
+      check("S15 two-tab: A settings opens", await waitForNode(cdpA, 'input[type="password"]', 5000));
+      check("S15 two-tab: A token input settable", await setNodeValue(cdpA, 'input[type="password"]', "tsc_fixtureA2"));
+      check("S15 two-tab: A token input actually holds the new token", await waitForNodeValue(cdpA, 'input[type="password"]', "tsc_fixtureA2", 3000));
+      const storedDoc = (page) =>
+        page.evaluate(() => {
+          try {
+            const store = JSON.parse(window.localStorage.getItem("__gmfixture_store__") ?? "{}");
+            return JSON.parse(store["ts_companion_v2"] ?? "{}");
+          } catch { return {}; }
+        });
+      const pageAErrors = [];
+      pageA.on("pageerror", (err) => pageAErrors.push(String(err?.message ?? err)));
+      // Scoped selector: the market card's watchlist button is ALSO
+      // .ts-btn.primary and precedes the settings form in tree order —
+      // an unscoped ".ts-btn.primary" clicks the watchlist button instead
+      // of Save (diagnosed via a two-tab debug repro).
+      const saveClicked = await clickSelector(cdpA, ".ts-settings-body .ts-btn.primary");
+      check("S15 two-tab: A Save button click issued", saveClicked);
+      await pageA.waitForTimeout(1200);
+      console.log(`     [S15-diag] after Save: stored=${JSON.stringify(await storedDoc(pageA))} settingsErr=${JSON.stringify(await nodeText(cdpA, ".ts-settings-body .ts-err"))} tokenNow=${JSON.stringify(await nodeValue(cdpA, 'input[type="password"]'))} settingsBody=${JSON.stringify((await nodeText(cdpA, ".ts-settings-body")).slice(0, 1200))} pageErrors=${JSON.stringify(pageAErrors)}`);
+      let aPairLanded = false;
+      for (let i = 0; i < 30 && !aPairLanded; i++) {
+        aPairLanded = (await storedDoc(pageA)).token === "tsc_fixtureA2";
+        if (!aPairLanded) await pageA.waitForTimeout(200);
+      }
+      check("S15 two-tab: A's re-pairing lands in shared manager storage", aPairLanded);
+      // Tab B (stale token tsc_fixturetoken in memory) toggles collapse.
+      await clickSelector(cdpB, ".ts-head .ts-btn");
+      let bToggleSafe = false;
+      for (let i = 0; i < 30 && !bToggleSafe; i++) {
+        const doc = await storedDoc(pageB);
+        bToggleSafe = doc.token === "tsc_fixtureA2" && doc.collapsed === true;
+        if (!bToggleSafe) await pageB.waitForTimeout(200);
+      }
+      check("S15 two-tab: B's sync toggle persists collapse WITHOUT resurrecting B's stale token", bToggleSafe, JSON.stringify(await storedDoc(pageB)));
+      // B adopted A's pairing in-memory: its settings form shows A2.
+      await clickSelector(cdpB, ".ts-gear");
+      check("S15 two-tab: B adopts A's token after its toggle", await waitForNodeValue(cdpB, 'input[type="password"]', "tsc_fixtureA2", 6000));
+      await ctx.close();
+    }
+
+    /* S16 — AUD-03/H-1 failure surfacing: a failing GM write on the sync
+       path must reach the settings UI (persistent notice strip), not be
+       swallowed; recovery (next successful persist) clears it. */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("modern");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForText(cdp, "Score 72");
+      await page.evaluate(() => { window.__gmfixture_failWrites = true; });
+      await clickSelector(cdp, ".ts-head .ts-btn"); // collapse toggle → sync persist write throws
+      check("S16 persist-error: GM write failure surfaces in the settings notice", await waitForNodeText(cdp, ".ts-settings-notice", "Could not save settings", 6000));
+      const docAfterFail = await page.evaluate(() => {
+        try {
+          const store = JSON.parse(window.localStorage.getItem("__gmfixture_store__") ?? "{}");
+          return JSON.parse(store["ts_companion_v2"] ?? "{}");
+        } catch { return {}; }
+      });
+      check("S16 persist-error: stored pairing untouched by the failed write", docAfterFail.token === "tsc_fixturetoken" && docAfterFail.collapsed === false, JSON.stringify(docAfterFail));
+      await page.evaluate(() => { window.__gmfixture_failWrites = false; });
+      await clickSelector(cdp, ".ts-head .ts-btn"); // toggle back → persist succeeds → notice clears
+      let cleared = false;
+      for (let i = 0; i < 25 && !cleared; i++) {
+        cleared = !(await nodeText(cdp, ".ts-settings-notice")).includes("Could not save settings");
+        if (!cleared) await page.waitForTimeout(200);
+      }
+      check("S16 persist-error: notice clears after the next successful persist", cleared);
+      await ctx.close();
+    }
+
+    /* S17 — AUD-35 repeated detachment ×5 + V7 documentElement.innerHTML
+       swap (AUD-34/H-2): the <body> ELEMENT is replaced. Host survival
+       (shell) + lifecycle retarget must keep panel, settings form AND
+       market dispatch alive on the new body. */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      control.playerMode = "ok";
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForText(cdp, "Score 72");
+      await clickSelector(cdp, ".ts-gear");
+      check("S17: settings opens via gear", await waitForVisibleNodeText(cdp, ".ts-settings-body", "Companion settings"));
+      check("S17: typed marker + node mark set", await setPasswordMarker(cdp));
+      let allReattached = true;
+      let surviveAll = true;
+      for (let i = 0; i < 5; i++) {
+        await page.evaluate(() => document.getElementById("ts-companion-host")?.remove());
+        const back = await page.waitForSelector("#ts-companion-host", { state: "attached", timeout: 4000 }).then(() => true).catch(() => false);
+        const m = await readPasswordMarker(cdp);
+        console.log(`     [S17-diag] detachment ${i + 1}/5 reattached=${back} marker=${JSON.stringify(m)}`);
+        if (!back) allReattached = false;
+        if (!(m.present && m.value === "MARKER42" && m.mark === 42)) surviveAll = false;
+      }
+      check("S17: host re-attaches after each of 5 external detachments", allReattached);
+      check("S17: typed settings input + node identity survive 5 detachments", surviveAll);
+      // V7: swap documentElement content — replaces the <body> element
+      // itself (and temporarily removes the host). Lifecycle must
+      // retarget its observer onto the NEW body.
+      await page.evaluate(() => {
+        document.documentElement.innerHTML = "<head><title>Item Market</title></head><body><h1>Item Market</h1><table><tr><td><a href=\"imarket.php?item=206\"><span class=\"name\">Xanax</span></a></td><td>$950,000</td></tr></table></body>";
+      });
+      const hostBack = await page.waitForSelector("#ts-companion-host", { state: "attached", timeout: 6000 }).then(() => true).catch(() => false);
+      check("S17 V7: host survives documentElement.innerHTML swap (body element replaced)", hostBack);
+      await page.waitForTimeout(800);
+      const afterSwap = await readPasswordMarker(cdp);
+      check("S17 V7: settings form + typed input survive body replacement", afterSwap.present && afterSwap.value === "MARKER42" && afterSwap.mark === 42, JSON.stringify(afterSwap));
+      // Post-swap dispatch: mutate the NEW body — market must re-render
+      // (pre-AUD-34 the lifecycle observer watched the detached old body).
+      await page.evaluate(() => {
+        document.querySelector("table")?.insertAdjacentHTML("beforeend", '<tr><td><a href="imarket.php?item=208"><span class="name">NewItem</span></a></td><td>$1</td></tr>');
+      });
+      check("S17 V7: market dispatch lives after swap (new-body mutation renders Item 208)", await waitForNodeText(cdp, ".ts-module-body", "Item 208", 9000));
+      await ctx.close();
+    }
+
+    /* S18 — AUD-35 keyboard: real Space activation on gear/toggle.
+       The Settings-Timer fix blurs after click so a stranded focused
+       gear/toggle cannot be re-activated by a later Space. Trusted
+       keyboard events (page.keyboard) — not synthetic MouseEvents —
+       with document.activeElement assertions (shadow-retargeted:
+       host while a shadow button holds focus, <body> after blur). */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForText(cdp, "Score 72");
+      const activeElementId = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName || "");
+      check("S18 keyboard: gear focusable inside shadow", await focusSelector(cdp, ".ts-gear"));
+      check("S18 keyboard: shadow focus retargets to host while gear focused", (await activeElementId()) === "ts-companion-host", await activeElementId());
+      await page.keyboard.press("Space");
+      check("S18 keyboard: Space on gear opens settings", await waitForNode(cdp, 'input[type="password"]', 5000));
+      const aeAfterGear = await activeElementId();
+      check("S18 keyboard: gear blurred after keyboard activation (activeElement back on page)", aeAfterGear !== "ts-companion-host", aeAfterGear);
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(600);
+      check("S18 keyboard: second Space does not re-toggle settings shut", Boolean(await findSelectorNodeId(cdp, 'input[type="password"]')));
+      await clickSelector(cdp, ".ts-gear"); // close settings
+      await page.waitForTimeout(300);
+      check("S18 keyboard: collapse toggle focusable", await focusSelector(cdp, ".ts-head .ts-btn"));
+      await page.keyboard.press("Space");
+      let collapsedByKeyboard = false;
+      for (let i = 0; i < 20 && !collapsedByKeyboard; i++) {
+        collapsedByKeyboard = (await classOfSelector(cdp, ".ts-body")).includes("ts-hidden");
+        if (!collapsedByKeyboard) await page.waitForTimeout(150);
+      }
+      check("S18 keyboard: Space on toggle collapses the panel", collapsedByKeyboard);
+      const aeAfterToggle = await activeElementId();
+      check("S18 keyboard: toggle blurred after keyboard activation", aeAfterToggle !== "ts-companion-host", aeAfterToggle);
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(500);
+      check("S18 keyboard: second Space does not re-toggle collapse", (await classOfSelector(cdp, ".ts-body")).includes("ts-hidden"));
+      await ctx.close();
+    }
+
+    /* S19 — AUD-35 showSettings double-invoke (GM menu re-entry): the
+       guard must keep the live form — typed input, node identity and a
+       single form — instead of rebuilding from saved values. */
+    {
+      const { ctx, page, cdp } = await newScenarioPage("modern");
+      await page.goto(`${base}/imarket.php`);
+      await injectBundle(page);
+      await waitForText(cdp, "Score 72");
+      await clickSelector(cdp, ".ts-gear");
+      check("S19: settings opens via gear", await waitForNode(cdp, 'input[type="password"]', 5000));
+      check("S19: typed marker + node mark set", await setPasswordMarker(cdp));
+      const invokeSettingsMenu = () =>
+        page.evaluate(() => {
+          for (const c of window.__gmfixture_menuCommands ?? []) {
+            if (c.caption.includes("settings")) c.callback();
+          }
+        });
+      await invokeSettingsMenu();
+      await invokeSettingsMenu();
+      const m = await readPasswordMarker(cdp);
+      check("S19: double GM-menu invoke keeps typed input + node identity", m.present && m.value === "MARKER42" && m.mark === 42, JSON.stringify(m));
+      const pwCount = await countSelector(cdp, '.ts-settings-body input[type="password"]');
+      check("S19: exactly one settings form after double invoke", pwCount === 1, `count=${pwCount}`);
       await ctx.close();
     }
 

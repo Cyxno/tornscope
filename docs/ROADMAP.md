@@ -1,5 +1,14 @@
 # Roadmap — v0.2.0 "Public Beta 2"
 
+> **Status banner (AUD-56/N-5): historical document.** This was the v0.2.0
+> "Public Beta 2" roadmap and it remains below as evidence of that era. It is
+> **not** the current product state: TornScope is at 2.15.2 (package version),
+> with the unreleased 2.16.0 remediation on branch
+> `feat/2.16.0-full-quality-remediation`. For the current state, start at the
+> [root README](../README.md) and the [documentation index](README.md);
+> remediation scope/status lives in
+> [docs/audits/2.16.0-remediation-manifest.md](audits/2.16.0-remediation-manifest.md).
+
 - **Planned version:** 0.2.0 (Public Beta 2)
 - **Status:** Under Development (branch: [`develop`](../tree/develop), deployed to the private dev/staging environment — see [ENVIRONMENTS.md](ENVIRONMENTS.md))
 - **Scope note:** scope may change during beta testing; items move between sections or get deferred as real usage teaches us more. No speculative features outside this list.

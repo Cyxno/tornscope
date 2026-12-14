@@ -143,7 +143,8 @@ describe("PageLifecycle (F5)", () => {
       bodyRef.current = { tagName: "BODY" };
       await vi.advanceTimersByTimeAsync(60);
       await started;
-      expect(FakeMutationObserver.instances).toHaveLength(1);
+      // Body observer first, then the <html> body-identity watch (AUD-34).
+      expect(FakeMutationObserver.instances).toHaveLength(2);
       expect(FakeMutationObserver.instances[0]!.observed.length).toBe(1);
       lc.destroy();
     } finally {
@@ -161,7 +162,7 @@ describe("PageLifecycle (F5)", () => {
       const onMutate = vi.fn();
       const lc = new PageLifecycle({ onMutate, onNavigate: () => undefined }, env, 10);
       await lc.start();
-      expect(FakeMutationObserver.instances).toHaveLength(1);
+      expect(FakeMutationObserver.instances).toHaveLength(2); // body + root watch
       const observer = FakeMutationObserver.instances[0]!;
 
       observer.trigger();
@@ -172,9 +173,80 @@ describe("PageLifecycle (F5)", () => {
 
       // pushState was patched to signal SPA navigation through the original
       expect(win.history.pushState).not.toBe(originalPush);
+      const rootObserver = FakeMutationObserver.instances[1]!;
       lc.destroy();
       expect(observer.disconnected).toBe(true);
+      expect(rootObserver.disconnected).toBe(true); // AUD-34 root watch torn down too
       expect(win.history.pushState).toBe(originalPush); // restored
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("AUD-34: retargets the body observer when <body> is replaced, and dispatch lives on the new body", async () => {
+    vi.useFakeTimers();
+    try {
+      FakeMutationObserver.instances = [];
+      const bodyA = { tagName: "BODY", id: "A" };
+      const bodyB = { tagName: "BODY", id: "B" };
+      const bodyRef: { current: unknown } = { current: bodyA };
+      const { env } = fakeEnv(bodyRef);
+      const onMutate = vi.fn();
+      const lc = new PageLifecycle({ onMutate, onNavigate: () => undefined }, env, 10);
+      await lc.start();
+      expect(FakeMutationObserver.instances).toHaveLength(2);
+      const [bodyObsA, rootObs] = FakeMutationObserver.instances as [FakeMutationObserver, FakeMutationObserver];
+      expect(bodyObsA!.observed[0]).toMatchObject({ target: bodyA });
+
+      // Host page swaps the <body> element itself (documentElement.innerHTML
+      // variant): the root watch notices and retargets.
+      bodyRef.current = bodyB;
+      rootObs.trigger();
+      expect(FakeMutationObserver.instances).toHaveLength(3);
+      const bodyObsB = FakeMutationObserver.instances[2]!;
+      expect(bodyObsB.observed[0]).toMatchObject({ target: bodyB });
+      expect(bodyObsA!.disconnected).toBe(true); // dead body no longer watched
+
+      // The swap itself schedules a dispatch…
+      await vi.advanceTimersByTimeAsync(15);
+      expect(onMutate).toHaveBeenCalledTimes(1);
+      // …and mutations on the NEW body dispatch too (pre-fix: dead forever).
+      bodyObsB.trigger();
+      await vi.advanceTimersByTimeAsync(15);
+      expect(onMutate).toHaveBeenCalledTimes(2);
+
+      // A root mutation with an unchanged body must NOT churn observers.
+      rootObs.trigger();
+      expect(FakeMutationObserver.instances).toHaveLength(3);
+      lc.destroy();
+      expect(bodyObsB.disconnected).toBe(true);
+      expect(rootObs.disconnected).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("AUD-34: survives a body-less gap mid-swap and attaches the next body", async () => {
+    vi.useFakeTimers();
+    try {
+      FakeMutationObserver.instances = [];
+      const bodyRef: { current: unknown } = { current: { tagName: "BODY", id: "A" } };
+      const { env } = fakeEnv(bodyRef);
+      const lc = new PageLifecycle({ onMutate: () => undefined, onNavigate: () => undefined }, env, 10);
+      await lc.start();
+      const rootObs = FakeMutationObserver.instances[1]!;
+
+      bodyRef.current = null; // mid-swap: no body at all
+      rootObs.trigger();
+      expect(FakeMutationObserver.instances).toHaveLength(2); // no new observer yet
+      expect(FakeMutationObserver.instances[0]!.disconnected).toBe(true);
+
+      const bodyB = { tagName: "BODY", id: "B" };
+      bodyRef.current = bodyB;
+      rootObs.trigger();
+      expect(FakeMutationObserver.instances).toHaveLength(3);
+      expect(FakeMutationObserver.instances[2]!.observed[0]).toMatchObject({ target: bodyB });
+      lc.destroy();
     } finally {
       vi.useRealTimers();
     }

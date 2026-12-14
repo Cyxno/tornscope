@@ -47,7 +47,7 @@ import type { Queue } from "bullmq";
 import { getPrismaClient } from "@tornscope/database";
 import { SYNC_JOB_NAME, buildSyncJobId, type SyncJobData } from "@tornscope/shared";
 import { env, logger } from "../env.js";
-import { utcDayStart } from "./priceSnapshots.js";
+import { utcDayStart, utcDayWindow } from "./priceSnapshots.js";
 
 /** A claim older than this (by row `updatedAt`) may be stolen by a later tick. */
 export const SNAPSHOT_CLAIM_TTL_MS = 10 * 60_000;
@@ -87,7 +87,9 @@ export function defaultDeps(): SnapshotTriggerDeps {
   const db = getPrismaClient();
   return {
     async snapshotsToday(now: Date) {
-      return db.tornItemPriceSnapshot.count({ where: { observedAt: { gte: utcDayStart(now) } } });
+      // AUD-47/C-15: UPPER-bounded window — a future-dated row must not make
+      // the trigger believe today is already observed (lost snapshot day).
+      return db.tornItemPriceSnapshot.count({ where: { observedAt: utcDayWindow(now) } });
     },
     async firstCredentialUserId() {
       const cred = await db.apiCredential.findFirst({

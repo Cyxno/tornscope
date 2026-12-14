@@ -7,6 +7,17 @@
  * which BullMQ rejects ("Custom Id cannot contain :"), so NO sync job was ever
  * accepted and the first-run flow hung on "Initial sync queued" forever. All
  * producers must build ids through the helpers below.
+ *
+ * AUD-04 (I-1): retry/retention defaults also live here. The worker queue
+ * used to define attempts/backoff/retention while the API producer built
+ * `new Queue(SYNC_QUEUE, { connection })` with no `defaultJobOptions` and
+ * every `add()` sent only `{ jobId }` — manual/init/backfill jobs silently
+ * missed the retry policy. Both apps now construct their Queue through
+ * `createSyncQueueOptions` below, and API producers pass
+ * `buildSyncJobOptions(jobId)` to `add()` so the policy is explicit at the
+ * call site as well. `@tornscope/shared` deliberately stays dependency-free
+ * (no bullmq import): the factory returns plain options objects and each app
+ * passes them to its own `new Queue(...)`.
  */
 
 export const SYNC_QUEUE = "tornscope-sync";
@@ -15,6 +26,48 @@ export const SCHEDULER_QUEUE = "tornscope-scheduler";
 export const SYNC_JOB_NAME = "sync-resource";
 export const SCHEDULER_TICK_JOB_NAME = "tick";
 export const SCHEDULER_TICK_JOB_ID = "scheduler-tick";
+
+/**
+ * The one sync-job policy every producer inherits: one retry after a fixed
+ * 60s backoff (a sync must not hang forever; Torn pagination is bounded per
+ * handler and the runner enforces a hard deadline — see worker deadline.ts),
+ * and bounded completed/failed retention so the failed set doubles as the
+ * de-facto dead-letter retention (replay procedure: WS9 runbook, AUD-56).
+ */
+export const SYNC_DEFAULT_JOB_OPTIONS = {
+  attempts: 2,
+  backoff: { type: "fixed", delay: 60_000 },
+  removeOnComplete: { count: 500 },
+  removeOnFail: { count: 500 },
+} as const;
+
+/** Minimal connection shape both apps pass to BullMQ (`{ url }` ioredis shorthand). */
+export interface SyncQueueConnection {
+  url: string;
+}
+
+export interface SyncQueueFactoryOptions {
+  connection: SyncQueueConnection;
+  defaultJobOptions: typeof SYNC_DEFAULT_JOB_OPTIONS;
+}
+
+/**
+ * AUD-04 shared queue factory: build the BullMQ Queue options for the sync
+ * queue. Worker and API MUST both construct their Queue with this — never
+ * hand-roll `{ connection }` again (that divergence was I-1).
+ */
+export function createSyncQueueOptions(connection: SyncQueueConnection): SyncQueueFactoryOptions {
+  return { connection, defaultJobOptions: SYNC_DEFAULT_JOB_OPTIONS };
+}
+
+/**
+ * Per-`add()` options for API producers: the shared retry/retention policy
+ * plus the caller-built job id. Spreading the defaults explicitly keeps the
+ * policy correct even if a queue instance is ever constructed elsewhere.
+ */
+export function buildSyncJobOptions(jobId: string): { jobId: string } & typeof SYNC_DEFAULT_JOB_OPTIONS {
+  return { jobId, ...SYNC_DEFAULT_JOB_OPTIONS };
+}
 
 export interface SyncJobData {
   userId: string;
@@ -35,4 +88,45 @@ export function parseSyncJobId(jobId: string): { userId: string; resource: strin
   const parts = jobId.split(".");
   if (parts.length !== 4 || parts[0] !== "sync") return null;
   return { userId: parts[1] ?? "", resource: parts[2] ?? "", attempt: parts[3] ?? "" };
+}
+
+/* -------------------------------------------------------------------------- */
+/* AUD-05 (I-2): final-failure snapshot shared worker -> API health          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Redis key holding the worker's final-failure snapshot (JSON). The worker
+ * overwrites it on every FINAL BullMQ failure (attempts exhausted); the API
+ * system-health service reads it through `parseFailedJobsSnapshot`. No
+ * user/resource identifiers: the health payload is aggregate-only.
+ */
+export const FAILED_JOBS_KEY = "tornscope:worker:failed-jobs";
+
+export interface FailedJobsSnapshot {
+  /** Cumulative final failures recorded since the snapshot was created. */
+  count: number;
+  /** Epoch seconds of the most recent final failure (null when none). */
+  lastFailedAt: number | null;
+  /** Last final failure's error message, truncated (null when none). */
+  lastError: string | null;
+}
+
+export const EMPTY_FAILED_JOBS_SNAPSHOT: FailedJobsSnapshot = { count: 0, lastFailedAt: null, lastError: null };
+
+/** Defensive parse of the Redis snapshot: any garbage degrades to the zero snapshot. */
+export function parseFailedJobsSnapshot(raw: string | null | undefined): FailedJobsSnapshot {
+  if (!raw) return { ...EMPTY_FAILED_JOBS_SNAPSHOT };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      count: typeof parsed.count === "number" && Number.isFinite(parsed.count) && parsed.count >= 0 ? Math.floor(parsed.count) : 0,
+      lastFailedAt:
+        typeof parsed.lastFailedAt === "number" && Number.isFinite(parsed.lastFailedAt) && parsed.lastFailedAt > 0
+          ? Math.floor(parsed.lastFailedAt)
+          : null,
+      lastError: typeof parsed.lastError === "string" && parsed.lastError !== "" ? parsed.lastError.slice(0, 300) : null,
+    };
+  } catch {
+    return { ...EMPTY_FAILED_JOBS_SNAPSHOT };
+  }
 }

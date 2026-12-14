@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   checkReadiness,
+  parseWorkerHeartbeat,
   WORKER_HEARTBEAT_KEY,
   type ReadinessDeps,
   type ReadinessRedis,
@@ -95,5 +96,49 @@ describe("checkReadiness", () => {
   it("heartbeat key matches what the worker writes", () => {
     // Guard against silent drift between the probe and apps/worker.
     expect(WORKER_HEARTBEAT_KEY).toBe("tornscope:worker:heartbeat");
+  });
+
+  // AUD-06 (I-3): the heartbeat payload is now JSON {at, durationMs} written
+  // ONLY after a completed scheduler tick. The probe must understand the new
+  // payload AND keep accepting the legacy plain-timestamp payload.
+  it("JSON heartbeat payload (fresh) -> worker ok", async () => {
+    const redis: ReadinessRedis = {
+      ping: vi.fn().mockResolvedValue("PONG"),
+      get: vi.fn().mockResolvedValue(JSON.stringify({ at: Date.now(), durationMs: 1234 })),
+    };
+    const result = await checkReadiness(makeDeps({ withRedis: async (fn) => fn(redis) }));
+    expect(result.ready).toBe(true);
+    expect(result.checks.worker).toBe("ok");
+  });
+
+  it("JSON heartbeat payload (stale) -> worker stale", async () => {
+    const redis: ReadinessRedis = {
+      ping: vi.fn().mockResolvedValue("PONG"),
+      get: vi.fn().mockResolvedValue(JSON.stringify({ at: Date.now() - 10 * 60_000, durationMs: 900 })),
+    };
+    const result = await checkReadiness(makeDeps({ withRedis: async (fn) => fn(redis) }));
+    expect(result.ready).toBe(false);
+    expect(result.checks.worker).toBe("stale");
+  });
+});
+
+describe("parseWorkerHeartbeat (AUD-06)", () => {
+  it("parses the JSON payload incl. durationMs", () => {
+    expect(parseWorkerHeartbeat(JSON.stringify({ at: 1_700_000_000_000, durationMs: 432 }))).toEqual({
+      at: 1_700_000_000_000,
+      durationMs: 432,
+    });
+  });
+
+  it("still parses legacy plain-timestamp payloads", () => {
+    expect(parseWorkerHeartbeat("1700000000000")).toEqual({ at: 1_700_000_000_000, durationMs: null });
+  });
+
+  it("degrades garbage/missing payloads to nulls", () => {
+    const none = { at: null, durationMs: null };
+    expect(parseWorkerHeartbeat(null)).toEqual(none);
+    expect(parseWorkerHeartbeat("not-a-timestamp")).toEqual(none);
+    expect(parseWorkerHeartbeat("{broken json")).toEqual(none);
+    expect(parseWorkerHeartbeat(JSON.stringify({ at: "x", durationMs: "y" }))).toEqual(none);
   });
 });

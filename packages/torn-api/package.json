@@ -1,6 +1,6 @@
 {
   "name": "@tornscope/torn-api",
-  "version": "2.15.2",
+  "version": "2.16.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -16,8 +16,7 @@
     "dev": "tsc -b --watch"
   },
   "dependencies": {
-    "@tornscope/shared": "workspace:*",
-    "zod": "^4.1.11"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^5.9.2"

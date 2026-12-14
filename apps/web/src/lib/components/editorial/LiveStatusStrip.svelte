@@ -11,25 +11,50 @@
    * Live status strip (2.13 editorial shell) — replaces the cockpit's
    * dominance on Overview with a persistent slim strip under the masthead:
    * bars + ready timers at a glance on every route, sticky while reading.
-   * Data behavior: ONE mount fetch of /today (server SWR/single-flight and
-   * the Overview's own cache-first flow are untouched; this strip never
-   * polls and hides itself silently if the payload is unavailable).
+   * Data behavior: fetch of /today on mount, then a 60s poll (server
+   * SWR/single-flight and the Overview's own cache-first flow are
+   * untouched). AUD-51 (G-5): the strip previously fetched once and froze
+   * for the whole SPA session. Polls pause while the tab is hidden and
+   * resume immediately on return; overlapping loads are skipped. The
+   * strip hides itself silently if the payload is unavailable.
    * The server-clock offset is applied exactly as the Overview does
    * (plausible-offset guard, stale payloads ignored) so countdowns agree.
    */
+  const POLL_MS = 60_000;
+
   let today = $state<TodayResponse | null>(null);
+  let loadInFlight = false;
+
+  async function loadStrip(): Promise<void> {
+    if (loadInFlight) return;
+    loadInFlight = true;
+    try {
+      const res = await endpoints.today();
+      today = res;
+      if (res.stale !== true) {
+        const offset = plausibleClockOffsetMs(res.fetchedAt, Date.now());
+        if (offset !== null) setDashboardClockOffset(offset);
+      }
+    } catch {
+      // unavailable live data: no strip, no error surface
+    } finally {
+      loadInFlight = false;
+    }
+  }
 
   onMount(() => {
-    void endpoints
-      .today()
-      .then((res) => {
-        today = res;
-        if (res.stale !== true) {
-          const offset = plausibleClockOffsetMs(res.fetchedAt, Date.now());
-          if (offset !== null) setDashboardClockOffset(offset);
-        }
-      })
-      .catch(() => undefined); // unavailable live data: no strip, no error surface
+    void loadStrip();
+    const poll = setInterval(() => {
+      if (!document.hidden) void loadStrip();
+    }, POLL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void loadStrip();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   });
 
   const board = $derived(deriveLiveBoard(today, null, dashboardNow(), displayTime));

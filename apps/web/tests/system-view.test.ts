@@ -5,8 +5,10 @@ import {
   deriveFailingResources,
   deriveServiceRows,
   deriveSyncSummary,
+  finalFailureLine,
   formatAge,
   formatAgeCompact,
+  formatTickDuration,
   freshnessChip,
   humanizeErrorKind,
   queueSummary,
@@ -238,5 +240,64 @@ describe("data freshness", () => {
       expect(result.chip).toBe(chip);
       expect(result.label).toBe(DATA_FRESHNESS_STATUS_LABELS[status]);
     }
+  });
+});
+
+describe("AUD-25 withheld/final-failure rendering", () => {
+  const queue = (over: Partial<SystemHealthResponse["sync"]["queue"]> = {}) => ({
+    waiting: 0,
+    active: 0,
+    delayed: 0,
+    failed: 0,
+    oldestOutstandingAt: null,
+    ...over,
+  });
+
+  it("absent fields (older API) and withheld zero-placeholders render as nothing — no null cascade", () => {
+    expect(finalFailureLine(queue(), NOW)).toBeNull();
+    expect(finalFailureLine(queue({ finalFailedJobs: 0, lastFinalFailureAt: null }), NOW)).toBeNull();
+    expect(finalFailureLine(queue({ finalFailedJobs: undefined, lastFinalFailureAt: undefined }), NOW)).toBeNull();
+    const summary = deriveSyncSummary(
+      { running: false, failingResources: [], lastSuccessAt: null, queue: queue({ finalFailedJobs: 0, lastFinalFailureAt: null }) },
+      NOW,
+    );
+    expect(summary.finalFailureLine).toBeNull();
+    expect(summary.finalFailureLine ?? "").not.toContain("null");
+  });
+
+  it("owner-visible final failures render count + age, or count alone without a timestamp", () => {
+    expect(finalFailureLine(queue({ finalFailedJobs: 3, lastFinalFailureAt: NOW - 120 }), NOW)).toBe(
+      "3 permanently failed · last 2m ago",
+    );
+    expect(finalFailureLine(queue({ finalFailedJobs: 2, lastFinalFailureAt: null }), NOW)).toBe("2 permanently failed");
+    expect(finalFailureLine(queue({ finalFailedJobs: 0, lastFinalFailureAt: NOW - 3600 }), NOW)).toBe(
+      "Last permanently failed 1h ago",
+    );
+  });
+
+  it("worker row shows the last tick duration only when the heartbeat carries it", () => {
+    const withTick = healthFixture({
+      services: {
+        api: { status: "ok", version: "1", gitSha: "abc", environment: "production" },
+        database: { status: "ok" },
+        redis: { status: "ok" },
+        worker: { status: "ok", heartbeatAgeSeconds: 5, lastTickDurationMs: 250 },
+        tornApi: { status: "ok", lastSuccessAt: NOW, note: "" },
+      },
+    } as SystemHealthResponse);
+    const worker = deriveServiceRows(withTick.services).find((r) => r.key === "worker");
+    expect(worker?.detail).toContain("last tick 250ms");
+
+    const legacy = healthFixture();
+    const legacyWorker = deriveServiceRows(legacy.services).find((r) => r.key === "worker");
+    expect(legacyWorker?.detail).not.toContain("tick");
+    expect(legacyWorker?.detail).not.toContain("null");
+  });
+
+  it("tick durations humanize across the ms/s boundary", () => {
+    expect(formatTickDuration(0)).toBe("0ms");
+    expect(formatTickDuration(999)).toBe("999ms");
+    expect(formatTickDuration(1200)).toBe("1.2s");
+    expect(formatTickDuration(-1)).toBe("—");
   });
 });

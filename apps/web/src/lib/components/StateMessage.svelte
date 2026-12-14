@@ -81,7 +81,11 @@
     {/if}
   </div>
 {:else}
+  <!-- AUD-51 (G-4): the error variant announces itself (role="alert") so a
+       failed load is perceivable without hunting the page; empty /
+       permission / stale stay quiet status text. -->
   <div
+    role={state === "error" ? "alert" : undefined}
     class="flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-card border border-dashed px-6 py-10 text-center {compact ? 'min-h-[120px] py-6' : ''} {state === 'permission' || state === 'stale'
       ? 'border-warning/35 bg-warning/[0.03]'
       : 'border-border bg-bg-raise/50'}"

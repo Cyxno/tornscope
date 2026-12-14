@@ -1,11 +1,14 @@
 import { enqueueDueSyncs } from "./scheduler.js";
 import { maybeRunDailyMaintenance } from "./maintenance.js";
 import { maybeEnsureDailyCatalogSnapshot } from "./sync/snapshotTrigger.js";
-import { maybeTopUpDemoData, assertNotificationLifecycleSchema } from "@tornscope/database";
+import { maybeTopUpDemoData, assertNotificationLifecycleSchema, getPrismaClient } from "@tornscope/database";
 import { evaluateNotifications } from "./notifications/engine.js";
 import { evaluateAlerts } from "./alerts/engine.js";
 import { runResourceSync } from "./sync/runner.js";
 import { PROCESSOR_DEADLINE_GRACE_MS, SYNC_JOB_DEADLINE_MS, SyncDeadlineError, createPhaseTracker, withDeadline } from "./sync/deadline.js";
+import { HEARTBEAT_TTL_SECONDS, WORKER_HEARTBEAT_KEY, runSchedulerTick } from "./scheduler-tick.js";
+import { createFailedJobHandler } from "./failed-jobs.js";
+import { FAILED_JOBS_KEY, parseFailedJobsSnapshot } from "@tornscope/shared";
 import { env, logger } from "./env.js";
 import { queueRedis } from "./redis.js";
 import {
@@ -24,8 +27,8 @@ import {
  * - writes a Redis heartbeat so the API can report worker health
  */
 
-const WORKER_HEARTBEAT_KEY = "tornscope:worker:heartbeat";
-const HEARTBEAT_TTL_SECONDS = 180;
+/** AUD-05: failed-jobs snapshot retention (refreshed on every final failure). */
+const FAILED_JOBS_SNAPSHOT_TTL_SECONDS = 30 * 24 * 3600;
 
 async function main(): Promise<void> {
   if (!env.databaseUrl) throw new Error("DATABASE_URL is required");
@@ -48,6 +51,25 @@ async function main(): Promise<void> {
 
   const syncQueue = createSyncQueue(env.redisUrl);
   const schedulerQueue = createSchedulerQueue(env.redisUrl);
+  const redis = await queueRedis(syncQueue);
+
+  // AUD-05 (I-2): final-failure counter/listener for BOTH workers. Retried
+  // attempts log at debug only; attempts-exhausted failures log as an error
+  // (stage job_failed_final) and update the Redis snapshot the API health
+  // service surfaces. The BullMQ failed set (cap 500) is the DLQ retention;
+  // replay is the documented operator procedure (WS9 runbook AUD-56).
+  const onJobFailed = createFailedJobHandler({
+    persist: async (snapshot) => {
+      await redis.set(FAILED_JOBS_KEY, JSON.stringify(snapshot), "EX", FAILED_JOBS_SNAPSHOT_TTL_SECONDS);
+    },
+  });
+  // Review F7: resume the cumulative count from the persisted snapshot so
+  // a worker restart does not reset the operator-visible DLQ counter.
+  try {
+    onJobFailed.hydrate(parseFailedJobsSnapshot(await redis.get(FAILED_JOBS_KEY)));
+  } catch {
+    // Best-effort boot hydration; the counter still works from zero.
+  }
 
   const syncWorker = createSyncWorker(env.redisUrl, async (job) => {
     const data = job.data as SyncJobData;
@@ -67,6 +89,21 @@ async function main(): Promise<void> {
       // its single retry; other failures are not retried (API budget).
       logger.warn({ userId: data.userId, resource: data.resource, error: outcome.error, stage: "job_failed" }, "sync job failed");
       if (outcome.deadlineExceeded) throw new SyncDeadlineError("runResourceSync", SYNC_JOB_DEADLINE_MS);
+      // Review F2 (AUD-05): handled failures COMPLETE in BullMQ (no retry
+      // by design — outcome already recorded in sync_state/sync_run), so
+      // the `failed` listener alone would never count the normal failure
+      // class. Record it directly as a final failure WITHOUT throwing:
+      // retry semantics stay exactly as designed above.
+      void onJobFailed(
+        {
+          id: job.id,
+          queueName: "tornscope-sync",
+          attemptsMade: job.opts.attempts ?? 1,
+          opts: job.opts,
+          data: { userId: data.userId, resource: data.resource },
+        },
+        new Error(outcome.error ?? "sync job failed (handled)")
+      );
     }
     return outcome;
   });
@@ -74,44 +111,43 @@ async function main(): Promise<void> {
   syncWorker.on("stalled", (jobId) => logger.warn({ jobId }, "sync job stalled (lock lost, will be retried by BullMQ)"));
   syncWorker.on("error", (err) => logger.error({ err: (err as Error).message }, "sync worker error"));
   syncWorker.on("completed", (job) => logger.debug({ jobId: job.id }, "sync job completed"));
+  syncWorker.on("failed", (job, err) => {
+    if (job) void onJobFailed(job, err);
+  });
 
+  // AUD-06 (I-3): the tick chain now runs under runSchedulerTick — hard
+  // deadline like sync jobs, heartbeat written ONLY after a completed tick,
+  // payload carries tick duration. (Step rationale as before: enqueue due
+  // syncs → daily maintenance → early daily snapshot (2.14.3) → demo top-up
+  // (self-throttled ≥6h) → notifications (self-throttled ≥2min) → alerts
+  // (self-throttled ≥60s, same tick). Details in scheduler-tick.ts.)
   const schedulerWorker = createSchedulerWorker(env.redisUrl, async () => {
-    await enqueueDueSyncs(syncQueue);
-    await maybeRunDailyMaintenance();
-    // Early daily snapshot (2.14.3): capture today's catalog observation
-    // on the first tick instead of waiting for the per-user daily anchor.
-    await maybeEnsureDailyCatalogSnapshot(syncQueue);
-    // Demo freshness (V1.0): extend the synthetic demo history toward now —
-    // self-throttled (min 6h via the demo watermark), pure DB generation,
-    // no Torn requests, no push. Cheap no-op while the demo is current.
-    await maybeTopUpDemoData();
-    // Push notification evaluation: self-throttled (min 2 min), only for
-    // profiles with an active device subscription. Never per-minute Torn
-    // polling — timer checks are gated by stored next-eligible timestamps.
-    await evaluateNotifications();
-    // Proactive Alerts (2.9.0): rule evaluation + Discord dispatch on the
-    // SAME tick — self-throttled (min 60s), demo profiles skipped, live Torn
-    // fetches shared with the push engine's cadence. ALERTS_ENABLED=false
-    // makes this a no-op without touching the sync pipeline.
-    await evaluateAlerts();
+    await runSchedulerTick({
+      enqueueDueSyncs: () => enqueueDueSyncs(syncQueue),
+      runMaintenance: () => maybeRunDailyMaintenance(),
+      ensureDailySnapshot: () => maybeEnsureDailyCatalogSnapshot(syncQueue),
+      topUpDemoData: () => maybeTopUpDemoData(),
+      evaluateNotifications: () => evaluateNotifications(),
+      evaluateAlerts: () => evaluateAlerts(),
+      writeHeartbeat: async (payload) => {
+        await redis.set(WORKER_HEARTBEAT_KEY, payload, "EX", HEARTBEAT_TTL_SECONDS).catch((err: Error) =>
+          logger.warn({ err: err.message }, "heartbeat write failed")
+        );
+      },
+    });
   });
   schedulerWorker.on("error", (err) => logger.error({ err: (err as Error).message }, "scheduler worker error"));
+  schedulerWorker.on("failed", (job, err) => {
+    if (job) void onJobFailed(job, err);
+  });
 
   await registerSchedulerTick(schedulerQueue);
 
-  // Heartbeat: touched on every scheduler tick (60s), expired after 3 min.
-  const redis = await queueRedis(syncQueue);
-  const heartbeat = setInterval(() => {
-    redis.set(WORKER_HEARTBEAT_KEY, String(Date.now()), "EX", HEARTBEAT_TTL_SECONDS).catch((err: Error) =>
-      logger.warn({ err: err.message }, "heartbeat write failed")
-    );
-  }, 60_000);
-  redis.set(WORKER_HEARTBEAT_KEY, String(Date.now()), "EX", HEARTBEAT_TTL_SECONDS).catch(() => undefined);
-
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "shutting down worker");
-    clearInterval(heartbeat);
     await Promise.allSettled([syncWorker.close(), schedulerWorker.close(), syncQueue.close(), schedulerQueue.close()]);
+    // AUD-50: release the Prisma pool explicitly (see api entrypoint).
+    await getPrismaClient().$disconnect().catch(() => undefined);
     process.exit(0);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM"));

@@ -21,6 +21,7 @@ import {
   initSettings,
   isInsecureHttpUrl,
   normalizeApiBase,
+  onSettingsPersistError,
   saveSettings,
   saveSettingsSync,
   type CompanionSettings,
@@ -124,6 +125,10 @@ async function bootstrapInner(): Promise<void> {
       } catch {
         return "Could not save to your userscript manager's storage — nothing was changed. Try again, or check the manager is not in a broken state.";
       }
+      // Success: clear any earlier persist-failure surfacing before
+      // closeSettings() below could transfer a stale form error to the
+      // persistent notice strip.
+      shell.clearSettingsNotice();
       shell.setTheme(resolveTheme(next.theme));
       shell.setPosition(next.panelPosition);
       shell.setStatus("unknown");
@@ -165,8 +170,17 @@ async function bootstrapInner(): Promise<void> {
       })();
     },
     onUnpair: async () => {
+      try {
+        await clearPairing();
+      } catch {
+        // Keep the form open and say so in it — an unpair that failed in
+        // manager storage must not look like it removed the pairing.
+        shell.showSettingsError(
+          "Could not remove your saved pairing from your userscript manager's storage — nothing was changed. Try again, or check the manager is not in a broken state."
+        );
+        return;
+      }
       shell.closeSettings();
-      await clearPairing();
       shell.setStatus("unknown");
       shell.showMessage("Unpaired — saved TornScope URL and pairing token were removed from this browser. Re-pair any time via ⚙.", "ts-note");
       void dispatch();
@@ -177,6 +191,14 @@ async function bootstrapInner(): Promise<void> {
     onActiveModuleChange: (moduleId) => {
       saveSettingsSync({ activeModule: moduleId });
     },
+  });
+
+  // Persist failures from the synchronous UI path (collapse/active-module
+  // toggles) land in the settings UI instead of being swallowed (AUD-03/H-1);
+  // a later successful persist clears the notice again.
+  onSettingsPersistError((message) => {
+    if (message) shell.showSettingsError(message);
+    else shell.clearSettingsNotice();
   });
 
   gmRegisterMenuCommand("TornScope Companion — settings", () => shell.showSettings(getSettings()));

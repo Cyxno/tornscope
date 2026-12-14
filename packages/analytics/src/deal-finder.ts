@@ -22,7 +22,7 @@ import {
   type DealScoreFactor,
   type TradingPricePoint,
 } from "@tornscope/shared";
-import { summarizePriceHistory } from "./trading.js";
+import { summarizePriceHistory, TRADING_FUTURE_TOLERANCE_SEC } from "./trading.js";
 
 /** Hard gates (audit §2): below these, no opportunity is ever presented. */
 export const DEAL_MIN_OBSERVATIONS_30D = 7;
@@ -38,8 +38,11 @@ export const DEAL_MAX_OBSERVATION_AGE_SECONDS = 48 * 3600;
  * 2.15.2 scoring integrity: points further than this into the future are
  * discarded entirely (impossible data must never earn freshness/liquidity
  * credit). Within tolerance the point is treated as "now".
+ * 2.16.0 (AUD-02/47): ONE numeric definition lives in trading.ts
+ * (TRADING_FUTURE_TOLERANCE_SEC, the AUD-47/C-12 cleaning); this alias keeps
+ * the deal-finder name for the service-layer SQL bounds that reuse it.
  */
-export const DEAL_FUTURE_TOLERANCE_SECONDS = 300;
+export const DEAL_FUTURE_TOLERANCE_SECONDS = TRADING_FUTURE_TOLERANCE_SEC;
 /**
  * 2.15.2 scoring integrity: absolute score caps by 30d distinct-day coverage
  * (coverage = distinctDays30 / 30). Thin evidence can never present as a
@@ -50,8 +53,14 @@ export const DEAL_FUTURE_TOLERANCE_SECONDS = 300;
  */
 export const DEAL_SCORE_CAP_PARTIAL = 59;
 export const DEAL_SCORE_CAP_THIN = 39;
-const WINDOW_30D_SECONDS = 30 * 86_400;
-const WINDOW_7D_SECONDS = 7 * 86_400;
+/**
+ * 2.16.0 AUD-02: ONE trailing-window definition (exact seconds against the
+ * caller's nowSec) shared by the summarizer and every service query that
+ * prefilters/movers-gates on the same windows — no more calendar-day drift
+ * between prefilter, buckets and summary.
+ */
+export const DEAL_WINDOW_30D_SECONDS = 30 * 86_400;
+export const DEAL_WINDOW_7D_SECONDS = 7 * 86_400;
 
 export interface DealObservationSummary {
   currentPrice: number | null;
@@ -69,6 +78,10 @@ export interface DealObservationSummary {
   liquidityTier: DealLiquidityTier;
   signals: string[];
   points30d: number;
+  /** Distinct UTC days with an observation inside the exact trailing-30d
+   *  window (the ≥7 gate quantity; AUD-02 — callers re-gate movers on this
+   *  exact-window count, never on a calendar-day prefilter). */
+  distinctDays30d: number;
   lastObservedAt: number | null;
   median30d: number | null;
   average30d: number | null;
@@ -76,6 +89,10 @@ export interface DealObservationSummary {
   max30d: number | null;
   volatilityCv30d: number | null;
   change7dPct: number | null;
+  /** Coverage cap actually applied to opportunityScore (39 thin / 59
+   *  partial / 100 uncapped; AUD-46 — exposed so UIs can label a capped
+   *  score instead of showing factors that sum above it unexplained). */
+  scoreCap: number;
 }
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
@@ -131,11 +148,12 @@ export function summarizeDealObservations(input: {
   const currentPrice = input.currentPrice != null && input.currentPrice > 0 ? Math.round(input.currentPrice) : null;
   // Clean once via the shared summarizer (positive prices, deduped seconds,
   // ascending) so scanner stats and chart points can never disagree.
-  // 2.15.2: drop impossible future points (> tolerance) before any window,
-  // gate or statistic sees them.
-  const cleaned = summarizePriceHistory(input.points).points.filter((p) => p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS);
-  const since30 = nowSec - WINDOW_30D_SECONDS;
-  const since7 = nowSec - WINDOW_7D_SECONDS;
+  // 2.16.0 (AUD-47/C-12): the summarizer now owns the future-discard too —
+  // passing nowSec drops impossible future points (> tolerance) before any
+  // window, gate or statistic sees them (one cleaning definition).
+  const cleaned = summarizePriceHistory(input.points, { nowSec }).points;
+  const since30 = nowSec - DEAL_WINDOW_30D_SECONDS;
+  const since7 = nowSec - DEAL_WINDOW_7D_SECONDS;
   const p30 = cleaned.filter((p) => p.t >= since30);
   const p7 = cleaned.filter((p) => p.t >= since7);
   const prices30 = p30.map((p) => p.price);
@@ -145,11 +163,14 @@ export function summarizeDealObservations(input: {
   const max30 = prices30.length ? Math.max(...prices30) : null;
   const cv30 = coefficientOfVariation(prices30);
   const distinctDays30 = new Set(p30.map((p) => new Date(p.t * 1000).toISOString().slice(0, 10))).size;
-  const rawLastObservedAt = input.lastObservedAt ?? (cleaned.length ? cleaned[cleaned.length - 1]!.t : null);
+  const newestCleanedAt = cleaned.length ? cleaned[cleaned.length - 1]!.t : null;
+  const rawLastObservedAt = input.lastObservedAt ?? newestCleanedAt;
   // A caller-supplied latest-observation beyond the future tolerance is
-  // impossible data: discard it (age becomes null → stale gate fires).
+  // impossible data: fall back to the newest CLEANED point (2.16.0 AUD-46/
+  // C-11 wrinkle) instead of nulling freshness — one future-beyond-tolerance newest row
+  // must not stale-gate an otherwise fresh series.
   const lastObservedAt =
-    rawLastObservedAt != null && rawLastObservedAt > nowSec + DEAL_FUTURE_TOLERANCE_SECONDS ? null : rawLastObservedAt;
+    rawLastObservedAt != null && rawLastObservedAt > nowSec + DEAL_FUTURE_TOLERANCE_SECONDS ? newestCleanedAt : rawLastObservedAt;
   const ageSeconds = lastObservedAt != null ? Math.max(0, nowSec - lastObservedAt) : null;
 
   const gateReasons: DealGateReason[] = [];
@@ -181,7 +202,7 @@ export function summarizeDealObservations(input: {
     }
   }
 
-  const change7d = summarizePriceHistory(p7).stats.changePct;
+  const change7d = summarizePriceHistory(p7, { nowSec }).stats.changePct;
   const signals: string[] = [];
   if (change7d !== null && change7d <= -10) signals.push("sharp_7d_drop");
   if (change7d !== null && change7d >= 10) signals.push("sharp_7d_rise");
@@ -255,6 +276,7 @@ export function summarizeDealObservations(input: {
     liquidityTier,
     signals,
     points30d: p30.length,
+    distinctDays30d: distinctDays30,
     lastObservedAt,
     median30d: median30,
     average30d: average30,
@@ -262,6 +284,7 @@ export function summarizeDealObservations(input: {
     max30d: max30,
     volatilityCv30d: cv30,
     change7dPct: change7d,
+    scoreCap,
   };
 }
 

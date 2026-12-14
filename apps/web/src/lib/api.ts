@@ -95,15 +95,64 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * AUD-31 (G-1): every request is time-boxed. A hanging request previously
+ * left the page skeleton standing forever (retry only appears after a
+ * failure). The timeout aborts via AbortController and surfaces as a
+ * friendly `timeout` ApiClientError instead of an endless wait.
+ * `timeoutMs: 0` (or a non-finite value) disables the deadline — only for
+ * callers that already own their cancellation via `signal`.
+ */
+export const API_TIMEOUT_MS = 30_000;
+
+export interface ApiRequestOptions {
+  /** Caller-owned cancellation (e.g. loadGuard.signal(seq) on range switch). */
+  signal?: AbortSignal;
+  /** Per-request deadline override; defaults to API_TIMEOUT_MS. 0 = none. */
+  timeoutMs?: number;
+}
+
+function abortedError(): ApiClientError {
+  return new ApiClientError("aborted", "Request cancelled.", 0);
+}
+
+async function requestOnce<T>(path: string, init?: RequestInit, timeoutMs: number = API_TIMEOUT_MS): Promise<T> {
+  const external = init?.signal ?? undefined;
+  if (external?.aborted) throw abortedError();
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+  const onExternalAbort = () => controller.abort(external?.reason);
+  external?.addEventListener("abort", onExternalAbort, { once: true });
+
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       headers: { accept: "application/json" },
       ...init,
+      signal: controller.signal,
     });
   } catch {
+    if (timedOut) {
+      const seconds = Math.round(timeoutMs / 1000);
+      throw new ApiClientError(
+        "timeout",
+        `The request timed out after ${seconds}s. Check your connection and try again.`,
+        0
+      );
+    }
+    if (external?.aborted) throw abortedError();
     throw new ApiClientError("network_error", "Could not reach the TornScope API. Is the backend running?", 0);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    external?.removeEventListener("abort", onExternalAbort);
   }
 
   const body = (await response.json().catch(() => null)) as unknown;
@@ -122,7 +171,7 @@ async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   // Cold-start bootstrap coalescing: the server answers parallel cookie-less
   // requests with a retryable 425 ("bootstrap_pending") while the ONE real
   // profile+session creation is in flight (plus a short grace window after
@@ -134,17 +183,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const backoffMs = [250, 600, 1200, 2000];
   for (let attempt = 0; ; attempt++) {
     try {
-      return await requestOnce<T>(path, init);
+      return await requestOnce<T>(path, init, timeoutMs);
     } catch (err) {
       const retryable = err instanceof ApiClientError && err.code === "bootstrap_pending" && attempt < backoffMs.length;
       if (!retryable) throw err;
       await sleep(backoffMs[attempt]!);
+      // Cancelled while backing off (range switch / unmount): stop here
+      // instead of firing the next attempt into a discarded view.
+      if (init?.signal?.aborted) throw abortedError();
     }
   }
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, opts?: ApiRequestOptions) =>
+    request<T>(path, opts?.signal ? { signal: opts.signal } : undefined, opts?.timeoutMs),
   /**
    * JSON POST. When `body` is omitted nothing is sent at all — no body and
    * no content-type — so payload-free endpoints stay valid HTTP instead of
@@ -152,18 +205,34 @@ export const api = {
    * JSON parser error. Pass `{}` explicitly when the endpoint contract
    * expects a (possibly empty) JSON object.
    */
-  post: <T>(path: string, body?: unknown) =>
+  post: <T>(path: string, body?: unknown, opts?: ApiRequestOptions) =>
     request<T>(
       path,
       body === undefined
-        ? { method: "POST" }
-        : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+        ? { method: "POST", ...(opts?.signal ? { signal: opts.signal } : {}) }
+        : {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+          },
+      opts?.timeoutMs,
     ),
   /** DELETE never carries a body or content-type. */
-  del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  del: <T>(path: string, opts?: ApiRequestOptions) =>
+    request<T>(path, { method: "DELETE", ...(opts?.signal ? { signal: opts.signal } : {}) }, opts?.timeoutMs),
   /** JSON PATCH (goal edits). */
-  patch: <T>(path: string, body: unknown) =>
-    request<T>(path, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  patch: <T>(path: string, body: unknown, opts?: ApiRequestOptions) =>
+    request<T>(
+      path,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+      opts?.timeoutMs,
+    ),
 };
 
 /* Typed helpers matching the shared contracts. */
@@ -190,15 +259,15 @@ export const endpoints = {
   me: () => api.get<MeResponse>("/me"),
   merits: () => api.get<MeritsResponse>("/merits"),
   stocks: () => api.get<StocksResponse>("/stocks"),
-  today: () => api.get<TodayResponse>("/today"),
-  dailySummary: (date?: string) => api.get<DailySummaryResponse>(`/daily-summary${date ? `?date=${encodeURIComponent(date)}` : ""}`),
+  today: (opts?: ApiRequestOptions) => api.get<TodayResponse>("/today", opts),
+  dailySummary: (date?: string, opts?: ApiRequestOptions) => api.get<DailySummaryResponse>(`/daily-summary${date ? `?date=${encodeURIComponent(date)}` : ""}`, opts),
   weeklySummary: (week?: string) => api.get<PeriodSummaryResponse>(`/weekly-summary${week ? `?week=${encodeURIComponent(week)}` : ""}`),
-  dashboard: (range: QueryRange) => api.get<DashboardResponse>(`/dashboard?${rangeQuery(range)}`),
+  dashboard: (range: QueryRange, opts?: ApiRequestOptions) => api.get<DashboardResponse>(`/dashboard?${rangeQuery(range)}`, opts),
   networth: (range: QueryRange) => api.get<NetworthResponse>(`/networth?${rangeQuery(range)}`),
-  economy: (range: QueryRange) => api.get<EconomySummaryResponse>(`/economy?${rangeQuery(range)}`),
-  progression: (range: QueryRange) => api.get<ProgressionResponse>(`/progression?${rangeQuery(range)}`),
+  economy: (range: QueryRange, opts?: ApiRequestOptions) => api.get<EconomySummaryResponse>(`/economy?${rangeQuery(range)}`, opts),
+  progression: (range: QueryRange, opts?: ApiRequestOptions) => api.get<ProgressionResponse>(`/progression?${rangeQuery(range)}`, opts),
   moneySummary: (range: QueryRange) => api.get<MoneySummaryResponse>(`/money/summary?${rangeQuery(range)}`),
-  moneyEvents: (range: QueryRange, opts: { limit?: number; cursor?: string; category?: string; direction?: string; search?: string }): Promise<Paginated<MoneyEventDto>> => {
+  moneyEvents: (range: QueryRange, opts: { limit?: number; cursor?: string; category?: string; direction?: string; search?: string }, reqOpts?: ApiRequestOptions): Promise<Paginated<MoneyEventDto>> => {
     const params = new URLSearchParams({ preset: range.preset, limit: String(opts.limit ?? 50) });
     if (range.from) params.set("from", String(range.from));
     if (range.to) params.set("to", String(range.to));
@@ -206,41 +275,41 @@ export const endpoints = {
     if (opts.category) params.set("category", opts.category);
     if (opts.direction) params.set("direction", opts.direction);
     if (opts.search) params.set("search", opts.search);
-    return api.get(`/money/events?${params.toString()}`);
+    return api.get(`/money/events?${params.toString()}`, reqOpts);
   },
-  drugsSummary: (range: QueryRange, drugs: string[] | null): Promise<DrugsSummaryResponse> =>
-    api.get(`/drugs/summary?${rangeQuery(range, drugs && drugs.length > 0 ? { drugs: drugs.join(",") } : {})}`),
-  travelSummary: (range: QueryRange) => api.get<TravelSummaryResponse>(`/travel/summary?${rangeQuery(range)}`),
-  factionOverview: (range: QueryRange) => api.get<FactionOverviewResponse>(`/faction/overview?${rangeQuery(range)}`),
-  factionRankedWars: (range: QueryRange) => api.get<FactionRankedWarsResponse>(`/faction/ranked-wars?${rangeQuery(range)}`),
-  factionMembers: (range: QueryRange) => api.get<FactionMembersResponse>(`/faction/members?${rangeQuery(range)}`),
-  factionChains: (range: QueryRange) => api.get<FactionChainsResponse>(`/faction/chains?${rangeQuery(range)}`),
-  factionOcs: (range: QueryRange) => api.get<FactionOcsResponse>(`/faction/organized-crimes?${rangeQuery(range)}`),
-  factionLedger: (range: QueryRange) => api.get<FactionLedgerResponse>(`/faction/ledger?${rangeQuery(range)}`),
-  crimesSummary: (range: QueryRange) => api.get<CrimesSummaryResponse>(`/crimes/summary?${rangeQuery(range)}`),
-  crimesTimeline: (range: QueryRange, limit = 50, cursor?: string): Promise<CrimesTimelineResponse> => {
+  drugsSummary: (range: QueryRange, drugs: string[] | null, opts?: ApiRequestOptions): Promise<DrugsSummaryResponse> =>
+    api.get(`/drugs/summary?${rangeQuery(range, drugs && drugs.length > 0 ? { drugs: drugs.join(",") } : {})}`, opts),
+  travelSummary: (range: QueryRange, opts?: ApiRequestOptions) => api.get<TravelSummaryResponse>(`/travel/summary?${rangeQuery(range)}`, opts),
+  factionOverview: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionOverviewResponse>(`/faction/overview?${rangeQuery(range)}`, opts),
+  factionRankedWars: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionRankedWarsResponse>(`/faction/ranked-wars?${rangeQuery(range)}`, opts),
+  factionMembers: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionMembersResponse>(`/faction/members?${rangeQuery(range)}`, opts),
+  factionChains: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionChainsResponse>(`/faction/chains?${rangeQuery(range)}`, opts),
+  factionOcs: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionOcsResponse>(`/faction/organized-crimes?${rangeQuery(range)}`, opts),
+  factionLedger: (range: QueryRange, opts?: ApiRequestOptions) => api.get<FactionLedgerResponse>(`/faction/ledger?${rangeQuery(range)}`, opts),
+  crimesSummary: (range: QueryRange, opts?: ApiRequestOptions) => api.get<CrimesSummaryResponse>(`/crimes/summary?${rangeQuery(range)}`, opts),
+  crimesTimeline: (range: QueryRange, limit = 50, cursor?: string, opts?: ApiRequestOptions): Promise<CrimesTimelineResponse> => {
     const params = new URLSearchParams({ preset: range.preset, limit: String(limit) });
     if (range.from) params.set("from", String(range.from));
     if (range.to) params.set("to", String(range.to));
     if (cursor) params.set("cursor", cursor);
-    return api.get(`/crimes/timeline?${params.toString()}`);
+    return api.get(`/crimes/timeline?${params.toString()}`, opts);
   },
-  combatSummary: (range: QueryRange) => api.get<CombatSummaryResponse>(`/combat/summary?${rangeQuery(range)}`),
-  combatTimeline: (range: QueryRange, limit = 50, cursor?: string): Promise<CombatTimelineResponse> => {
+  combatSummary: (range: QueryRange, opts?: ApiRequestOptions) => api.get<CombatSummaryResponse>(`/combat/summary?${rangeQuery(range)}`, opts),
+  combatTimeline: (range: QueryRange, limit = 50, cursor?: string, opts?: ApiRequestOptions): Promise<CombatTimelineResponse> => {
     const params = new URLSearchParams({ preset: range.preset, limit: String(limit) });
     if (range.from) params.set("from", String(range.from));
     if (range.to) params.set("to", String(range.to));
     if (cursor) params.set("cursor", cursor);
-    return api.get(`/combat/timeline?${params.toString()}`);
+    return api.get(`/combat/timeline?${params.toString()}`, opts);
   },
-  travelHistory: (range: QueryRange, limit = 50): Promise<Paginated<TravelTripDto>> => api.get(`/travel/history?${rangeQuery(range)}&limit=${limit}`),
-  timeline: (range: QueryRange, opts: { limit?: number; cursor?: string; type?: string } = {}): Promise<Paginated<TimelineEventDto>> => {
+  travelHistory: (range: QueryRange, limit = 50, opts?: ApiRequestOptions): Promise<Paginated<TravelTripDto>> => api.get(`/travel/history?${rangeQuery(range)}&limit=${limit}`, opts),
+  timeline: (range: QueryRange, opts: { limit?: number; cursor?: string; type?: string } = {}, reqOpts?: ApiRequestOptions): Promise<Paginated<TimelineEventDto>> => {
     const params = new URLSearchParams({ preset: range.preset, limit: String(opts.limit ?? 50) });
     if (range.from) params.set("from", String(range.from));
     if (range.to) params.set("to", String(range.to));
     if (opts.cursor) params.set("cursor", opts.cursor);
     if (opts.type) params.set("type", opts.type);
-    return api.get(`/timeline?${params.toString()}`);
+    return api.get(`/timeline?${params.toString()}`, reqOpts);
   },
   syncStatus: () => api.get<{ running: boolean; resources: Array<{ resource: string; status: string; lastAttemptAt: number | null; lastSuccessAt: number | null; nextRunAt: number | null; recordsCollected: number; errorMessage: string | null }> }>("/sync/status"),
   syncHealth: () => api.get<SyncHealthResponse>("/sync/health"),
@@ -265,10 +334,17 @@ export const endpoints = {
 
   // ---- Trading Companion pairing (2.14.3) ----
   companionTokens: () => api.get<{ items: CompanionTokenView[] }>("/companion/tokens"),
-  createCompanionToken: (label?: string, expiresInDays?: number, scopes?: CompanionTokenView["scopes"]) =>
+  /**
+   * AUD-11: `expiresInDays` is tri-state — a number sets the lifetime,
+   * explicit `null` is the never-expires opt-out and MUST be sent, and
+   * `undefined` (omitted) means the server-side default (90 days). The
+   * old truthy check silently turned an explicit opt-out into the
+   * default; test for `!== undefined` instead.
+   */
+  createCompanionToken: (label?: string, expiresInDays?: number | null, scopes?: CompanionTokenView["scopes"]) =>
     api.post<CompanionTokenCreatedView>("/companion/tokens", {
       ...(label ? { label } : {}),
-      ...(expiresInDays ? { expiresInDays } : {}),
+      ...(expiresInDays !== undefined ? { expiresInDays } : {}),
       ...(scopes ? { scopes } : {}),
     }),
   revokeCompanionToken: (id: string) => api.del<{ revoked: boolean }>(`/companion/tokens/${id}`),
@@ -294,8 +370,8 @@ export const endpoints = {
   notificationsVapidPublicKey: () => api.get<{ publicKey: string | null }>("/notifications/vapid-public-key"),
 
   // ---- 2.0 intelligence ----
-  commandCenter: () => api.get<CommandCenterResponse>("/command-center"),
-  goals: (lookbackDays?: 7 | 30 | 90) => api.get<GoalsResponse>(`/goals${lookbackDays ? `?lookbackDays=${lookbackDays}` : ""}`),
+  commandCenter: (opts?: ApiRequestOptions) => api.get<CommandCenterResponse>("/command-center", opts),
+  goals: (lookbackDays?: 7 | 30 | 90, opts?: ApiRequestOptions) => api.get<GoalsResponse>(`/goals${lookbackDays ? `?lookbackDays=${lookbackDays}` : ""}`, opts),
   createGoal: (input: { metric: string; target: number; note?: string | null; targetDate?: number | null }) => api.post<{ goal: Goal }>("/goals", input),
   updateGoal: (id: string, patch: { target?: number; note?: string | null; targetDate?: number | null; status?: "active" | "archived" }) => api.patch<{ goal: Goal }>(`/goals/${id}`, patch),
   deleteGoal: (id: string) => api.del<{ deleted: boolean }>(`/goals/${id}`),
@@ -304,8 +380,8 @@ export const endpoints = {
   // Response DTOs come from @tornscope/shared; all money math is server-side.
   tradingOverview: () => api.get<TradingOverview>("/trading/overview"),
   tradingMarketOverview: () => api.get<MarketOverviewResponse>("/trading/market/overview"),
-  tradingCatalog: (q: string, limit = 20) =>
-    api.get<TradingCatalogItem[]>(`/trading/catalog?q=${encodeURIComponent(q)}&limit=${limit}`),
+  tradingCatalog: (q: string, limit = 20, opts?: ApiRequestOptions) =>
+    api.get<TradingCatalogItem[]>(`/trading/catalog?q=${encodeURIComponent(q)}&limit=${limit}`, opts),
   tradingWatchlist: () => api.get<TradingWatchlistItemView[]>("/trading/watchlist"),
   tradingCreateWatchlist: (input: { itemId: number; note?: string | null; desiredBuyPrice?: number | null; desiredSellPrice?: number | null; minPrice?: number | null; maxPrice?: number | null; active?: boolean }) =>
     api.post<TradingWatchlistItemView>("/trading/watchlist", input),
@@ -374,8 +450,9 @@ export const endpoints = {
   tradingCreateDeal: (input: SavedDealCreateInput) => api.post<SavedDealView>("/trading/deals", input),
   tradingUpdateDeal: (id: string, input: SavedDealUpdateInput) => api.patch<SavedDealView>(`/trading/deals/${id}`, input),
   tradingDeleteDeal: (id: string) => api.del<{ deleted: boolean }>(`/trading/deals/${id}`),
-  insights: () => api.get<InsightsResponse>("/insights"),
-  records: (range: QueryRange) => api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`),
+  insights: (opts?: ApiRequestOptions) => api.get<InsightsResponse>("/insights", opts),
+  records: (range: QueryRange, opts?: ApiRequestOptions) =>
+    api.get<PersonalRecordsResponse>(`/records?${rangeQuery(range)}`, opts),
   systemHealth: () => api.get<SystemHealthResponse>("/system/health"),
 
   // ---- 2.9.0 proactive alerts ----
@@ -438,10 +515,10 @@ function logsQueryParams(range: QueryRange, opts: LogsQuery, extra: Record<strin
 }
 
 export const deepAnalytics = {
-  energySummary: (range: QueryRange) => api.get<EnergySummaryResponse>(`/energy/summary?${rangeQuery(range)}`),
-  logs: (range: QueryRange, opts: LogsQuery, limit = 50, cursor?: string): Promise<LogsResponse> =>
-    api.get(`/logs?${logsQueryParams(range, opts, { limit: String(limit), ...(cursor ? { cursor } : {}) })}`),
-  logsMeta: (range: QueryRange) => api.get<LogsMetaResponse>(`/logs/meta?${rangeQuery(range)}`),
+  energySummary: (range: QueryRange, opts?: ApiRequestOptions) => api.get<EnergySummaryResponse>(`/energy/summary?${rangeQuery(range)}`, opts),
+  logs: (range: QueryRange, opts: LogsQuery, limit = 50, cursor?: string, reqOpts?: ApiRequestOptions): Promise<LogsResponse> =>
+    api.get(`/logs?${logsQueryParams(range, opts, { limit: String(limit), ...(cursor ? { cursor } : {}) })}`, reqOpts),
+  logsMeta: (range: QueryRange, opts?: ApiRequestOptions) => api.get<LogsMetaResponse>(`/logs/meta?${rangeQuery(range)}`, opts),
   /** Direct download through the same-origin /api proxy (session cookie auth). */
   logsExportUrl: (range: QueryRange, opts: LogsQuery, format: "csv" | "json"): string =>
     `/api/logs/export?${logsQueryParams(range, opts, { format })}`,
@@ -451,7 +528,7 @@ export const deepAnalytics = {
 /* ---- 2.3.0 decision intelligence ---- */
 
 export const decisions = {
-  signals: () => api.get<DecisionSignalsResponse>("/decisions"),
+  signals: (opts?: ApiRequestOptions) => api.get<DecisionSignalsResponse>("/decisions", opts),
   prefs: () => api.get<DecisionSignalsResponse["prefs"]>("/decisions/preferences"),
   updatePrefs: (patch: DecisionPrefsUpdate) => api.post<DecisionSignalsResponse["prefs"]>("/decisions/preferences", patch),
 };
@@ -460,8 +537,8 @@ export const decisions = {
 /* ---- 2.4.0 activity & rewards ---- */
 
 export const activities = {
-  casino: (range: QueryRange) => api.get<CasinoSummaryResponse>(`/casino?${rangeQuery(range)}`),
-  rewards: (range: QueryRange) => api.get<RewardsSummaryResponse>(`/rewards?${rangeQuery(range)}`),
-  hunting: (range: QueryRange) => api.get<HuntingSummaryResponse>(`/hunting?${rangeQuery(range)}`),
-  activity: (range: QueryRange) => api.get<ActivitySummaryResponse>(`/activity?${rangeQuery(range)}`),
+  casino: (range: QueryRange, opts?: ApiRequestOptions) => api.get<CasinoSummaryResponse>(`/casino?${rangeQuery(range)}`, opts),
+  rewards: (range: QueryRange, opts?: ApiRequestOptions) => api.get<RewardsSummaryResponse>(`/rewards?${rangeQuery(range)}`, opts),
+  hunting: (range: QueryRange, opts?: ApiRequestOptions) => api.get<HuntingSummaryResponse>(`/hunting?${rangeQuery(range)}`, opts),
+  activity: (range: QueryRange, opts?: ApiRequestOptions) => api.get<ActivitySummaryResponse>(`/activity?${rangeQuery(range)}`, opts),
 };

@@ -316,6 +316,9 @@ export const GoalUpdateInputSchema = z.object({
 
 export const GoalsResponseSchema = z.object({
   goals: z.array(GoalViewSchema),
+  // AUD-43: true when the bounded per-user list cap (500, newest-first by
+  // status/createdAt) truncated the list — silent truncation is never OK.
+  truncated: z.boolean().optional(),
   metrics: z.array(
     z.object({
       id: GoalMetricIdSchema,

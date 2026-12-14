@@ -15,6 +15,13 @@
  *      GitHub Actions workflow must use the same version, so a lockfile can
  *      never be resolved by two different pnpm majors.
  *
+ *   3. DOCS VERSION CLAIMS (AUD-29) — the version claims operators read
+ *      first must name the canonical root version: README's "Current
+ *      production release" line and its `/releases/tag/v…` links,
+ *      docs/README.md's "Latest release notes", and the active
+ *      TORNSCOPE_VERSION pin in .env.example. (Historical release-notes
+ *      files/links elsewhere are evidence, not claims, and stay exempt.)
+ *
  * Usage: node scripts/version-check.mjs [--json]
  * Exits 0 when coherent; 1 with a human-readable problem list otherwise.
  */
@@ -43,7 +50,6 @@ const workspacePaths = [
   "packages/analytics",
   "packages/database",
   "packages/torn-api",
-  "packages/ui",
 ];
 const mismatched = workspacePaths.filter((p) => read(`${p}/package.json`).version !== rootPkg.version);
 if (mismatched.length > 0) {
@@ -78,7 +84,7 @@ if (pnpmPin) {
   const ciPath = join(root, ".github", "workflows", "ci.yml");
   const ci = readFileSync(ciPath, "utf8");
   // Tolerates comment lines between `with:` and the `version:` key.
-  const ciVersion = /pnpm\/action-setup@v\d+[\s\S]*?version:\s*(\S+)/.exec(ci)?.[1];
+  const ciVersion = /pnpm\/action-setup@[^\s#]+[^\n]*[\s\S]*?version:\s*(\S+)/.exec(ci)?.[1];
   if (!ciVersion) {
     problems.push(".github/workflows/ci.yml does not pin a pnpm version for pnpm/action-setup");
   } else if (ciVersion !== pnpmPin) {
@@ -93,6 +99,35 @@ if (pnpmPin) {
   }
   if (problems.length === 0) info.push(`pnpm ${pnpmPin} coherent across package.json, Dockerfiles and CI (lockfile v${lockfileMajor})`);
 }
+
+// ---- 3. Docs version claims -------------------------------------------------
+const readme = readFileSync(join(root, "README.md"), "utf8");
+const prodClaim = /Current production release:\s*\*\*(\d+\.\d+\.\d+)\*\*/.exec(readme)?.[1];
+if (!prodClaim) {
+  problems.push("README.md has no 'Current production release: **x.y.z**' claim for the version check to verify");
+} else if (prodClaim !== rootPkg.version) {
+  problems.push(`README.md production-release claim ${prodClaim} != root version ${rootPkg.version} (AUD-29: stale claim)`);
+}
+for (const tag of readme.matchAll(/\/releases\/tag\/v(\d+\.\d+\.\d+)/g)) {
+  if (tag[1] !== rootPkg.version) {
+    problems.push(`README.md release link v${tag[1]} != root version ${rootPkg.version} (AUD-29: stale claim)`);
+  }
+}
+const docsReadme = readFileSync(join(root, "docs", "README.md"), "utf8");
+const latestNotes = /Latest release notes:\s*\[(\d+\.\d+\.\d+)/.exec(docsReadme)?.[1];
+if (!latestNotes) {
+  problems.push("docs/README.md has no 'Latest release notes: [x.y.z' claim for the version check to verify");
+} else if (latestNotes !== rootPkg.version) {
+  problems.push(`docs/README.md latest-release-notes claim ${latestNotes} != root version ${rootPkg.version} (AUD-29: stale claim)`);
+}
+const envExample = readFileSync(join(root, ".env.example"), "utf8");
+const envPin = /^TORNSCOPE_VERSION=(\S+)/m.exec(envExample)?.[1];
+if (!envPin) {
+  problems.push(".env.example has no active TORNSCOPE_VERSION= pin for the version check to verify");
+} else if (envPin !== "latest" && envPin !== rootPkg.version) {
+  problems.push(`.env.example TORNSCOPE_VERSION=${envPin} != root version ${rootPkg.version} (AUD-29: stale claim)`);
+}
+if (problems.length === 0) info.push(`docs version claims (README, docs/README, .env.example) == ${rootPkg.version}`);
 
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify({ ok: problems.length === 0, version: rootPkg.version, pnpm: pnpmPin, problems, info }, null, 2));

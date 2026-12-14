@@ -64,7 +64,8 @@
       amount,
       note,
     };
-    const problem = txDraftError(draft, { editing });
+    const resolvedOccurredAt = localInputToUnix(occurredAtLocal) ?? (editing && initial ? initial.occurredAt : null);
+    const problem = txDraftError(draft, { editing, occurredAtSec: resolvedOccurredAt });
     if (problem) {
       formError = problem;
       return;
@@ -112,15 +113,19 @@
         <label class="section-label" for="tx-qty">Quantity{#if type === "adjustment"} (±){/if}</label>
         <input id="tx-qty" class="input tnum mt-1 w-full" type="text" inputmode="numeric" placeholder="0" bind:value={quantity} disabled={busy} />
       </div>
+      {#if type !== "withdrawal"}
+        <div>
+          <label class="section-label" for="tx-price">Price each{#if type === "buy" || type === "sell"} (blank = unknown){/if}</label>
+          <input id="tx-price" class="input tnum mt-1 w-full" type="text" inputmode="numeric" placeholder="unknown" bind:value={unitPrice} disabled={busy} />
+        </div>
+      {/if}
+    {/if}
+    {#if type === "buy" || type === "sell" || cashMode}
       <div>
-        <label class="section-label" for="tx-price">Price each{#if type === "buy" || type === "sell"} (blank = unknown){/if}</label>
-        <input id="tx-price" class="input tnum mt-1 w-full" type="text" inputmode="numeric" placeholder="unknown" bind:value={unitPrice} disabled={busy} />
+        <label class="section-label" for="tx-fee">Fee</label>
+        <input id="tx-fee" class="input tnum mt-1 w-full" type="text" inputmode="numeric" placeholder="0" bind:value={fee} disabled={busy} />
       </div>
     {/if}
-    <div>
-      <label class="section-label" for="tx-fee">Fee</label>
-      <input id="tx-fee" class="input tnum mt-1 w-full" type="text" inputmode="numeric" placeholder="0" bind:value={fee} disabled={busy} />
-    </div>
   </div>
 
   <div>
@@ -132,6 +137,18 @@
     <p class="text-xs text-fg-muted">
       Buy fees count toward your cost basis; sell fees reduce what you actually received. Leaving the price blank records an unknown
       cost basis — it is never guessed from the current market price.
+    </p>
+  {/if}
+
+  {#if type === "withdrawal" && item}
+    <p class="text-xs text-fg-muted">
+      Item withdrawals reduce your cost basis proportionally — no price or fee applies, and no profit/loss is recorded.
+    </p>
+  {/if}
+
+  {#if type === "adjustment" || type === "deposit"}
+    <p class="text-xs text-fg-muted">
+      No fee applies to {type === "adjustment" ? "adjustments" : "deposits"}. A priced {type === "adjustment" ? "adjustment" : "deposit"} moves cost basis by quantity × price each.
     </p>
   {/if}
 

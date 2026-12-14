@@ -416,3 +416,45 @@ migration is purely additive). No backfill; existing users are
 unaffected until they create a token. Rollback is application-only
 (drop the table) while no tokens exist; afterwards roll forward.
 Details: `docs/TRADING-COMPANION.md` §3.
+
+## 2.16.0 migration delta (AUD-12/26/39 — WS8)
+
+One additive migration: `20261215120000_db_check_constraints` (41st).
+Adds 17 `CHECK` constraints and nothing else — no column, table or
+index is created, altered or removed; no row is rewritten. The checks
+pin the inventoried writer vocabularies to the database: `User.role`,
+`SyncState`/`SyncCategoryState`/`SyncRun` statuses (+ positive
+`frequencySeconds`), `SavedDeal` status/channel and `feeBps` 0–10000,
+`NotificationEvent`/`NotificationDelivery` statuses, `Goal.status`,
+trading type/source/quantity-source/direction vocabularies, and
+alert-delivery statuses. Deliberately NOT constrained: any quantity
+bound (signed adjustment quantity / zero-quantity cash movements are
+design, C-06), `NotificationEvent.expiresAt` ordering (a hard deadline
+may already have elapsed at creation), `CompanionToken` expiry ordering
+(backdating `expiresAt` is a legitimate elapsed-token path; proven
+unsafe against the full live suite), and Torn-provided open
+vocabularies. Rehearsed live on PostgreSQL 16 against an empty database
+and a demo-seeded database loaded with boundary rows for every allowed
+value; before a production deploy, run the per-constraint violation
+count queries from the migration header on a production copy (all must
+be 0). Drift guard: `migration-safety.test.ts` also pins the SQL-only
+partial unique index `TornAccount_tornId_real_key`
+(`WHERE "isDemo" = false`, migration
+`20260907090000_torn_identity_uniqueness`) in the migration SQL, the
+schema anchor comments, and live `pg_indexes`/`pg_constraint` when
+`TEST_DATABASE_URL` is set (AUD-12). For large installs, pre-build the
+`NotificationEvent(userId, status, detectedAt)` index out-of-band with
+`scripts/concurrent-index-notification-event.ts` BEFORE
+`prisma migrate deploy` so the lifecycle migration's index step no-ops
+instead of locking writers (AUD-39); do not add concurrent builds to
+migrations (Prisma runs them in a transaction).
+
+**Lock window (review F6):** the 17 validating `ADD CONSTRAINT … CHECK`
+statements in migration 41 each scan their table under a
+`SHARE ROW EXCLUSIVE` lock (sequential, inside Prisma's migration
+transaction), so writers to those tables block for the scan duration.
+On production-scale tables (`SyncRun`, `NotificationEvent`) this is a
+brief low-traffic window, not an instantaneous metadata-only change —
+schedule the deploy accordingly (the deploy gate already stops writers
+via the migrate-first boot order) and rehearse on a production copy with
+production-like row counts before scheduling.
