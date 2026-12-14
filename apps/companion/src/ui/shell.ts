@@ -142,6 +142,8 @@ export class CompanionShell {
   private readonly statusDot: HTMLElement;
   private readonly toggle: HTMLElement;
   private collapsed = false;
+  private destroyed = false;
+  private hostObserver: MutationObserver | null = null;
   private callbacks: ShellCallbacks | null = null;
   private navHandler: ((moduleId: string) => void) | null = null;
   private navModules: ModuleNavItem[] = [];
@@ -181,12 +183,16 @@ export class CompanionShell {
       } else {
         this.callbacks?.onOpenSettings();
       }
+      // Do not leave the gear focused: a later Space/Enter (page scroll,
+      // form interaction) would re-activate it and toggle settings shut.
+      gear.blur();
     });
     this.toggle = el("button", "ts-btn", "–");
     this.toggle.title = "Collapse panel";
     this.toggle.addEventListener("click", (e) => {
       e.stopPropagation();
       this.setCollapsed(!this.collapsed, true);
+      this.toggle.blur();
     });
     head.append(title, this.statusDot, spacer, gear, this.toggle);
     head.addEventListener("click", () => this.setCollapsed(!this.collapsed, true));
@@ -211,6 +217,18 @@ export class CompanionShell {
     shadow.append(style, this.root);
     document.documentElement.appendChild(host);
     this.host = host;
+    // Host survival: host pages (Torn SPA sections) periodically replace
+    // large DOM subtrees; if such a replacement detaches our host node,
+    // re-attach the SAME node so panel/settings state and any typed form
+    // input survive intact instead of the whole panel vanishing mid-use.
+    if (typeof MutationObserver !== "undefined") {
+      this.hostObserver = new MutationObserver(() => {
+        if (!this.destroyed && !this.host.isConnected) {
+          document.documentElement.appendChild(this.host);
+        }
+      });
+      this.hostObserver.observe(document.documentElement, { childList: true });
+    }
   }
 
   setCallbacks(cb: ShellCallbacks): void {
@@ -314,6 +332,12 @@ export class CompanionShell {
   }
 
   showSettings(current: CompanionSettings): void {
+    // Already open (e.g. GM menu re-invoked): keep the live form and any
+    // typed-but-unsaved input instead of rebuilding it from saved values.
+    if (this.settingsOpen) {
+      this.setCollapsed(false);
+      return;
+    }
     const b = this.settingsBody;
     b.textContent = "";
     this.settingsOpen = true;
@@ -455,6 +479,9 @@ export class CompanionShell {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.hostObserver?.disconnect();
+    this.hostObserver = null;
     this.host.remove();
   }
 }
