@@ -44,7 +44,12 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
     });
 
     const data: SyncJobData = { userId: "u-integration", resource: "profile" };
-    const job = await queue.add(SYNC_JOB_NAME, data, buildSyncJobOptions(`failed-integration-${Date.now()}`));
+    // Factory defaults (attempts:2) but a test-scale backoff — the final
+    // failure must land inside the assertion window, not after 60s.
+    const job = await queue.add(SYNC_JOB_NAME, data, {
+      ...buildSyncJobOptions(`failed-integration-${Date.now()}`),
+      backoff: { type: "fixed", delay: 500 },
+    });
 
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
