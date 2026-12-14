@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { Queue } from "bullmq";
-import { SYNC_JOB_NAME, SYNC_QUEUE, createSyncQueueOptions, buildSyncJobOptions, type SyncJobData } from "@tornscope/shared";
-import { createSyncWorker } from "../src/queues.js";
+import { Queue, Worker } from "bullmq";
+import { SYNC_JOB_NAME, createSyncQueueOptions, buildSyncJobOptions, type SyncJobData } from "@tornscope/shared";
 import { createFailedJobHandler, type FailedJobsSnapshot } from "../src/failed-jobs.js";
 
 /**
@@ -26,8 +25,12 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
       persisted.push({ ...snap });
     },
   });
+  // Dedicated queue name: the production tornscope-sync queue is shared
+  // with sync-operational's retry enqueue in full-suite parallel runs —
+  // a worker there would consume (and fail-count) other suites' jobs.
+  const TEST_QUEUE = "tornscope-sync-failed-integration";
   let queue: Queue | undefined;
-  let worker: ReturnType<typeof createSyncWorker> | undefined;
+  let worker: Worker | undefined;
 
   afterAll(async () => {
     await worker?.close().catch(() => undefined);
@@ -35,10 +38,10 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
   });
 
   it("an always-throwing processor ends as exactly one counted final failure", async () => {
-    queue = new Queue(SYNC_QUEUE, createSyncQueueOptions({ url: redisUrl }));
-    worker = createSyncWorker(redisUrl, async () => {
+    queue = new Queue(TEST_QUEUE, createSyncQueueOptions({ url: redisUrl }));
+    worker = new Worker(TEST_QUEUE, async () => {
       throw new Error("integration boom");
-    });
+    }, { connection: { url: redisUrl } });
     worker.on("failed", (job, err) => {
       if (job) void handler(job as never, err);
     });
