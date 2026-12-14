@@ -8,7 +8,8 @@
 #   - container names       tornscope-dev-*-1
 #   - postgres data         /mnt/user/appdata/tornscope-dev/postgres
 #   - database name         tornscope_dev
-#   - redis                 own container, internal only, no persistence
+#   - redis                 own container, internal only, AOF-persistent
+#                           (/mnt/user/appdata/tornscope-dev/redis)
 #   - host ports            web 5273, api 127.0.0.1:3101 (prod: 5173 / 3100)
 #   - secrets               dev-only values in .env.dev (never the prod .env)
 #
@@ -49,7 +50,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # AUD-07 (M-3): AOF-everysec on a bind-mounted data dir (parity with prod).
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - /mnt/user/appdata/tornscope-dev/redis:/data
     labels:
       - "net.unraid.docker.icon=https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/redis.png"
     healthcheck:
@@ -68,6 +72,14 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tornscope_dev}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tornscope_dev}?schema=public
     command: ["npx", "prisma", "migrate", "deploy"]
+    # AUD-42 (F-5): migrator hardening parity (non-root from Dockerfile stage).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     depends_on:
       postgres:
         condition: service_healthy
@@ -157,6 +169,17 @@ services:
       ALERT_DELIVERY_MAX_RETRIES: ${ALERT_DELIVERY_MAX_RETRIES:-5}
     labels:
       - "net.unraid.docker.icon=https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/docker.png"
+    # AUD-28 (M-4): heartbeat-freshness healthcheck (see docker-compose.yml).
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'const Redis=require("ioredis");const r=new Redis(process.env.REDIS_URL||"redis://redis:6379",{lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:3000});(async()=>{try{await r.connect();const v=await r.get("tornscope:worker:heartbeat");const at=(()=>{if(v===null)return NaN;try{const j=JSON.parse(v);return j!==null&&typeof j==="object"&&Number.isFinite(j.at)?j.at:Number(v);}catch{return Number(v);}})();const age=Number.isFinite(at)?Date.now()-at:Infinity;process.exit(Number.isFinite(age)&&age<180000?0:1);}catch{process.exit(1);}finally{r.disconnect();}})();'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully

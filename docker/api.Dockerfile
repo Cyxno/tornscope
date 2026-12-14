@@ -33,8 +33,14 @@ RUN pnpm --filter @tornscope/database generate \
 
 FROM base AS migrator
 ENV NODE_ENV=production
+# AUD-42 (F-5): the migrator no longer runs as root. HOME/cache point at /tmp
+# (compose mounts tmpfs there and keeps the rootfs read-only) so npx/prisma
+# cache writes never need a writable home directory.
+ENV HOME=/tmp XDG_CACHE_HOME=/tmp/.cache
+RUN addgroup -S tornscope && adduser -S tornscope -G tornscope
 WORKDIR /app
-COPY --from=build /app ./
+COPY --from=build --chown=tornscope:tornscope /app ./
+USER tornscope
 WORKDIR /app/packages/database
 CMD ["npx", "prisma", "migrate", "deploy"]
 

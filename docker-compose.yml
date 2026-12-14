@@ -4,8 +4,20 @@
 # Node/pnpm toolchain. PostgreSQL and Redis intentionally stay official
 # upstream images — TornScope does not publish its own.
 #
-#   Version pinning (recommended): TORNSCOPE_VERSION=2.14.2 in .env
+#   Version pinning (recommended): TORNSCOPE_VERSION=2.15.2 in .env
 #   `latest` tracks the current stable release.
+#
+#   Digest pinning (AUD-27, recommended for production): a tag alone can be
+#   re-pointed, a digest cannot. The publish workflow records each image's
+#   index digest in its run summary ("tornscope-api X.Y.Z -> ghcr.io/...@sha256:…").
+#   To pin what ACTUALLY runs, copy those digests into a small override file
+#   passed alongside this one (`docker compose -f docker-compose.yml -f override.yml up -d`):
+#       services:
+#         api:    { image: ghcr.io/cyxno/tornscope-api@sha256:<digest> }
+#         worker: { image: ghcr.io/cyxno/tornscope-worker@sha256:<digest> }
+#         web:    { image: ghcr.io/cyxno/tornscope-web@sha256:<digest> }
+#   Alternatively set TORNSCOPE_REGISTRY to your own mirror namespace and pin
+#   there. Never rely on a floating tag alone for a production rollback target.
 #
 # Build TornScope from SOURCE instead (developers / contributors):
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -44,7 +56,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # AUD-07 (M-3): AOF-everysec persistence on a named volume — a Redis
+    # restart must not lose queued/delayed/repeat BullMQ jobs. RDB snapshots
+    # stay off (`--save ""`): the append-only file is the durability mechanism.
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -59,6 +76,15 @@ services:
     image: ${TORNSCOPE_REGISTRY:-ghcr.io/cyxno}/tornscope-api:${TORNSCOPE_VERSION:-latest}
     working_dir: /app/packages/database
     entrypoint: ["npx", "prisma", "migrate", "deploy"]
+    # AUD-42 (F-5): same hardening as the long-running services (the image
+    # already runs as the non-root tornscope user via its runtime stage).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tornscope}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-tornscope}?schema=public
     depends_on:
@@ -139,6 +165,20 @@ services:
       ALERTS_ENABLED: ${ALERTS_ENABLED:-true}
       DISCORD_WEBHOOK_TIMEOUT_MS: ${DISCORD_WEBHOOK_TIMEOUT_MS:-8000}
       ALERT_DELIVERY_MAX_RETRIES: ${ALERT_DELIVERY_MAX_RETRIES:-5}
+    # AUD-28 (M-4): health = worker heartbeat freshness in Redis (the key the
+    # scheduler tick touches every 60s, TTL 180s — same bound the API's
+    # readiness probe uses). A wedged worker whose heartbeat ages out reads
+    # unhealthy instead of silently stalling.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'const Redis=require("ioredis");const r=new Redis(process.env.REDIS_URL||"redis://redis:6379",{lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:3000});(async()=>{try{await r.connect();const v=await r.get("tornscope:worker:heartbeat");const at=(()=>{if(v===null)return NaN;try{const j=JSON.parse(v);return j!==null&&typeof j==="object"&&Number.isFinite(j.at)?j.at:Number(v);}catch{return Number(v);}})();const age=Number.isFinite(at)?Date.now()-at:Infinity;process.exit(Number.isFinite(age)&&age<180000?0:1);}catch{process.exit(1);}finally{r.disconnect();}})();'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -175,8 +215,16 @@ services:
       # Host port overridable so a smoke run can coexist with a real
       # deployment on the same host (never touches other compose projects).
       - "127.0.0.1:${WEB_HOST_PORT:-5173}:5173"
+    # AUD-28 (M-4): web liveness over HTTP (same probe as dev/unraid variants).
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5173/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       - api
 
 volumes:
   postgres-data:
+  redis-data:

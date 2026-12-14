@@ -2,6 +2,15 @@
 # Runs on main pushes: when the root package version has a matching vX.Y.Z
 # tag and RELEASE-NOTES-X.Y.Z.md, it publishes the Release if it is missing.
 # Uses the built-in GITHUB_TOKEN (contents: write); never re-points a tag.
+#
+# AUD-58 race fix: the push trigger fires on EVERY main push, but the vX.Y.Z
+# tag is usually pushed only after the version-bump commit lands — so the
+# old script failed (red run) on the push, and a manual workflow_dispatch
+# seconds later succeeded once the tag existed. Now a missing tag on a push
+# event is a graceful notice+no-op (the normal state between releases);
+# only an explicit dispatch with a missing tag/notes fails loudly. A tag
+# that EXISTS but whose notes/release step fails still fails the run.
+# Publication itself is idempotent: an existing Release is left untouched.
 name: Publish GitHub Release
 
 on:
@@ -22,20 +31,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Publish release if missing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
           tag="v${version}"
           notes="docs/RELEASE-NOTES-${version}.md"
+          # AUD-58: tag-missing is the normal between-releases state on push
+          # events (the tag lands after the version-bump push) — notice and
+          # exit 0 instead of a spurious red run. An explicit dispatch with
+          # a missing tag is an operator error and still fails.
+          if ! git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            if [[ "${EVENT_NAME}" == "push" ]]; then
+              echo "::notice::No ${tag} tag yet on this push — nothing to publish (dispatch manually after tagging, or push the tag)."
+              exit 0
+            fi
+            echo "Missing ${tag}"
+            exit 1
+          fi
           test -f "$notes" || { echo "Missing $notes"; exit 1; }
-          git rev-parse -q --verify "refs/tags/${tag}" >/dev/null || { echo "Missing ${tag}"; exit 1; }
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release ${tag} already published — no change."
             exit 0

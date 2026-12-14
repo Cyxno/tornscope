@@ -36,7 +36,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # AUD-07 (M-3): AOF-everysec persistence on the direct-pool bind path
+    # (same storage discipline as postgres above) — restarts must not lose
+    # queued/delayed/repeat BullMQ jobs.
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - /mnt/cache/appdata/tornscope/redis:/data
     labels:
       - "net.unraid.docker.icon=https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/redis.png"
     healthcheck:
@@ -55,6 +60,15 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tornscope}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tornscope}?schema=public
     command: ["npx", "prisma", "migrate", "deploy"]
+    # AUD-42 (F-5): migrator hardening parity with the long-running services
+    # (non-root USER comes from the Dockerfile migrator stage).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     depends_on:
       postgres:
         condition: service_healthy
@@ -153,6 +167,17 @@ services:
       ALERT_DELIVERY_MAX_RETRIES: ${ALERT_DELIVERY_MAX_RETRIES:-5}
     labels:
       - "net.unraid.docker.icon=https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/docker.png"
+    # AUD-28 (M-4): heartbeat-freshness healthcheck (see docker-compose.yml).
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'const Redis=require("ioredis");const r=new Redis(process.env.REDIS_URL||"redis://redis:6379",{lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:3000});(async()=>{try{await r.connect();const v=await r.get("tornscope:worker:heartbeat");const at=(()=>{if(v===null)return NaN;try{const j=JSON.parse(v);return j!==null&&typeof j==="object"&&Number.isFinite(j.at)?j.at:Number(v);}catch{return Number(v);}})();const age=Number.isFinite(at)?Date.now()-at:Infinity;process.exit(Number.isFinite(age)&&age<180000?0:1);}catch{process.exit(1);}finally{r.disconnect();}})();'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
