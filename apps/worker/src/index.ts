@@ -8,7 +8,7 @@ import { runResourceSync } from "./sync/runner.js";
 import { PROCESSOR_DEADLINE_GRACE_MS, SYNC_JOB_DEADLINE_MS, SyncDeadlineError, createPhaseTracker, withDeadline } from "./sync/deadline.js";
 import { HEARTBEAT_TTL_SECONDS, WORKER_HEARTBEAT_KEY, runSchedulerTick } from "./scheduler-tick.js";
 import { createFailedJobHandler } from "./failed-jobs.js";
-import { FAILED_JOBS_KEY } from "@tornscope/shared";
+import { FAILED_JOBS_KEY, parseFailedJobsSnapshot } from "@tornscope/shared";
 import { env, logger } from "./env.js";
 import { queueRedis } from "./redis.js";
 import {
@@ -63,6 +63,13 @@ async function main(): Promise<void> {
       await redis.set(FAILED_JOBS_KEY, JSON.stringify(snapshot), "EX", FAILED_JOBS_SNAPSHOT_TTL_SECONDS);
     },
   });
+  // Review F7: resume the cumulative count from the persisted snapshot so
+  // a worker restart does not reset the operator-visible DLQ counter.
+  try {
+    onJobFailed.hydrate(parseFailedJobsSnapshot(await redis.get(FAILED_JOBS_KEY)));
+  } catch {
+    // Best-effort boot hydration; the counter still works from zero.
+  }
 
   const syncWorker = createSyncWorker(env.redisUrl, async (job) => {
     const data = job.data as SyncJobData;
@@ -82,6 +89,21 @@ async function main(): Promise<void> {
       // its single retry; other failures are not retried (API budget).
       logger.warn({ userId: data.userId, resource: data.resource, error: outcome.error, stage: "job_failed" }, "sync job failed");
       if (outcome.deadlineExceeded) throw new SyncDeadlineError("runResourceSync", SYNC_JOB_DEADLINE_MS);
+      // Review F2 (AUD-05): handled failures COMPLETE in BullMQ (no retry
+      // by design — outcome already recorded in sync_state/sync_run), so
+      // the `failed` listener alone would never count the normal failure
+      // class. Record it directly as a final failure WITHOUT throwing:
+      // retry semantics stay exactly as designed above.
+      void onJobFailed(
+        {
+          id: job.id,
+          queueName: "tornscope-sync",
+          attemptsMade: job.opts.attempts ?? 1,
+          opts: job.opts,
+          data: { userId: data.userId, resource: data.resource },
+        },
+        new Error(outcome.error ?? "sync job failed (handled)")
+      );
     }
     return outcome;
   });

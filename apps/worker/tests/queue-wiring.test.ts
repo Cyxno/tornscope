@@ -123,4 +123,52 @@ describe("failed-job handling (AUD-05)", () => {
     });
     await expect(handler(job({ attemptsMade: 1 }), new Error("boom"))).resolves.toMatchObject({ count: 1 });
   });
+
+  it("review F7: hydrate resumes cumulatively and never lowers the count", async () => {
+    const handler = createFailedJobHandler({ persist: async () => undefined, now: () => 1_700_000_000_000 });
+    handler.hydrate({ count: 7, lastFailedAt: 1_700_000_000, lastError: "earlier" });
+    expect(handler.snapshot().count).toBe(7);
+    handler.hydrate({ count: 3, lastFailedAt: 1_699_000_000, lastError: "stale" });
+    expect(handler.snapshot().count).toBe(7);
+    const after = await handler(job({ attemptsMade: 1 }), new Error("boom"));
+    expect(after.count).toBe(8);
+  });
+
+  it("review F7: persists are serialized — a slow first persist cannot be overwritten by a stale snapshot", async () => {
+    const persisted: FailedJobsSnapshot[] = [];
+    let calls = 0;
+    const handler = createFailedJobHandler({
+      persist: async (snap) => {
+        calls += 1;
+        const mine = calls;
+        await new Promise((r) => setTimeout(r, mine === 1 ? 30 : 1));
+        persisted.push({ ...snap });
+      },
+      now: () => 1_700_000_000_000,
+    });
+    await Promise.all([
+      handler(job({ attemptsMade: 1 }), new Error("first")),
+      handler(job({ attemptsMade: 1 }), new Error("second")),
+    ]);
+    expect(persisted.map((p) => p.count)).toEqual([1, 2]);
+  });
+
+  it("review F2: handled-failure shape (attemptsMade == attempts) counts as final without a BullMQ failed event", async () => {
+    // The processor records handled failures by calling the handler with a
+    // synthetic job whose attemptsMade equals the configured attempts —
+    // exactly what production index.ts now does for !ok outcomes.
+    const persisted: FailedJobsSnapshot[] = [];
+    const handler = createFailedJobHandler({
+      persist: async (snap) => {
+        persisted.push({ ...snap });
+      },
+      now: () => 1_700_000_000_000,
+    });
+    const handled = await handler(
+      { id: "sync.u1.money.9", queueName: "tornscope-sync", attemptsMade: 2, opts: { attempts: 2 }, data: { userId: "u1", resource: "money_logs" } },
+      new Error("torn api exploded")
+    );
+    expect(handled.count).toBe(1);
+    expect(persisted).toHaveLength(1);
+  });
 });

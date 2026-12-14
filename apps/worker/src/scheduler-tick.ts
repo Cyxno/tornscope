@@ -53,7 +53,16 @@ export function buildHeartbeatPayload(atMs: number, durationMs: number): string 
 
 export interface SchedulerTickResult {
   durationMs: number;
+  /** Review F5: true when this call was skipped because a previous tick
+   *  is still running (deadline-zombie overlap guard). */
+  skipped?: boolean;
 }
+
+/** In-process tick mutex (review F5): withDeadline is wait-only, so a
+ *  wedged tick's steps can keep running after the deadline throws. Without
+ *  this guard the next 60s repeat tick would start a parallel tick chain
+ *  on top of the zombie. One worker process ⇒ one module flag suffices. */
+let tickInFlight = false;
 
 /**
  * Run one scheduler tick under a hard deadline. On success ONLY: measure
@@ -64,6 +73,12 @@ export async function runSchedulerTick(
   deps: SchedulerTickDeps,
   opts: { deadlineMs?: number; now?: () => number } = {}
 ): Promise<SchedulerTickResult> {
+  if (tickInFlight) {
+    logger.warn({ stage: "scheduler_tick_skipped_overlap" }, "scheduler tick skipped: previous tick still running (deadline zombie guard)");
+    return { durationMs: 0, skipped: true };
+  }
+  tickInFlight = true;
+  try {
   const now = opts.now ?? Date.now;
   const deadlineMs = opts.deadlineMs ?? SCHEDULER_TICK_DEADLINE_MS;
   const tracker = createPhaseTracker("scheduler_tick:start");
@@ -89,4 +104,7 @@ export async function runSchedulerTick(
   logger.debug({ durationMs, deadlineMs }, "scheduler tick completed");
   await deps.writeHeartbeat(buildHeartbeatPayload(now(), durationMs));
   return { durationMs };
+  } finally {
+    tickInFlight = false;
+  }
 }

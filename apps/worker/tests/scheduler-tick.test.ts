@@ -80,6 +80,25 @@ describe("scheduler tick (AUD-06)", () => {
     expect(healthy.heartbeats).toHaveLength(1);
   });
 
+  it("overlap guard (review F5): a second tick while one is in flight is skipped, not parallel-run", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { deps, heartbeats } = makeDeps({
+      enqueueDueSyncs: async () => {
+        await gate;
+      },
+    });
+    const first = runSchedulerTick(deps, { deadlineMs: 5_000 });
+    const second = await runSchedulerTick(deps, { deadlineMs: 5_000 });
+    expect(second.skipped).toBe(true);
+    release!();
+    const firstResult = await first;
+    expect(firstResult.skipped).toBeUndefined();
+    expect(heartbeats).toHaveLength(1);
+  });
+
   it("a throwing step fails the tick WITHOUT writing a heartbeat", async () => {
     const { deps, heartbeats } = makeDeps({
       runMaintenance: async () => {

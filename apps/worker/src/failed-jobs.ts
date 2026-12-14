@@ -47,11 +47,19 @@ export interface FailedJobHandlerDeps {
 export interface FailedJobHandler {
   (job: FailedJobLike, err: unknown): Promise<FailedJobsSnapshot>;
   snapshot(): FailedJobsSnapshot;
+  /** Adopt a previously persisted snapshot at boot (review F7: without
+   *  this the counter resets to 0 on every restart and the first new
+   *  failure overwrites the historical count with 1). Monotonic: never
+   *  lowers the current count. */
+  hydrate(snapshot: FailedJobsSnapshot): void;
 }
 
 export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHandler {
   const now = deps.now ?? Date.now;
   let current: FailedJobsSnapshot = { ...EMPTY_FAILED_JOBS_SNAPSHOT };
+  // Review F7: serialize persists so rapidly successive failures cannot
+  // complete out of order and let an older snapshot win in Redis.
+  let persistChain: Promise<void> = Promise.resolve();
 
   const handler = (async (job: FailedJobLike, err: unknown): Promise<FailedJobsSnapshot> => {
     const message = err instanceof Error ? err.message : String(err ?? "unknown error");
@@ -85,16 +93,21 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
       },
       "job failed permanently (attempts exhausted); retained in BullMQ failed set for replay"
     );
-    try {
-      await deps.persist({ ...current });
-    } catch (persistErr) {
-      // The counter is best-effort telemetry: a Redis hiccup must never
-      // break the worker's event path (BullMQ would log this as unhandled).
-      logger.warn({ err: persistErr instanceof Error ? persistErr.message : String(persistErr) }, "failed-jobs snapshot persist failed");
-    }
+    const snapshotToPersist = { ...current };
+    persistChain = persistChain
+      .then(() => deps.persist(snapshotToPersist))
+      .catch((persistErr) => {
+        // The counter is best-effort telemetry: a Redis hiccup must never
+        // break the worker's event path (BullMQ would log this as unhandled).
+        logger.warn({ err: persistErr instanceof Error ? persistErr.message : String(persistErr) }, "failed-jobs snapshot persist failed");
+      });
+    await persistChain;
     return current;
   }) as FailedJobHandler;
 
   handler.snapshot = (): FailedJobsSnapshot => ({ ...current });
+  handler.hydrate = (snapshot: FailedJobsSnapshot): void => {
+    if (snapshot.count > current.count) current = { ...snapshot };
+  };
   return handler;
 }
