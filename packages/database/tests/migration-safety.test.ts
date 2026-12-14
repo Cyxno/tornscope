@@ -131,6 +131,103 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).toMatch(/diagnostic/i);
   });
 
+  /* ---------------------------------------------------------------------- */
+  /* AUD-12 (D-3): partial unique index drift guard. The one-real-Torn-     */
+  /* identity invariant lives ONLY as SQL (WHERE "isDemo" = false);         */
+  /* schema.prisma can only model the plain lookup index. A future         */
+  /* `prisma migrate dev` regeneration must never silently drop the        */
+  /* partial unique index — these asserts pin the migration SQL, the       */
+  /* schema anchor comment, and (live, below) the deployed index.          */
+  /* ---------------------------------------------------------------------- */
+  it("AUD-12: torn-identity partial unique index is pinned in migration SQL + schema anchor", () => {
+    const sql = migrationSql("20260907090000_torn_identity_uniqueness").replace(/\s+/g, " ");
+    expect(sql).toMatch(
+      /CREATE UNIQUE INDEX "TornAccount_tornId_real_key" ON "TornAccount"\("tornId"\) WHERE "isDemo" = false/
+    );
+    const schema = readFileSync(fileURLToPath(new URL("../prisma/schema.prisma", import.meta.url)), "utf8");
+    // The plain lookup index stays (it is not the invariant)…
+    expect(schema).toMatch(/@@index\(\[tornId\]\)/);
+    // …and the drift anchor names the SQL-only index + its predicate.
+    expect(schema).toContain("TornAccount_tornId_real_key");
+    expect(schema).toContain('WHERE "isDemo" = false');
+    expect(schema).toContain("20260907090000_torn_identity_uniqueness");
+    // The AUD-26 CHECK migration is anchored the same way.
+    expect(schema).toContain("20261215120000_db_check_constraints");
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* AUD-26 (D-1/D-2): CHECK-constraint inventory. Static half — every      */
+  /* constraint must exist with its exact vocabulary, the migration must   */
+  /* stay expand-only (generic guard above), and the deliberate exclusions */
+  /* (notably: NO quantity bound, C-06) must stay excluded. Live half      */
+  /* below asserts pg_constraint + reject/accept behaviour.                */
+  /* ---------------------------------------------------------------------- */
+  const EXPECTED_CHECKS: Array<[string, RegExp]> = [
+    ["User_role_valid", /"role" IN \('owner', 'user'\)/],
+    ["SyncState_status_valid", /"status" IN \('idle', 'running', 'failed', 'capability_denied', 'success'\)/],
+    ["SyncState_frequencySeconds_positive", /"frequencySeconds" > 0/],
+    ["SyncCategoryState_status_valid", /"status" IN \('active', 'access_denied', 'source_exhausted', 'failed'\)/],
+    ["SyncRun_status_valid", /"status" IN \('success', 'failed', 'skipped', 'recovered'\)/],
+    ["SavedDeal_status_valid", /"status" IN \('watching', 'interested', 'purchased', 'sold', 'rejected'\)/],
+    ["SavedDeal_channel_valid", /"channel" IN \('item_market', 'item_market_anonymous', 'bazaar', 'direct_trade'\)/],
+    ["SavedDeal_feeBps_range", /"feeBps" >= 0 AND "feeBps" <= 10000/],
+    ["NotificationEvent_status_valid", /"status" IN \('pending', 'deferred', 'delivered', 'failed', 'suppressed', 'expired'\)/],
+    ["NotificationDelivery_status_valid", /"status" IN \('pending', 'deferred', 'sent', 'failed', 'invalid_subscription', 'suppressed'\)/],
+    ["Goal_status_valid", /"status" IN \('active', 'achieved', 'archived'\)/],
+    ["TradingTransaction_type_valid", /"type" IN \('buy', 'sell', 'adjustment', 'deposit', 'withdrawal'\)/],
+    ["TradingTransaction_source_valid", /"source" IN \('manual', 'imported', 'system'\)/],
+    ["TradingPosition_quantitySource_valid", /"quantitySource" IN \('manual', 'imported', 'mixed'\)/],
+    ["TradingPriceTarget_direction_valid", /"direction" IN \('below', 'above'\)/],
+    ["AlertDelivery_status_valid", /"status" IN \('pending', 'sent', 'failed', 'suppressed', 'deferred'\)/],
+    ["AlertChannelDelivery_status_valid", /"status" IN \('pending', 'sent', 'failed', 'suppressed'\)/],
+    // CompanionToken expiry cross-field is deliberately NOT pinned: live
+    // full-suite rehearsal proved backdating expiresAt (elapsed-token
+    // simulation/update path) is legitimate — see the migration header.
+  ];
+
+  it("AUD-26: check-constraint migration pins the full inventoried vocabulary set", () => {
+    const name = "20261215120000_db_check_constraints";
+    expect(all).toContain(name);
+    const sql = migrationSql(name).replace(/\s+/g, " ");
+    expect(sql.match(/ADD CONSTRAINT/g) ?? []).toHaveLength(EXPECTED_CHECKS.length);
+    for (const [constraint, expr] of EXPECTED_CHECKS) {
+      expect(sql, `${constraint} must be added by ${name}`).toContain(`ADD CONSTRAINT "${constraint}" CHECK (${expr.source.replaceAll("\\(", "(").replaceAll("\\)", ")")}`);
+    }
+    // C-06 guard: signed/zero quantity is deliberate design — no CHECK may
+    // bound the quantity column itself (the quantitySource vocabulary
+    // check above is about provenance labels, not amounts).
+    const checksOnly = [...sql.matchAll(/CHECK \(([^)]*)\)/g)].map((m) => m[1] ?? "");
+    for (const expr of checksOnly) {
+      expect(expr, `quantity must stay unbounded, got CHECK (${expr})`).not.toMatch(/"quantity"\s*(>|>=|<|<=)/);
+    }
+    // The documented exclusions stay documented.
+    expect(sql).toContain("C-06");
+    expect(sql).toContain("NO qty");
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
+  /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */
+  /* out-of-band operator script owns that path with its deploy note.      */
+  /* ---------------------------------------------------------------------- */
+  it("AUD-39: concurrent-index script exists with deploy note; no migration builds concurrently", () => {
+    for (const name of all) {
+      expect(migrationSql(name), `${name} must not use CREATE INDEX CONCURRENTLY (illegal inside Prisma's migration transaction)`).not.toMatch(
+        /CREATE\s+INDEX\s+CONCURRENTLY/i
+      );
+    }
+    const script = readFileSync(
+      fileURLToPath(new URL("../../../scripts/concurrent-index-notification-event.ts", import.meta.url)),
+      "utf8"
+    );
+    expect(script).toContain("CREATE INDEX CONCURRENTLY IF NOT EXISTS");
+    expect(script).toContain('"NotificationEvent_userId_status_detectedAt_idx"');
+    expect(script).toContain("20261207120000_notification_event_lifecycle");
+    expect(script).toContain("BEFORE `prisma migrate deploy`");
+    expect(script).toContain("--dry-run");
+    expect(script).toContain("DROP INDEX CONCURRENTLY");
+  });
+
   describe("startup schema compatibility guard (B4/F4)", () => {
     const dbUrl = process.env.TEST_DATABASE_URL ?? "";
     const suite = dbUrl ? describe : describe.skip;
@@ -169,6 +266,137 @@ describe("migration upgrade safety (roadmap #5)", () => {
       it("prisma validate accepts the resulting schema", () => {
         const out = prisma(["validate"]);
         expect(out).toMatch(/valid/i);
+      });
+    });
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* AUD-12/AUD-26 live half (TEST_DATABASE_URL): the deployed objects     */
+  /* must match the pinned SQL, and the invariants must actually reject    */
+  /* junk while accepting every boundary-legal value (incl. C-06 signed    */
+  /* quantity). Throwaway rows are cascade-deleted in `finally`.           */
+  /* ---------------------------------------------------------------------- */
+  describe("live DB invariants (AUD-12 partial index + AUD-26 CHECKs)", () => {
+    const dbUrl = process.env.TEST_DATABASE_URL ?? "";
+    const suite = dbUrl ? describe : describe.skip;
+
+    suite("against the migrated throwaway database", () => {
+      const cleanupIds: string[] = [];
+
+      const client = async () => {
+        const { getPrismaClient } = await import("../src/client.js");
+        return getPrismaClient();
+      };
+
+      it("AUD-12: pg_indexes shows the partial unique index with its WHERE predicate", async () => {
+        const db = await client();
+        const rows = await db.$queryRawUnsafe<Array<{ indexdef: string }>>(
+          `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'TornAccount' AND indexname = 'TornAccount_tornId_real_key'`
+        );
+        expect(rows, "TornAccount_tornId_real_key must exist on the live DB").toHaveLength(1);
+        const def = (rows[0]?.indexdef ?? "").replace(/\s+/g, " ");
+        expect(def).toContain('CREATE UNIQUE INDEX "TornAccount_tornId_real_key"');
+        expect(def).toContain('WHERE ("isDemo" = false)');
+      });
+
+      it("AUD-12: duplicate REAL tornId is rejected; duplicate DEMO tornId stays legal", async () => {
+        const db = await client();
+        const tag = `mig-safety-${Date.now()}`;
+        const ids = [`${tag}-real-a`, `${tag}-real-b`, `${tag}-demo-a`, `${tag}-demo-b`];
+        cleanupIds.push(...ids);
+        const tornId = 2_000_000_216;
+        try {
+          for (const [id, isDemo] of [
+            [ids[0]!, false],
+            [ids[1]!, false],
+            [ids[2]!, true],
+            [ids[3]!, true],
+          ] as const) {
+            await db.user.create({ data: { id, displayName: id, role: isDemo ? "owner" : "user", isDemo } });
+          }
+          const account = (userId: string, isDemo: boolean) => ({
+            userId,
+            tornId,
+            isDemo,
+            name: "Migration Safety Probe",
+            level: 1,
+            firstSeenAt: new Date(),
+            lastSeenAt: new Date(),
+          });
+          await db.tornAccount.create({ data: account(ids[0]!, false) });
+          await expect(db.tornAccount.create({ data: account(ids[1]!, false) })).rejects.toThrow(
+            /TornAccount_tornId_real_key|unique/i
+          );
+          // Demo identities sit outside the invariant by design (segmented
+          // demo datasets reuse the synthetic tornId freely).
+          await db.tornAccount.create({ data: account(ids[2]!, true) });
+          await db.tornAccount.create({ data: account(ids[3]!, true) });
+        } finally {
+          await db.user.deleteMany({ where: { id: { in: ids } } });
+        }
+      });
+
+      it("AUD-26: pg_constraint shows every pinned CHECK, validated", async () => {
+        const db = await client();
+        const rows = await db.$queryRawUnsafe<Array<{ conname: string; convalidated: boolean }>>(
+          `SELECT conname, convalidated FROM pg_constraint
+            WHERE connamespace = 'public'::regnamespace AND contype = 'c'`
+        );
+        const byName = new Map(rows.map((r) => [r.conname, r.convalidated]));
+        for (const [constraint] of EXPECTED_CHECKS) {
+          expect(byName.get(constraint), `${constraint} must exist on the live DB`).toBe(true);
+        }
+      });
+
+      it("AUD-26: junk vocabulary/ranges are rejected; boundary-legal values (incl. signed qty) accepted", async () => {
+        const db = await client();
+        const userId = `mig-safety-aud26-${Date.now()}`;
+        cleanupIds.push(userId);
+        try {
+          await expect(db.user.create({ data: { id: userId, displayName: "probe", role: "superadmin" } })).rejects.toThrow(
+            /User_role_valid|check constraint/i
+          );
+          const user = await db.user.create({ data: { id: userId, displayName: "probe", role: "user" } });
+          expect(user.role).toBe("user");
+
+          await expect(
+            db.syncState.create({ data: { userId, resource: "probe-bogus", status: "bogus" } })
+          ).rejects.toThrow(/SyncState_status_valid|check constraint/i);
+          await expect(
+            db.syncState.create({ data: { userId, resource: "probe-zero-freq", frequencySeconds: 0, status: "idle" } })
+          ).rejects.toThrow(/SyncState_frequencySeconds_positive|check constraint/i);
+          await db.syncState.create({ data: { userId, resource: "probe-ok", frequencySeconds: 60, status: "capability_denied" } });
+
+          const deal = (feeBps: number, status: string) =>
+            db.savedDeal.create({
+              data: { userId, itemId: 206, buyPrice: 100n, sellPrice: 150n, quantity: 1, feeBps, expectedNet: 0n, status },
+            });
+          await expect(deal(10_001, "watching")).rejects.toThrow(/SavedDeal_feeBps_range|check constraint/i);
+          await expect(deal(-1, "watching")).rejects.toThrow(/SavedDeal_feeBps_range|check constraint/i);
+          await expect(deal(500, "bogus")).rejects.toThrow(/SavedDeal_status_valid|check constraint/i);
+          await deal(0, "watching");
+          await deal(10_000, "purchased");
+
+          const now = new Date();
+          // CompanionToken: null expiry (never-expires opt-out) is the
+          // boundary-legal shape; no expiry cross-field CHECK is pinned
+          // (backdated expiresAt is a legitimate elapsed-token path).
+          await db.companionToken.create({
+            data: { userId, tokenHash: `mig-safety-null-${Date.now()}`, scopes: [], createdAt: now, expiresAt: null },
+          });
+
+          // C-06: negative adjustment quantity and zero-quantity cash
+          // movements are legitimate journal rows and must be accepted.
+          await db.tradingTransaction.create({
+            data: { userId, itemId: 206, type: "adjustment", quantity: -3, occurredAt: now },
+          });
+          await db.tradingTransaction.create({ data: { userId, type: "deposit", quantity: 0, occurredAt: now } });
+          await expect(
+            db.tradingTransaction.create({ data: { userId, type: "bogus", quantity: 1, occurredAt: now } })
+          ).rejects.toThrow(/TradingTransaction_type_valid|check constraint/i);
+        } finally {
+          await db.user.deleteMany({ where: { id: { in: [userId] } } });
+        }
       });
     });
   });
