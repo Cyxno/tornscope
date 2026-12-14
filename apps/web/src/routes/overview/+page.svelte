@@ -115,6 +115,7 @@
     loading = true;
     error = null;
     const seq = todayGuard.begin();
+    const signal = todayGuard.signal(seq);
     // CACHE-FIRST: render the persisted browser snapshot immediately; a
     // fresh (<120s) snapshot even skips the today request entirely. The
     // request, when made, stays SWR server-side and never blocks this render.
@@ -126,7 +127,7 @@
     }
     if (!shouldSkipTodayRequest(cockpitSnapshot, Date.now())) {
       void endpoints
-        .today()
+        .today({ signal })
         .then((res) => {
           // Response ordering: a slower/older response never replaces a
           // newer one (monotonic on fetchedAt) — but a held payload with an
@@ -149,17 +150,17 @@
     // The Command Center feed fills in independently — a slow or failed
     // attention feed must never hold the dashboard hostage.
     void endpoints
-      .commandCenter()
+      .commandCenter({ signal })
       .then((res) => (commandCenter = res))
       .catch(() => undefined);
     // Goals mini likewise: a local DB read, never blocking the dashboard.
     void endpoints
-      .goals()
+      .goals(undefined, { signal })
       .then((res) => (goals = res))
       .catch(() => undefined);
     // Travel/OC conflict input: median flight durations from own history.
     void endpoints
-      .travelSummary({ preset: "90d" })
+      .travelSummary({ preset: "90d" }, { signal })
       .then((res) => (travelDurations = res.travelDurations))
       .catch(() => undefined);
     scheduleTravelRefresh();
@@ -170,9 +171,9 @@
           from: dateRange.from,
           to: dateRange.to,
           compare: comparePrev.enabled ? "prev" : undefined,
-        }),
-        endpoints.dailySummary().catch(() => null),
-        endpoints.factionOcs({ preset: "30d" }).catch(() => null),
+        }, { signal }),
+        endpoints.dailySummary(undefined, { signal }).catch(() => null),
+        endpoints.factionOcs({ preset: "30d" }, { signal }).catch(() => null),
       ]);
       if (!todayGuard.isCurrent(seq)) return;
       data = dash;
@@ -180,7 +181,7 @@
       // Then & Now spine: total-battlestat series over the same range.
       // Additive read; any failure leaves the figure honestly single-series.
       void endpoints
-        .progression({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to })
+        .progression({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, { signal })
         .then((r) => { if (todayGuard.isCurrent(seq)) battleSeries = r.battlestats.series; })
         .catch(() => { if (todayGuard.isCurrent(seq)) battleSeries = null; });
       myOcs = ocsRes?.ocs.filter((o) => o.myParticipation && o.state === "active") ?? null;
@@ -342,6 +343,11 @@
       <div class="mb-4 flex items-center justify-between gap-3 border border-warning/40 bg-warning/5 px-4 py-2.5 text-[13px]">
         <span class="text-fg-muted">{error} — analytics unavailable right now.</span>
         <button class="btn btn-sm" onclick={() => (reloadToken += 1)}>Retry</button>
+      </div>
+    {/if}
+    {#if data?.analysisTruncated}
+      <div class="mb-4 border border-warning/40 bg-warning/5 px-4 py-2.5 text-[13px]">
+        <span class="text-fg-muted">Some sections show the most recent stored history only — older rows fall outside this range's bounded analysis caps, so figures may be partial.</span>
       </div>
     {/if}
     {@const order = overviewSectionOrder(prefs.focus)}

@@ -15,7 +15,7 @@ const page = () => read("routes/insights/+page.svelte");
 describe("insights page loads through the typed API client", () => {
   it("uses endpoints.insights with the typed error channel", () => {
     const src = page();
-    expect(src).toContain("endpoints.insights()");
+    expect(src).toContain("endpoints.insights({ signal })");
     expect(src).toContain("ApiClientError");
   });
 

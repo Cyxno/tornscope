@@ -45,6 +45,7 @@
 
   async function loadSummary() {
     const seq = summaryGuard.begin();
+    const signal = summaryGuard.signal(seq);
     error = null;
     try {
       const range = {
@@ -53,7 +54,7 @@
         to: dateRange.to,
         compare: comparePrev.enabled ? ("prev" as const) : undefined,
       };
-      const res = await endpoints.economy(range);
+      const res = await endpoints.economy(range, { signal });
       if (!summaryGuard.isCurrent(seq)) return; // a newer range superseded this response
       economy = res;
     } catch (err) {
@@ -64,12 +65,14 @@
 
   async function loadEvents(append = false) {
     const seq = eventsGuard.begin();
+    const signal = eventsGuard.signal(seq);
     eventsLoading = true;
     eventsError = null;
     try {
       const result = await endpoints.moneyEvents(
         { preset: dateRange.preset, from: dateRange.from, to: dateRange.to },
-        { limit: 50, category: category || undefined, direction: direction || undefined, search: search || undefined }
+        { limit: 50, category: category || undefined, direction: direction || undefined, search: search || undefined },
+        { signal }
       );
       if (!eventsGuard.isCurrent(seq)) return; // a newer range superseded this response
       events = append && events ? { items: [...events.items, ...result.items], nextCursor: result.nextCursor } : result;

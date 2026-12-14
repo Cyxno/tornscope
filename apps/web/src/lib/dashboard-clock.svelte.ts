@@ -27,13 +27,34 @@ function reanchor(wallMs: number): void {
 
 if (typeof document !== "undefined") {
   reanchor(Date.now());
-  // No visibility gate: the clock is ONE 1s interval for the whole cockpit
-  // (trivial cost) and freezing it would freeze every countdown — including
-  // around landings, where it matters most.
-  setInterval(() => {
+  // AUD-51 (G-6): pause the shared 1s ticker while the tab is hidden — a
+  // hidden tab renders nothing, so waking every second only burns battery.
+  // On return the clock reanchors to wall time (still monotonic via
+  // reanchor's clamp) and the ticker restarts, so countdowns resume at the
+  // correct value instead of lagging by the hidden duration.
+  let ticker: ReturnType<typeof setInterval> | null = null;
+  const tick = () => {
     const base = anchorPerf !== null && typeof performance !== "undefined" ? state.nowMs + (performance.now() - anchorPerf) : Date.now();
     reanchor(Math.round(base));
-  }, 1000);
+  };
+  const startTicker = () => {
+    if (ticker === null) ticker = setInterval(tick, 1000);
+  };
+  const stopTicker = () => {
+    if (ticker !== null) {
+      clearInterval(ticker);
+      ticker = null;
+    }
+  };
+  if (!document.hidden) startTicker();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopTicker();
+    } else {
+      reanchor(Date.now());
+      startTicker();
+    }
+  });
 }
 
 /** Reactive, MONOTONIC wall clock (unix ms). Pure read — no side effects. */

@@ -20,14 +20,14 @@ describe("Command Center — Overview integration", () => {
     // 2.13 editorial: attention renders through Bulletin (same
     // deriveCommandCenter feed, ruled-notice presentation).
     expect(overview).toContain('import Bulletin from "$lib/components/editorial/Bulletin.svelte"');
-    expect(overview).toMatch(/endpoints\s*\.commandCenter\(\)/);
+    expect(overview).toMatch(/endpoints\s*\.commandCenter\(\{ signal \}\)/);
     expect(overview).toContain("<Bulletin");
   });
 
   it("the command-center load is non-blocking (fired alongside today(), outside the awaited Promise.all)", () => {
-    expect(overview).toMatch(/void endpoints\s*\.commandCenter\(\)/);
+    expect(overview).toMatch(/void endpoints\s*\.commandCenter\(\{ signal \}\)/);
     const promiseAll = overview.indexOf("await Promise.all");
-    const ccCall = overview.indexOf(".commandCenter()");
+    const ccCall = overview.indexOf(".commandCenter({ signal })");
     expect(promiseAll).toBeGreaterThan(-1);
     expect(ccCall).toBeGreaterThan(-1);
     expect(ccCall).toBeLessThan(promiseAll);

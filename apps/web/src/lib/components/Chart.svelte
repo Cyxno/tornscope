@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { appearanceSignature, prefersReducedMotion } from "$lib/appearance-state.svelte";
+  import { chartAriaLabel } from "$lib/chart-label";
 
   /**
    * Reusable ECharts wrapper: initializes once, applies option updates,
@@ -14,7 +15,17 @@
    * trigger, and the container clips its own overflow so a stale canvas
    * can never widen the page even if both miss.
    */
-  let { option, height = 320 }: { option: Record<string, unknown>; height?: number } = $props();
+  let {
+    option,
+    height = 320,
+    label,
+  }: { option: Record<string, unknown>; height?: number; label?: string } = $props();
+
+  // AUD-51 (G-4): the canvas has no text alternative — the container
+  // carries role="img" + an accessible name (explicit label prop, else
+  // the option title, else "Chart") so AT users get a named figure
+  // instead of an anonymous box.
+  const ariaLabel = $derived(chartAriaLabel(option, label));
 
   let container: HTMLDivElement | undefined = $state();
   let chart: import("echarts/core").ECharts | null = null;
@@ -71,7 +82,13 @@
   });
 </script>
 
-<div bind:this={container} class="min-w-0 max-w-full overflow-hidden" style="width: 100%; height: {height}px; contain: inline-size;"></div>
+<div
+  bind:this={container}
+  role="img"
+  aria-label={ariaLabel}
+  class="min-w-0 max-w-full overflow-hidden"
+  style="width: 100%; height: {height}px; contain: inline-size;"
+></div>
 
 <style>
   /* ECharts writes an inline px width on the canvas. If the canvas ever ends

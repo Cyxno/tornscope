@@ -47,10 +47,11 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     loading = true;
     error = null;
     try {
-      const res = await endpoints.drugsSummary({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, selectAll ? null : selected);
+      const res = await endpoints.drugsSummary({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, selectAll ? null : selected, { signal });
       if (!guard.isCurrent(seq)) return; // a newer range superseded this response
       data = res;
     } catch (err) {

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { endpoints, ApiClientError } from "$lib/api";
+  import { fieldErrorProps, focusFirstInvalidField } from "$lib/form-errors";
   import { formatRelative } from "$lib/reltime";
   import Panel from "$lib/components/Panel.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -19,6 +21,7 @@
   let error = $state<string | null>(null);
   let notice = $state<{ tone: "ok" | "err"; text: string } | null>(null);
   let url = $state("");
+  let urlError = $state<string | null>(null);
   let busy = $state<string | null>(null);
 
   async function load(): Promise<void> {
@@ -34,10 +37,20 @@
     }
   }
 
+  /** AUD-51 generic pattern: couple the failure to the URL field and move
+   *  focus to it (aria-invalid/describedby render from `urlError`). */
+  async function surfaceUrlError(text: string): Promise<void> {
+    urlError = text;
+    notice = { tone: "err", text };
+    await tick();
+    focusFirstInvalidField(document);
+  }
+
   async function addChannel(): Promise<void> {
     const trimmed = url.trim();
+    urlError = null;
     if (trimmed === "") {
-      notice = { tone: "err", text: "Paste a Discord webhook URL first." };
+      await surfaceUrlError("Paste a Discord webhook URL first.");
       return;
     }
     busy = "add";
@@ -47,7 +60,7 @@
       notice = { tone: "ok", text: "Channel added. Send a test to verify it." };
       await load();
     } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
+      await surfaceUrlError(err instanceof ApiClientError ? err.message : (err as Error).message);
     } finally {
       busy = null;
     }
@@ -138,12 +151,17 @@
       placeholder="https://discord.com/api/webhooks/…"
       autocomplete="off"
       bind:value={url}
+      oninput={() => (urlError = null)}
       aria-label="Discord webhook URL"
+      {...fieldErrorProps(urlError !== null, "discord-webhook-error")}
     />
     <button type="submit" class="btn btn-primary shrink-0" disabled={busy === "add"}>
       {busy === "add" ? "Adding…" : "Add channel"}
     </button>
   </form>
+  {#if urlError}
+    <p id="discord-webhook-error" role="alert" class="mt-2 text-sm text-negative">{urlError}</p>
+  {/if}
 </Panel>
 
 <div class="mt-4 space-y-2.5">

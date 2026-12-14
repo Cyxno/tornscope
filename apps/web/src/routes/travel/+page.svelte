@@ -40,11 +40,12 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     loading = true;
     error = null;
     try {
       const range = { preset: dateRange.preset, from: dateRange.from, to: dateRange.to };
-      const [s, h] = await Promise.all([endpoints.travelSummary(range), endpoints.travelHistory(range)]);
+      const [s, h] = await Promise.all([endpoints.travelSummary(range, { signal }), endpoints.travelHistory(range, 50, { signal })]);
       if (!guard.isCurrent(seq)) return; // a newer range superseded this response
       summary = s;
       history = h;

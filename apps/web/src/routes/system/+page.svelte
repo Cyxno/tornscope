@@ -25,13 +25,20 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
 
+  // AUD-51 (G-5): the 30s poll must not overlap itself, and a failed poll
+  // keeps the loaded health visible (keep-data pattern).
+  let loadInFlight = false;
+
   async function load() {
-    error = null;
+    if (loadInFlight) return;
+    loadInFlight = true;
     try {
       health = await endpoints.systemHealth();
+      error = null;
     } catch (err) {
-      error = err instanceof ApiClientError ? err.message : (err as Error).message;
+      if (!health) error = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
+      loadInFlight = false;
       loading = false;
     }
   }
@@ -102,6 +109,9 @@
             </span>
             <span class="text-xs text-fg-faint">{sync.queueLine}</span>
           </div>
+          {#if sync.finalFailureLine}
+            <p class="text-xs text-negative">{sync.finalFailureLine}</p>
+          {/if}
           <dl class="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-2 sm:divide-y-0">
             <div class="py-2.5 sm:pr-6">
               <dt class="text-[10px] font-medium uppercase tracking-[0.11em] text-fg-faint">Oldest outstanding job</dt>

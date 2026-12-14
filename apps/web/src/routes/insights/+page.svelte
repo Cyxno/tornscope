@@ -15,6 +15,7 @@
   import SegmentedControl from "$lib/components/SegmentedControl.svelte";
   import Notice from "$lib/components/Notice.svelte";
   import * as td from "$lib/time-display.svelte.js";
+  import { createLoadGuard } from "$lib/loadGuard";
 
   /**
    * Insights — observed shifts in your own data. Every card compares two
@@ -41,33 +42,42 @@
     { key: "RISK", label: "Risks & inefficiencies" },
   ];
 
+  // AUD-51 (G-5) + AUD-31: overlapping loads are seq-guarded AND the
+  // superseded request is aborted on the wire via the guard signal; a
+  // failed silent refresh keeps the loaded data instead of replacing it
+  // with the error state (the Overview/Today keep-data pattern).
+  const guard = createLoadGuard();
+  const errText = (err: unknown): string => (err instanceof ApiClientError ? err.message : (err as Error).message);
+
   async function load(silent = false) {
+    const seq = guard.begin();
+    const signal = guard.signal(seq);
     if (silent) refreshing = true;
     else loading = true;
     error = null;
     decisionError = null;
     recordsError = null; // M13: stale records error must not survive a successful retry
     try {
-      const [insights, dec, rec] = await Promise.all([
-        endpoints.insights(),
-        decisionsApi.signals().catch((err) => {
-          decisionError = err instanceof ApiClientError ? err.message : (err as Error).message;
-          return null;
-        }),
-        endpoints.records({ preset: "30d" }).catch((err) => {
-          recordsError = err instanceof ApiClientError ? err.message : (err as Error).message;
-          return null;
-        }),
+      const [insightsRes, decRes, recRes] = await Promise.allSettled([
+        endpoints.insights({ signal }),
+        decisionsApi.signals({ signal }),
+        endpoints.records({ preset: "30d" }, { signal }),
       ]);
-      data = insights;
-      decisions = dec;
-      records = rec;
+      if (!guard.isCurrent(seq)) return;
+      decisionError = decRes.status === "rejected" ? errText(decRes.reason) : null;
+      recordsError = recRes.status === "rejected" ? errText(recRes.reason) : null;
+      if (insightsRes.status === "rejected") throw insightsRes.reason;
+      data = insightsRes.value;
+      decisions = decRes.status === "fulfilled" ? decRes.value : null;
+      records = recRes.status === "fulfilled" ? recRes.value : null;
     } catch (err) {
-      error = err instanceof ApiClientError ? err.message : (err as Error).message;
-      if (!silent) data = null;
+      if (!guard.isCurrent(seq)) return;
+      if (!data) error = errText(err);
     } finally {
-      loading = false;
-      refreshing = false;
+      if (guard.isCurrent(seq)) {
+        loading = false;
+        refreshing = false;
+      }
     }
   }
 
@@ -216,7 +226,7 @@
     <EditorialSection
       kicker="Ledger"
       title="Personal records"
-      lede="Verified extremes from your stored history — every record below is computed from the same snapshots and ledger behind the rest of this page, with its date and window shown. Records without enough history are omitted, never shown as zero."
+      lede="Verified extremes from your stored history within a bounded analysis window (newest 3 years, capped reads) — every record below is computed from the same snapshots and ledger behind the rest of this page, with its date and window shown. Records without enough history are omitted, never shown as zero."
     >
       {#snippet actions()}
         {@const rec = records}

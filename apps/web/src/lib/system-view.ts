@@ -76,6 +76,12 @@ export function formatAge(seconds: number | null | undefined): string {
   return `${Math.floor(seconds / 86_400)}d ago`;
 }
 
+/** Scheduler tick duration for the worker row: "250ms" / "1.2s". */
+export function formatTickDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
 /** Compact age for tight table cells: "45s", "3m", "2h", "5d". */
 export function formatAgeCompact(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || seconds < 0) return "—";
@@ -139,8 +145,15 @@ export function deriveServiceRows(services: SystemHealthResponse["services"]): S
       key: "worker",
       name: "Worker",
       chip: serviceStatusChip(services.worker.status),
-      detail:
+      // AUD-25/AUD-06: the last completed tick's duration is appended only
+      // when the heartbeat actually carries it (null/absent on legacy
+      // heartbeats) — never rendered as a literal null.
+      detail: [
         services.worker.heartbeatAgeSeconds !== null ? `Heartbeat ${formatAge(services.worker.heartbeatAgeSeconds)}` : "No heartbeat yet",
+        services.worker.lastTickDurationMs != null ? `last tick ${formatTickDuration(services.worker.lastTickDurationMs)}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
     },
     {
       key: "tornApi",
@@ -181,11 +194,34 @@ export interface SyncSummary {
   running: boolean;
   /** One quiet line over the queue counts ("1 running · 2 waiting"). */
   queueLine: string;
+  /**
+   * AUD-25: permanently-failed (attempts-exhausted) jobs as one line, or
+   * null when there is nothing to say. The server owner-gates these
+   * global counts: the contract's queueVisible flag (AUD-25) marks
+   * withheld placeholders explicitly; older APIs omit both flag and
+   * fields — either way they must render as *absent*, never as
+   * "0 permanently failed · last —" null-cascade.
+   */
+  finalFailureLine: string | null;
   /** "2m ago" age of the oldest outstanding job; null when the queue is clear. */
   oldestOutstanding: string | null;
   /** "2m ago" age of the last successful sync; "never" when none. */
   lastSuccess: string;
   failing: FailingResourceRow[];
+}
+
+/** Final-failure summary line; null = omit the row entirely (see above).
+ *  The contract now carries an explicit queueVisible flag (AUD-25): when
+ *  it is false the counts are withheld placeholders — never render them. */
+export function finalFailureLine(queue: SystemHealthResponse["sync"]["queue"], nowSec: number): string | null {
+  if (queue.queueVisible === false) return null;
+  const count = queue.finalFailedJobs ?? 0;
+  const at = queue.lastFinalFailureAt ?? null;
+  if (count > 0) {
+    return at !== null ? `${count} permanently failed · last ${formatAge(Math.max(0, nowSec - at))}` : `${count} permanently failed`;
+  }
+  if (at !== null) return `Last permanently failed ${formatAge(Math.max(0, nowSec - at))}`;
+  return null;
 }
 
 /** The queue in one line — nonzero counts only, human words over the
@@ -204,6 +240,7 @@ export function deriveSyncSummary(sync: SystemHealthResponse["sync"], nowSec: nu
   return {
     running: sync.running,
     queueLine: queueSummary(sync.queue),
+    finalFailureLine: finalFailureLine(sync.queue, nowSec),
     oldestOutstanding:
       sync.queue.oldestOutstandingAt !== null ? formatAge(Math.max(0, nowSec - sync.queue.oldestOutstandingAt)) : null,
     lastSuccess: sync.lastSuccessAt !== null ? formatAge(Math.max(0, nowSec - sync.lastSuccessAt)) : "never",

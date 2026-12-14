@@ -12,6 +12,7 @@
   import Notice from "./Notice.svelte";
   import { detectPushCapability, type PushCapability } from "$lib/pwa";
   import { browserPush, enablePush, enablePushFailureText } from "$lib/push";
+  import { createSerialQueue } from "$lib/serialQueue";
 
   /**
    * Notification settings — the user-control surface for the canonical type
@@ -58,23 +59,57 @@
     return typeof v === "number" && Number.isFinite(v) ? v : fallback;
   }
 
+  /**
+   * AUD-33 (G-3): every preference mutation is serialized through one
+   * queue. Previously two quick toggles both built their payload from the
+   * same stale `status` snapshot, and the last finisher silently dropped
+   * the first change server-side. Queued tasks build their payload from
+   * the state the previous task applied; a monotonic seq guard drops any
+   * out-of-order application on top of that.
+   */
+  const prefsQueue = createSerialQueue();
+  let prefsMutationSeq = 0;
+  let appliedPrefsSeq = 0;
+
+  type PrefsPatch = Parameters<typeof endpoints.notificationsUpdatePreferences>[0];
+
+  function queuePrefsUpdate(build: () => PrefsPatch): Promise<void> {
+    const seq = ++prefsMutationSeq;
+    return prefsQueue.run(async () => {
+      if (!status) return;
+      try {
+        const prefs = await endpoints.notificationsUpdatePreferences(build());
+        if (status && seq > appliedPrefsSeq) {
+          appliedPrefsSeq = seq;
+          status = { ...status, preferences: prefs };
+        }
+      } catch (err) {
+        notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
+      }
+    });
+  }
+
   /** Thresholds live in the alert RULE config (single source of truth) — a
-   *  rule that doesn't exist yet is created with defaults + this threshold. */
+   *  rule that doesn't exist yet is created with defaults + this threshold.
+   *  Serialized with the preference toggles for the same stale-read reason:
+   *  the rule/config is re-read when the queued task actually runs. */
   async function setAlertThreshold(triggerType: string, key: string, rawValue: number, fallback: number): Promise<void> {
     const value = Number.isFinite(rawValue) ? rawValue : fallback;
-    const rule = alertRuleFor(triggerType);
-    notice = null;
-    try {
-      if (rule) {
-        const updated = await endpoints.alertsUpdateRule(rule.id, { config: { ...rule.config, [key]: value } });
-        alertRules = alertRules.map((r) => (r.id === updated.id ? updated : r));
-      } else {
-        const created = await endpoints.alertsCreateRule({ triggerType, config: { [key]: value } });
-        alertRules = [...alertRules, created];
+    await prefsQueue.run(async () => {
+      const rule = alertRuleFor(triggerType);
+      notice = null;
+      try {
+        if (rule) {
+          const updated = await endpoints.alertsUpdateRule(rule.id, { config: { ...rule.config, [key]: value } });
+          alertRules = alertRules.map((r) => (r.id === updated.id ? updated : r));
+        } else {
+          const created = await endpoints.alertsCreateRule({ triggerType, config: { [key]: value } });
+          alertRules = [...alertRules, created];
+        }
+      } catch (err) {
+        notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
       }
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    });
   }
   type PushEnv = PushCapability;
   let support = $state<PushEnv>({ kind: "unsupported" });
@@ -211,54 +246,25 @@
   }
 
   async function toggleType(id: string, value: boolean): Promise<void> {
-    if (!status) return;
-    const categories = { ...status.preferences.categories, [id]: value };
-    try {
-      const prefs = await endpoints.notificationsUpdatePreferences({ categories });
-      if (status) status = { ...status, preferences: prefs };
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    // Payload built inside the queued task from the freshest applied
+    // preferences — this is the G-3 fix (no stale categories snapshot).
+    await queuePrefsUpdate(() => ({ categories: { ...status!.preferences.categories, [id]: value } }));
   }
 
   async function setConfig(key: string, value: number): Promise<void> {
-    if (!status) return;
-    try {
-      const prefs = await endpoints.notificationsUpdatePreferences({ typeConfig: { [key]: value } });
-      if (status) status = { ...status, preferences: prefs };
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    await queuePrefsUpdate(() => ({ typeConfig: { [key]: value } }));
   }
 
   async function toggleSensitive(value: boolean): Promise<void> {
-    if (!status) return;
-    try {
-      const prefs = await endpoints.notificationsUpdatePreferences({ sensitiveDetails: value });
-      if (status) status = { ...status, preferences: prefs };
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    await queuePrefsUpdate(() => ({ sensitiveDetails: value }));
   }
 
   async function setQuietHours(start: number | null, end: number | null): Promise<void> {
-    if (!status) return;
-    try {
-      const prefs = await endpoints.notificationsUpdatePreferences({ quietStartMin: start, quietEndMin: end });
-      if (status) status = { ...status, preferences: prefs };
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    await queuePrefsUpdate(() => ({ quietStartMin: start, quietEndMin: end }));
   }
 
   async function setBypassCritical(value: boolean): Promise<void> {
-    if (!status) return;
-    try {
-      const prefs = await endpoints.notificationsUpdatePreferences({ bypassCritical: value });
-      if (status) status = { ...status, preferences: prefs };
-    } catch (err) {
-      notice = { tone: "err", text: err instanceof ApiClientError ? err.message : (err as Error).message };
-    }
+    await queuePrefsUpdate(() => ({ bypassCritical: value }));
   }
 
   const DELIVERY_STATUS_LABELS: Record<string, string> = {

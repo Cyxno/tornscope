@@ -49,6 +49,7 @@
   const guard = createLoadGuard();
   async function load() {
     const seq = guard.begin();
+    const signal = guard.signal(seq);
     error = null;
     wealthSettled = false;
     try {
@@ -58,16 +59,16 @@
         to: dateRange.to,
         compare: comparePrev.enabled ? ("prev" as const) : undefined,
       };
-      const res = await endpoints.progression(range);
+      const res = await endpoints.progression(range, { signal });
       if (!guard.isCurrent(seq)) return; // a newer range superseded this response
       progression = res;
       // Additive wealth fetch for Then & Now — fired in parallel with the
       // timeline strip; any failure settles to null (caption carries the gap).
       const dashP = endpoints
-        .dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to })
+        .dashboard({ preset: dateRange.preset, from: dateRange.from, to: dateRange.to }, { signal })
         .catch(() => null);
       try {
-        const tl = await endpoints.timeline(range, { limit: 12 });
+        const tl = await endpoints.timeline(range, { limit: 12 }, { signal });
         if (guard.isCurrent(seq)) timelineEvents = tl.items;
       } catch {
         if (guard.isCurrent(seq)) timelineEvents = [];
