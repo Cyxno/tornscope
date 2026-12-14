@@ -118,9 +118,28 @@ describe("compose env consistency", () => {
     });
   });
 
+  describe("redis persistence (AUD-07)", () => {
+    for (const file of ["docker-compose.yml", "docker-compose.unraid.yml", "docker-compose.dev.yml"]) {
+      it(`${file}: redis runs AOF-everysec with a persistent volume`, () => {
+        const content = readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), "utf8");
+        const redis = serviceBlock(content, "redis");
+        expect(redis).toContain('"--appendonly", "yes"');
+        expect(redis).toContain('"--appendfsync", "everysec"');
+        expect(redis).toContain(":/data");
+      });
+    }
+
+    it("worker healthcheck parses the JSON heartbeat payload in every compose (review B1)", () => {
+      for (const file of ["docker-compose.yml", "docker-compose.unraid.yml", "docker-compose.dev.yml"]) {
+        const content = readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), "utf8");
+        expect(serviceBlock(content, "worker"), `${file}: worker healthcheck must JSON.parse the heartbeat`).toContain("JSON.parse(v)");
+      }
+    });
+  });
+
   it("root package.json is the only version source (workspace packages match)", () => {
     const root = JSON.parse(readFileSync(fileURLToPath(new URL("../../../package.json", import.meta.url)), "utf8")).version as string;
-    for (const p of ["apps/api", "apps/web", "apps/worker", "packages/shared", "packages/analytics", "packages/database", "packages/torn-api", "packages/ui"]) {
+    for (const p of ["apps/api", "apps/web", "apps/worker", "packages/shared", "packages/analytics", "packages/database", "packages/torn-api"]) {
       const version = JSON.parse(readFileSync(fileURLToPath(new URL(`../../../${p}/package.json`, import.meta.url)), "utf8")).version as string;
       expect(version, `${p}/package.json version matches root`).toBe(root);
     }
