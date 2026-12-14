@@ -148,9 +148,15 @@ export async function gmStoreValue(key: string, value: unknown): Promise<void> {
   }
 }
 
-/** Fire-and-forget persist for high-frequency UI state (collapse toggles). */
-export function gmStoreValueSync(key: string, value: unknown): void {
-  void gmStoreValue(key, value).catch(() => undefined);
+/**
+ * Fire-and-forget-style persist for high-frequency UI state (collapse
+ * toggles). Returns the backend promise instead of swallowing failures
+ * (AUD-03/H-1): callers that fire-and-forget must still `.catch` and
+ * surface the failure (the settings store does, via its persist-error
+ * listeners) — an unhandled rejection beats a silently lost pairing.
+ */
+export function gmStoreValueSync(key: string, value: unknown): Promise<void> {
+  return gmStoreValue(key, value);
 }
 
 /** Remove one value from cache and manager storage (e.g. unpairing/migration). Throws on backend failure. */

@@ -8,6 +8,7 @@ import {
   gmRemoveValue,
   gmResetCacheForTests,
   gmStoreValue,
+  gmStoreValueSync,
   gmSyncValue,
 } from "../src/core/gm-bridge.js";
 
@@ -108,6 +109,25 @@ describe("gm-bridge storage", () => {
     await expect(gmStoreValue("k", "v")).rejects.toThrow("backend down");
     expect(gmSyncValue("k", "")).toBe("v"); // write-through cache retained the attempt
     await expect(gmLoadValue("missing", "dflt")).rejects.toThrow("backend down");
+  });
+
+  it("AUD-03: gmStoreValueSync surfaces backend failures instead of swallowing them", async () => {
+    const store = new Map<string, unknown>();
+    let fail = false;
+    setGlobals({
+      GM: {
+        getValue: async (k: string, dflt?: unknown) => (store.has(k) ? store.get(k) : dflt),
+        setValue: async (k: string, v: unknown) => {
+          if (fail) throw new Error("backend down");
+          store.set(k, v);
+        },
+      },
+    });
+    await gmStoreValueSync("tok", "ok-value");
+    expect(store.get("tok")).toBe("ok-value");
+    fail = true;
+    await expect(gmStoreValueSync("tok", "lost-value")).rejects.toThrow("backend down");
+    expect(store.get("tok")).toBe("ok-value"); // backend not overwritten
   });
 
   it("falls back per-operation: modern getValue present but setValue missing uses legacy set", async () => {

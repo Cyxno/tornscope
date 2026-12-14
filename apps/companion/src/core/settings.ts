@@ -16,7 +16,7 @@
  * warns that the pairing token then travels unencrypted). HTTPS is the
  * only silent path.
  */
-import { gmLoadValue, gmRemoveValue, gmStoreValue, gmStoreValueSync, gmSyncValue } from "./gm-bridge.js";
+import { gmLoadValue, gmRemoveValue, gmStoreValue, gmSyncValue } from "./gm-bridge.js";
 
 export type PanelPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 
@@ -211,8 +211,148 @@ export function getSettings(): CompanionSettings {
   return { ...DEFAULT_SETTINGS, modules: { ...DEFAULT_SETTINGS.modules } };
 }
 
-function persistSync(): void {
-  if (active) gmStoreValueSync(V2_KEY, JSON.stringify(active));
+function applyPatch(base: CompanionSettings, patch: Partial<CompanionSettings>): CompanionSettings {
+  const next: CompanionSettings = sanitize({ ...base, ...patch, schemaVersion: 2 });
+  if (patch.modules) next.modules = { ...base.modules, ...patch.modules };
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Persist-error surfacing (AUD-03/H-1)                                */
+/*                                                                     */
+/* The synchronous UI path used to write fire-and-forget with errors   */
+/* swallowed, so a failing manager write looked exactly like a        */
+/* successful save. Failures now go to registered listeners (the      */
+/* shell renders them in the settings UI) and the last message stays  */
+/* queryable for the next settings-form open. A listener receives a   */
+/* message on failure and `null` when a later persist succeeds again  */
+/* (the notice can then clear itself).                                */
+/* ------------------------------------------------------------------ */
+
+type PersistStatusListener = (message: string | null) => void;
+
+const persistStatusListeners = new Set<PersistStatusListener>();
+let lastPersistErrorMessage: string | null = null;
+
+function notifyPersistStatus(message: string | null): void {
+  for (const listener of persistStatusListeners) {
+    try {
+      listener(message);
+    } catch {
+      /* a broken listener must never break persistence */
+    }
+  }
+}
+
+function setPersistError(err: unknown): void {
+  const detail = err instanceof Error && err.message ? err.message : String(err ?? "unknown error");
+  lastPersistErrorMessage = `Could not save settings to your userscript manager's storage (${detail}). The last change may not survive a reload — try toggling it again.`;
+  notifyPersistStatus(lastPersistErrorMessage);
+}
+
+function clearPersistError(): void {
+  if (!lastPersistErrorMessage) return;
+  lastPersistErrorMessage = null;
+  notifyPersistStatus(null);
+}
+
+/** Subscribe to persist failures (and recovery). Returns an unsubscribe function. */
+export function onSettingsPersistError(listener: PersistStatusListener): () => void {
+  persistStatusListeners.add(listener);
+  return () => {
+    persistStatusListeners.delete(listener);
+  };
+}
+
+/** Last persist failure message, or null when the last persist succeeded. */
+export function getLastSettingsPersistError(): string | null {
+  return lastPersistErrorMessage;
+}
+
+/* ------------------------------------------------------------------ */
+/* Serialized re-read-before-write persist for the synchronous path    */
+/* (AUD-03/H-1)                                                        */
+/*                                                                     */
+/* `saveSettingsSync` stays synchronous for callers (optimistic        */
+/* in-memory update, immediate return), but the actual backend write  */
+/* is serialized on `persistChain` and RE-READS the stored document   */
+/* immediately before merging the patch onto it. A second tab that    */
+/* re-paired in the meantime therefore keeps its fresh token/apiBase: */
+/* this tab's patch (collapse/active-module toggles) is layered onto  */
+/* the fresh document instead of overwriting it with a stale cache.   */
+/* After a successful write, fields that changed in another tab and   */
+/* that neither this patch nor a later local patch touched are        */
+/* adopted into the in-memory settings, so this tab stops serving     */
+/* the stale pairing for API calls too. A failed re-read aborts the   */
+/* write entirely — never write from a stale base.                    */
+/* ------------------------------------------------------------------ */
+
+let persistChain: Promise<void> = Promise.resolve();
+
+/** Test seam: resolves once every queued synchronous persist has landed (or failed). */
+export function flushSettingsPersistForTests(): Promise<void> {
+  return persistChain;
+}
+
+function adoptForeignFields(baseAtCall: CompanionSettings, fresh: CompanionSettings, patch: Partial<CompanionSettings>): void {
+  if (!active) return;
+  const adopted: CompanionSettings = { ...active, modules: { ...active.modules } };
+  const adoptedRec = adopted as unknown as Record<string, unknown>;
+  const baseRec = baseAtCall as unknown as Record<string, unknown>;
+  const freshRec = fresh as unknown as Record<string, unknown>;
+  let changed = false;
+  for (const key of Object.keys(fresh)) {
+    if (key === "schemaVersion" || key === "modules") continue;
+    if (Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    if (adoptedRec[key] === baseRec[key] && freshRec[key] !== baseRec[key]) {
+      adoptedRec[key] = freshRec[key];
+      changed = true;
+    }
+  }
+  for (const [id, value] of Object.entries(fresh.modules)) {
+    if (adopted.modules[id] === baseAtCall.modules[id] && value !== baseAtCall.modules[id]) {
+      adopted.modules[id] = value;
+      changed = true;
+    }
+  }
+  if (changed) active = sanitize(adopted);
+}
+
+function enqueueSyncPersist(patch: Partial<CompanionSettings>, baseAtCall: CompanionSettings): void {
+  persistChain = persistChain.then(async () => {
+    let base = baseAtCall;
+    if (!storageDegraded) {
+      let raw = "";
+      try {
+        raw = await gmLoadValue<string>(V2_KEY, "");
+      } catch (err) {
+        setPersistError(err);
+        return; // never write from a stale base
+      }
+      if (raw) {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") base = sanitize(parsed);
+        } catch {
+          /* corrupt stored document: keep the call-time base */
+        }
+      }
+    }
+    const merged = applyPatch(base, patch);
+    try {
+      await gmStoreValue(V2_KEY, JSON.stringify(merged));
+    } catch (err) {
+      setPersistError(err);
+      return;
+    }
+    storageDegraded = false;
+    clearPersistError();
+    adoptForeignFields(baseAtCall, base, patch);
+    // Belt-and-braces: the handlers above already report every expected
+    // failure via listeners; this catch only guarantees one unexpected
+    // throw can never leave `persistChain` permanently rejected (which
+    // would silently skip every later synchronous save).
+  }).catch(() => undefined);
 }
 
 /**
@@ -224,31 +364,53 @@ function persistSync(): void {
 export async function saveSettings(patch: Partial<CompanionSettings>): Promise<CompanionSettings> {
   let base: CompanionSettings = active ?? (await initSettings());
   if (!storageDegraded) {
+    // Re-read-before-write (AUD-03/H-1): a backend read failure now
+    // ABORTS the save instead of falling back to the stale in-memory
+    // base — writing that base could resurrect an old pairing over a
+    // newer cross-tab one. The failure propagates to the caller (the
+    // settings form shows it) and is reported to persist listeners.
+    let raw = "";
     try {
-      const raw = await gmLoadValue<string>(V2_KEY, "");
-      if (raw) {
+      raw = await gmLoadValue<string>(V2_KEY, "");
+    } catch (err) {
+      setPersistError(err);
+      throw err;
+    }
+    if (raw) {
+      try {
         const parsed: unknown = JSON.parse(raw);
         if (parsed && typeof parsed === "object") base = sanitize(parsed);
+      } catch {
+        /* corrupt stored document: keep the in-memory base */
       }
-    } catch {
-      /* keep the in-memory base; the store below will surface real failures */
     }
   }
-  const next: CompanionSettings = sanitize({ ...base, ...patch, schemaVersion: 2 });
-  if (patch.modules) next.modules = { ...base.modules, ...patch.modules };
+  const next = applyPatch(base, patch);
   active = next;
-  await gmStoreValue(V2_KEY, JSON.stringify(next));
+  try {
+    await gmStoreValue(V2_KEY, JSON.stringify(next));
+  } catch (err) {
+    setPersistError(err);
+    throw err;
+  }
   storageDegraded = false;
+  clearPersistError();
   return next;
 }
 
-/** Synchronous-persist variant for UI state changes (collapse, active module). */
+/**
+ * Synchronous-return variant for UI state changes (collapse, active
+ * module). The in-memory settings update immediately; the backend
+ * write is serialized and re-reads the stored document right before
+ * merging (see `enqueueSyncPersist`), so a stale tab can no longer
+ * overwrite a fresh cross-tab pairing (AUD-03/H-1). Write failures
+ * are reported via `onSettingsPersistError` instead of being swallowed.
+ */
 export function saveSettingsSync(patch: Partial<CompanionSettings>): CompanionSettings {
   const current = active ?? getSettings();
-  const next: CompanionSettings = sanitize({ ...current, ...patch, schemaVersion: 2 });
-  if (patch.modules) next.modules = { ...current.modules, ...patch.modules };
+  const next = applyPatch(current, patch);
   active = next;
-  persistSync();
+  enqueueSyncPersist(patch, current);
   return next;
 }
 
@@ -261,4 +423,7 @@ export async function clearPairing(): Promise<CompanionSettings> {
 export function resetSettingsForTests(): void {
   active = null;
   storageDegraded = false;
+  persistChain = Promise.resolve();
+  lastPersistErrorMessage = null;
+  persistStatusListeners.clear();
 }
