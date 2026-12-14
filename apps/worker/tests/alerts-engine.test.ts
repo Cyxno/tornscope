@@ -924,7 +924,7 @@ suite("proactive alerts engine", () => {
 
   it("watchlist_opportunity: evaluator is capped at 200 watchlist items per evaluation (2.14.2 m7)", async () => {
     // Reserved range disjoint from every other suite's ids (files share one
-    // test DB in parallel — deal-finder perf uses 981000+).
+    // test DB in parallel — deal-finder perf uses 984000+).
     const BASE = 975_000;
     const COUNT = 201;
     const DAY_MS = 86_400_000;

@@ -14,8 +14,11 @@ import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceT
 
 /**
  * Deal Finder service suite (2.14.2). Real PostgreSQL when TEST_DATABASE_URL
- * is set. Reserved catalog id ranges (980xxx correctness, 981000+ perf);
- * everything cleaned up afterwards. Gates are the point of this suite:
+ * is set. Reserved catalog id ranges (980xxx correctness, 984000+ perf,
+ * 989xxx P1-1 buckets) — disjoint from the companion suite's 982xxx range:
+ * all files share one test DB and run in parallel, so cleanup here must
+ * only ever delete this file's own ranges (post-merge CI race, 2026-12-14).
+ * Everything cleaned up afterwards. Gates are the point of this suite:
  * thin/stale/unpriced items must NEVER surface as opportunities.
  */
 const dbUrl = process.env.TEST_DATABASE_URL ?? "";
@@ -27,7 +30,7 @@ const STRONG = 980_001;
 const THIN = 980_002;
 const STALE = 980_003;
 const UNPRICED = 980_004;
-const PERF_BASE = 981_000;
+const PERF_BASE = 984_000;
 const PERF_COUNT = 1500;
 let userA = "";
 let userB = "";
@@ -128,8 +131,11 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!dbUrl) return;
   for (const u of [userA, userB]) if (u) await db.user.delete({ where: { id: u } }).catch(() => undefined);
-  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: 980_000, lt: 983_000 } } }).catch(() => undefined);
-  await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: 980_000, lt: 983_000 } } }).catch(() => undefined);
+  // Own ranges only: correctness 980xxx, perf PERF_BASE…, P1-1 buckets 989xxx.
+  // (The previous blanket 980000–983000 also deleted the companion suite's
+  // 982xxx fixtures when files ran in parallel — post-merge CI failure.)
+  await db.tornItemPriceSnapshot.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
+  await db.tornItemCatalog.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
   await db.$disconnect();
 });
 
@@ -316,11 +322,15 @@ suite("deal finder service", () => {
     // Margin sort: DIPPER (90%) > PARTIAL (58%) > STRONG (18.75%) > overflow items (null → sentinel).
     // Page boundary lands on a null-margin item — the old -Infinity cursor
     // encoded to JSON null and page 2 would 400; the sentinel must survive.
-    const page1 = await getOpportunities(userA, { limit: 4, sort: "margin" });
+    // q:"Deal" scopes the global catalog scan to this suite's own fixtures
+    // (all named "Deal …") so parallel suites' gated items (e.g. companion
+    // STRONG) cannot shift the page boundary — test isolation, assertions
+    // unchanged.
+    const page1 = await getOpportunities(userA, { limit: 4, sort: "margin", q: "Deal" });
     expect(page1.items).toHaveLength(4);
     expect(page1.items[3]!.theoreticalNetPct).toBeNull();
     expect(page1.nextCursor).not.toBeNull();
-    const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", cursor: page1.nextCursor! });
+    const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", q: "Deal", cursor: page1.nextCursor! });
     expect(page2.items.map((i) => i.itemId)).toEqual([OVERFLOW2]);
   });
 
