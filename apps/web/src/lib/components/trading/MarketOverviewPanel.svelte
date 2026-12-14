@@ -21,6 +21,9 @@
 
   const money = (v: number | null | undefined): string => (v == null ? "—" : `$${v.toLocaleString("en-US")}`);
   const pct = (v: number | null | undefined): string => (v == null ? "—" : `${v > 0 ? "+" : ""}${v}%`);
+  // AUD-02: this caption states the server's per-mover gate verbatim
+  // (priced, ≤48h fresh, ≥7 distinct days in the exact 30d window).
+  const moverCaption = "Priced · fresh ≤48h · ≥7 distinct days in 30d · ≥2 observations in 7d";
 </script>
 
 {#if loading && !data}
@@ -49,9 +52,9 @@
   {/if}
 
   <div class="mt-6 grid gap-6 lg:grid-cols-2">
-    <Panel title="Biggest 7-day movers" caption="Items with ≥7 distinct days and ≥2 observations in 7d">
+    <Panel title="Biggest 7-day movers" caption={moverCaption}>
       {#if data.topMovers7d.length === 0}
-        <StateMessage state="empty" compact title="No movers yet" hint="Movers appear once items have enough distinct-day history." />
+        <StateMessage state="empty" compact title="No movers yet" hint="Movers appear once priced items have ≥7 distinct days in 30d, a fresh (≤48h) observation and ≥2 observations in 7d." />
       {:else}
         <div class="tsv-wrap">
           <table class="tsv-table">
@@ -69,6 +72,14 @@
           </table>
         </div>
       {/if}
+      {#if data.moversTruncated}
+        <div class="mt-3">
+          <Notice tone="warning">
+            Mover candidate scan truncated at {data.moverCandidateLimit} items (lowest item IDs first) — a
+            bigger mover beyond the cap may be missing from this list.
+          </Notice>
+        </div>
+      {/if}
     </Panel>
 
     <Panel title="Strongest signals now" caption="Top gated opportunities (30d median reference)">
@@ -82,7 +93,7 @@
               {#each data.topSignals as s (s.itemId)}
                 <tr>
                   <td>{s.name ?? `#${s.itemId}`}</td>
-                  <td class="num">{s.opportunityScore}</td>
+                  <td class="num">{s.opportunityScore}{#if s.scoreCap < 100} <span class="chip" title="Score capped by limited 30d history coverage">capped at {s.scoreCap}</span>{/if}</td>
                   <td class="num">{pct(s.deviationPct)}</td>
                   <td>{s.dataConfidence} · {s.liquidityTier}</td>
                 </tr>

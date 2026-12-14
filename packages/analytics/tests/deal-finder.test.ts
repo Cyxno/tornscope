@@ -201,6 +201,80 @@ describe("2.15.2 scoring integrity", () => {
   });
 });
 
+describe("2.16.0 AUD-02/AUD-46 summary transparency", () => {
+  it("exposes distinctDays30d and scoreCap per coverage tier (cap-veld AUD-46)", () => {
+    const thin = summarizeDealObservations({
+      points: pts([[6, 1000], [5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 1000], [0, 1000]]),
+      currentPrice: 500,
+      nowSec: NOW,
+    });
+    expect(thin.distinctDays30d).toBe(7);
+    expect(thin.scoreCap).toBe(39);
+
+    const partial = summarizeDealObservations({
+      points: pts([[9, 1000], [8, 1000], [7, 1000], [6, 1000], [5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 1000], [0, 1000]]),
+      currentPrice: 600,
+      nowSec: NOW,
+    });
+    expect(partial.distinctDays30d).toBe(10);
+    expect(partial.scoreCap).toBe(59);
+
+    const complete = summarizeDealObservations({ points: strongSeries, currentPrice: 800, nowSec: NOW });
+    expect(complete.distinctDays30d).toBe(16);
+    expect(complete.scoreCap).toBe(100);
+
+    const empty = summarizeDealObservations({ points: [], currentPrice: 800, nowSec: NOW });
+    expect(empty.distinctDays30d).toBe(0);
+    expect(empty.scoreCap).toBe(39);
+  });
+
+  it("6-vs-7 distinct days at the EXACT 30d window boundary (AUD-02)", () => {
+    const recent6: Array<{ t: number; price: number }> = pts([[25, 1000], [20, 1000], [15, 1000], [10, 1000], [5, 1000], [0, 1000]]);
+    // Oldest point 1h OUTSIDE the exact trailing-30d window: only 6 distinct
+    // days inside the window, so the gate must fail even though a calendar-
+    // day prefilter spanning 31 UTC days could count 7.
+    const outside = summarizeDealObservations({
+      points: [{ t: NOW - 30 * DAY - 3600, price: 1000 }, ...recent6],
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(outside.distinctDays30d).toBe(6);
+    expect(outside.gatesPassed).toBe(false);
+    expect(outside.gateReasons).toContain("insufficient_observations");
+
+    // Same point 1h INSIDE the exact window: 7 distinct days → gates pass.
+    const inside = summarizeDealObservations({
+      points: [{ t: NOW - 30 * DAY + 3600, price: 1000 }, ...recent6],
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(inside.distinctDays30d).toBe(7);
+    expect(inside.gatesPassed).toBe(true);
+  });
+
+  it("future point on a new UTC day does not inflate distinctDays30d (AUD-02)", () => {
+    const s = summarizeDealObservations({
+      points: [...pts([[5, 1000], [4, 1000], [3, 1000], [2, 1000], [1, 900], [0, 800]]), { t: NOW + 2 * DAY, price: 100 }],
+      currentPrice: 800,
+      nowSec: NOW,
+    });
+    expect(s.distinctDays30d).toBe(6);
+    expect(s.gatesPassed).toBe(false);
+    expect(s.gateReasons).toContain("insufficient_observations");
+  });
+
+  it("caller-supplied future lastObservedAt falls back to newest cleaned point (C-11 wrinkle)", () => {
+    const s = summarizeDealObservations({
+      points: strongSeries,
+      currentPrice: 800,
+      nowSec: NOW,
+      lastObservedAt: NOW + 86_400,
+    });
+    expect(s.lastObservedAt).toBe(NOW);
+    expect(s.gatesPassed).toBe(true);
+  });
+});
+
 describe("classifyLiquidity", () => {
   const base = { points30d: 16, distinctDays30d: 16, ageSeconds: 3600, volatilityCv30d: 0.2 };
   it("unknown: too few points or very stale", () => {

@@ -1,12 +1,26 @@
 /**
- * Deal Finder service (2.14.2). Scanner + item analysis compute ON READ
- * from TornItemPriceSnapshot observations (no persisted evaluations — the
- * result set is bounded by the priced catalog and aggregation is one
- * batched query; see perf test). SavedDeal plans are the only persisted
- * Deal Finder data and are strictly user-scoped: foreign ids answer 404.
- * A saved deal never creates a TradingTransaction or moves a position.
+ * Deal Finder service (2.14.2; 2.16.0 AUD-10 scan cache). Scanner + item
+ * analysis compute ON READ from TornItemPriceSnapshot observations (no
+ * persisted evaluations — the result set is bounded by the priced catalog
+ * and aggregation is one batched query; see perf test). The expensive
+ * user-independent part of the scan (priced catalog + 30d points +
+ * last-observed) is single-flight cached for 60s (loadDealScan below);
+ * summaries are recomputed per request at request time. SavedDeal plans are
+ * the only persisted Deal Finder data and are strictly user-scoped: foreign
+ * ids answer 404. A saved deal never creates a TradingTransaction or moves
+ * a position.
  */
-import { buildTradingMarketView, evaluatePriceTarget, summarizeDealObservations, type DealObservationSummary } from "@tornscope/analytics";
+import {
+  buildTradingMarketView,
+  DEAL_FUTURE_TOLERANCE_SECONDS,
+  DEAL_MAX_OBSERVATION_AGE_SECONDS,
+  DEAL_MIN_DISTINCT_DAYS_30D,
+  DEAL_WINDOW_30D_SECONDS,
+  DEAL_WINDOW_7D_SECONDS,
+  evaluatePriceTarget,
+  summarizeDealObservations,
+  type DealObservationSummary,
+} from "@tornscope/analytics";
 import { getPrismaClient, Prisma } from "@tornscope/database";
 import {
   calculateDeal,
@@ -64,6 +78,7 @@ function toEvaluationView(
     gatesPassed: summary.gatesPassed,
     gateReasons: summary.gateReasons,
     opportunityScore: summary.opportunityScore,
+    scoreCap: summary.scoreCap,
     scoreFactors: summary.scoreFactors,
     dataConfidence: summary.dataConfidence,
     confidenceReasons: summary.confidenceReasons,
@@ -80,6 +95,94 @@ function toEvaluationView(
     inPortfolio: flags.inPortfolio,
     targetMatches: flags.targetMatches,
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Global scan cache (2.16.0 AUD-10 / J-3)                                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The opportunity scan's expensive part is user-independent: priced catalog
+ * rows + trailing-30d snapshot points + last-observed map. Those rows are
+ * fetched ONCE per TTL window (single-flight, the decisions/stocks pattern)
+ * and shared by getOpportunities (per-user flags/filters/sort/cursor apply
+ * after) and Market Overview's top signals (no nested full scan for
+ * limit:5). Summaries are recomputed per request against the caller's
+ * nowSec, so window/freshness gates always use request time.
+ *
+ * Snapshot-day invalidation (explicit): snapshots are written ≤1/item/UTC-day
+ * by the worker catalog sync — a separate process, so no cross-process
+ * invalidation exists. The TTL is the mechanism: after UTC midnight or a
+ * sync, a cached scan can miss the newest day's points (and any catalog
+ * price change) for at most SCAN_CACHE_TTL_MS. That bounded row-staleness is
+ * the accepted trade for killing the per-request O(catalog × 30d) refetch;
+ * gate math itself is never stale (see above).
+ */
+const SCAN_CACHE_TTL_MS = 60_000;
+
+/** AUD-17: mover candidates considered per overview (lowest itemIds first). */
+const MOVER_CANDIDATE_LIMIT = 500;
+
+interface DealScanData {
+  catalog: Map<number, CatalogRow>;
+  pointsByItem: Map<number, TradingPricePoint[]>;
+  lastByItem: Map<number, Date | null>;
+}
+
+let scanCache: { expiresAt: number; promise: Promise<DealScanData> } | null = null;
+
+/** Test seam: drop the in-process scan cache (pattern: clearStocksCaches). */
+export function clearDealFinderCaches(): void {
+  scanCache = null;
+}
+
+async function loadDealScan(nowMs: number): Promise<DealScanData> {
+  const now = Date.now();
+  if (scanCache && scanCache.expiresAt > now) return scanCache.promise;
+  const db = getPrismaClient();
+  const promise = (async (): Promise<DealScanData> => {
+    const since30 = new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000);
+    const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
+    const catalogRows = await db.tornItemCatalog.findMany({
+      where: { marketPrice: { not: null, gt: 0 } },
+      select: { itemId: true, name: true, type: true, marketPrice: true },
+    });
+    const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+    if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map() };
+    const candidateIds = catalogRows.map((r) => r.itemId);
+    const [snapRows, lastGroups] = await Promise.all([
+      db.tornItemPriceSnapshot.findMany({
+        where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
+        orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+        select: { itemId: true, price: true, observedAt: true },
+      }),
+      // AUD-10: bounded groupBy (was all-history, degrading with total
+      // snapshot history). A newest observation older than the fetch window
+      // is >48h stale either way — the summarizer gates it out with
+      // lastObservedAt=null just as with its true age — and >tolerance
+      // future rows are excluded here too, so they can never poison the
+      // caller-supplied freshness timestamp.
+      db.tornItemPriceSnapshot.groupBy({
+        by: ["itemId"],
+        where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
+        _max: { observedAt: true },
+      }),
+    ]);
+    const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+    const pointsByItem = new Map<number, TradingPricePoint[]>();
+    for (const row of snapRows) {
+      const list = pointsByItem.get(row.itemId) ?? [];
+      list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
+      pointsByItem.set(row.itemId, list);
+    }
+    return { catalog, pointsByItem, lastByItem };
+  })();
+  // Evict on failure so the next caller retries instead of caching a rejection.
+  promise.catch(() => {
+    if (scanCache?.promise === promise) scanCache = null;
+  });
+  scanCache = { expiresAt: now + SCAN_CACHE_TTL_MS, promise };
+  return promise;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -149,15 +252,11 @@ export async function getOpportunities(
   const ascending = sort === "deviation"; // most negative deviation first
 
   const term = filters.q?.trim();
-  const catalogRows = await db.tornItemCatalog.findMany({
-    where: {
-      marketPrice: { not: null, gt: 0 },
-      ...(term ? { name: { contains: term, mode: "insensitive" as const } } : {}),
-    },
-    select: { itemId: true, name: true, type: true, marketPrice: true },
-  });
-  if (catalogRows.length === 0) return { items: [], nextCursor: null };
-  const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+  // AUD-10: priced catalog + 30d points come from the shared 60s scan cache;
+  // the q/watchlist/portfolio pruning below happens in memory (identical
+  // result to the old DB-side pruning, without a per-request rescan).
+  const scan = await loadDealScan(Date.now());
+  const catalog = scan.catalog;
 
   const [watchRows, positionRows, targetRows] = await Promise.all([
     db.tradingWatchlistItem.findMany({ where: { userId, active: true }, select: { itemId: true } }),
@@ -176,31 +275,17 @@ export async function getOpportunities(
     targetsByItem.set(t.itemId, list);
   }
 
-  let candidateIds = catalogRows.map((r) => r.itemId);
+  let candidateIds = [...catalog.keys()];
+  if (term) {
+    const needle = term.toLowerCase();
+    candidateIds = candidateIds.filter((id) => catalog.get(id)!.name.toLowerCase().includes(needle));
+  }
   if (filters.watchlistOnly) candidateIds = candidateIds.filter((id) => watchlistIds.has(id));
   if (filters.portfolioOnly) candidateIds = candidateIds.filter((id) => portfolioIds.has(id));
   if (candidateIds.length === 0) return { items: [], nextCursor: null };
 
-  const since30 = new Date((nowSec - 30 * 86_400) * 1000);
-  const [snapRows, lastGroups] = await Promise.all([
-    db.tornItemPriceSnapshot.findMany({
-      where: { itemId: { in: candidateIds }, observedAt: { gte: since30 } },
-      orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
-      select: { itemId: true, price: true, observedAt: true },
-    }),
-    db.tornItemPriceSnapshot.groupBy({
-      by: ["itemId"],
-      where: { itemId: { in: candidateIds } },
-      _max: { observedAt: true },
-    }),
-  ]);
-  const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
-  const pointsByItem = new Map<number, TradingPricePoint[]>();
-  for (const row of snapRows) {
-    const list = pointsByItem.get(row.itemId) ?? [];
-    list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
-    pointsByItem.set(row.itemId, list);
-  }
+  const pointsByItem = scan.pointsByItem;
+  const lastByItem = scan.lastByItem;
 
   const items: DealEvaluationView[] = [];
   for (const itemId of candidateIds) {
@@ -264,15 +349,25 @@ export async function getOpportunities(
 /* -------------------------------------------------------------------------- */
 
 /**
- * 2.15.2 Market Overview: global coverage/health aggregates + catalog-wide
- * 7d movers (≥7 distinct days in 30d, ≥2 points in 7d) + the viewer's top
- * gated opportunities. Read-only over catalog/snapshots; the movers scan
- * reuses the same summarizeDealObservations as every other surface.
+ * 2.15.2 Market Overview (+ 2.16.0 AUD-02/10/17): global coverage/health
+ * aggregates + catalog-wide 7d movers + top gated signals. Every mover is
+ * re-gated per item with the summarizer's exact trailing-30d window
+ * (priced, ≤48h fresh, ≥7 distinct days inside the window, ≥2 points in
+ * 7d) before ranking — the panel caption states exactly that gate. The
+ * mover candidate prefilter is capped (moversTruncated/moverCandidateLimit
+ * in the DTO); top signals reuse the shared scan cache instead of a nested
+ * getOpportunities(limit:5) rescan. Read-only over catalog/snapshots.
  */
 export async function getMarketOverview(userId: string): Promise<MarketOverviewResponse> {
   const db = getPrismaClient();
-  const nowSec = Math.floor(Date.now() / 1000);
-  const since30 = new Date(Date.now() - 30 * 86_400_000);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  // AUD-02: ONE exact window (summarizer constants) bounds bucket SQL, the
+  // mover prefilter and the points fetch alike — future rows beyond the
+  // tolerance never count toward distinct days anywhere below.
+  const since30 = new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000);
+  const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
+  void userId; // top signals are user-independent (no per-user flags in the DTO)
 
   const [catalogTotal, catalogPriced] = await Promise.all([
     db.tornItemCatalog.count(),
@@ -291,17 +386,22 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
       count(*) FILTER (WHERE d >= 7) AS cand7,
       count(*) FILTER (WHERE d >= 14) AS cand14
     FROM (SELECT count(DISTINCT "observedDay") AS d FROM "TornItemPriceSnapshot"
-          WHERE "observedAt" >= ${since30} GROUP BY "itemId") per_item`;
+          WHERE "observedAt" >= ${since30} AND "observedAt" <= ${untilFuture} GROUP BY "itemId") per_item`;
   const agg = aggRows[0];
   const buckets = bucketRows[0];
 
+  // AUD-17: fetch one past the cap so truncation is detected (and labelled),
+  // not silent. The prefilter window is the summarizer's exact 30d window
+  // (observedAt bounds, future rows excluded) — distinct observedDay of
+  // in-window points matches the summarizer's distinct-UTC-day count.
   const candidateRows = await db.$queryRaw<Array<{ itemId: number }>>`
     SELECT "itemId" FROM "TornItemPriceSnapshot"
-    WHERE "observedDay" >= ${since30.toISOString().slice(0, 10)}::date
-    GROUP BY "itemId" HAVING count(DISTINCT "observedDay") >= 7
+    WHERE "observedAt" >= ${since30} AND "observedAt" <= ${untilFuture}
+    GROUP BY "itemId" HAVING count(DISTINCT "observedDay") >= ${DEAL_MIN_DISTINCT_DAYS_30D}
     ORDER BY "itemId"
-    LIMIT 500`;
-  const candidateIds = candidateRows.map((r) => r.itemId);
+    LIMIT ${MOVER_CANDIDATE_LIMIT + 1}`;
+  const moversTruncated = candidateRows.length > MOVER_CANDIDATE_LIMIT;
+  const candidateIds = candidateRows.slice(0, MOVER_CANDIDATE_LIMIT).map((r) => r.itemId);
 
   const [catalogById, pointsRows] =
     candidateIds.length === 0
@@ -309,7 +409,7 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
       : await Promise.all([
           loadCatalogByIds(db, candidateIds),
           db.tornItemPriceSnapshot.findMany({
-            where: { itemId: { in: candidateIds }, observedAt: { gte: since30 } },
+            where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
             select: { itemId: true, price: true, observedAt: true },
             orderBy: { observedAt: "asc" },
           }),
@@ -328,8 +428,25 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
       currentPrice: num(catalogById.get(itemId)?.marketPrice),
       nowSec,
     });
+    // AUD-02: re-gate every mover candidate on the summarizer's exact
+    // trailing-30d window before ranking — priced, ≤48h fresh, ≥7 distinct
+    // days in-window. gatesPassed already encodes these; the explicit
+    // checks keep the mover contract (and the panel caption) true even if
+    // summarizer gates ever change.
+    if (!summary.gatesPassed) continue;
+    if (summary.currentPrice == null) continue;
+    if (summary.distinctDays30d < DEAL_MIN_DISTINCT_DAYS_30D) continue;
+    if (
+      summary.lastObservedAt == null ||
+      summary.lastObservedAt > nowSec + DEAL_FUTURE_TOLERANCE_SECONDS ||
+      nowSec - summary.lastObservedAt > DEAL_MAX_OBSERVATION_AGE_SECONDS
+    ) {
+      continue;
+    }
     if (summary.change7dPct == null) continue;
-    const points7d = (pointsByItem.get(itemId) ?? []).filter((p) => p.t >= nowSec - 7 * 86_400).length;
+    const points7d = (pointsByItem.get(itemId) ?? []).filter(
+      (p) => p.t >= nowSec - DEAL_WINDOW_7D_SECONDS && p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS
+    ).length;
     if (points7d < 2) continue;
     movers.push({
       itemId,
@@ -341,7 +458,34 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
   }
   movers.sort((a, b) => Math.abs(b.change7dPct) - Math.abs(a.change7dPct) || a.itemId - b.itemId);
 
-  const top = await getOpportunities(userId, { limit: 5 });
+  // AUD-10: reuse the shared scan for the top signals instead of a nested
+  // getOpportunities(limit: 5) full rescan. MarketTopSignalView carries no
+  // per-user flags, so this derivation is user-independent and identical to
+  // the scanner's default score ordering (score desc, itemId asc tie-break).
+  const scan = await loadDealScan(nowMs);
+  const scored: Array<{ itemId: number; name: string | null; summary: DealObservationSummary }> = [];
+  for (const [itemId, cat] of scan.catalog) {
+    const summary = summarizeDealObservations({
+      points: scan.pointsByItem.get(itemId) ?? [],
+      currentPrice: num(cat.marketPrice),
+      nowSec,
+      lastObservedAt: sec(scan.lastByItem.get(itemId) ?? null),
+    });
+    if (!summary.gatesPassed || summary.opportunityScore == null) continue;
+    scored.push({ itemId, name: cat.name, summary });
+  }
+  scored.sort((a, b) => b.summary.opportunityScore! - a.summary.opportunityScore! || a.itemId - b.itemId);
+  const topSignals: MarketOverviewResponse["topSignals"] = scored.slice(0, 5).map(({ itemId, name, summary }) => ({
+    itemId,
+    name,
+    currentPrice: summary.currentPrice,
+    referencePrice: summary.referencePrice,
+    deviationPct: summary.deviationPct,
+    opportunityScore: summary.opportunityScore!,
+    scoreCap: summary.scoreCap,
+    dataConfidence: summary.dataConfidence,
+    liquidityTier: summary.liquidityTier,
+  }));
   const dayStr = (d: Date | null | undefined): string | null => (d ? d.toISOString().slice(0, 10) : null);
 
   return {
@@ -357,16 +501,9 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
       lastObservedDay: dayStr(agg?.last_day),
     },
     topMovers7d: movers.slice(0, 5),
-    topSignals: top.items.map((i) => ({
-      itemId: i.itemId,
-      name: i.name,
-      currentPrice: i.currentPrice,
-      referencePrice: i.referencePrice,
-      deviationPct: i.deviationPct,
-      opportunityScore: i.opportunityScore!,
-      dataConfidence: i.dataConfidence,
-      liquidityTier: i.liquidityTier,
-    })),
+    moversTruncated,
+    moverCandidateLimit: MOVER_CANDIDATE_LIMIT,
+    topSignals,
   };
 }
 
@@ -398,7 +535,10 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   });
 
   const since7 = nowSec - 7 * 86_400;
-  const p7 = points.filter((p) => p.t >= since7);
+  // AUD-47/C-12: window7d stats exclude far-future rows (>now+300s tolerance,
+  // the summarizer's DEAL_FUTURE_TOLERANCE_SECONDS) — future-filter ONLY; no
+  // outlier band (that semantic stays a WS1 decision).
+  const p7 = points.filter((p) => p.t >= since7 && p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS);
 
   const position = posRow
     ? {

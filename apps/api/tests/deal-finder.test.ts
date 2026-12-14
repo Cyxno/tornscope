@@ -1,9 +1,10 @@
-import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import {
   createSavedDeal,
   deleteSavedDeal,
+  clearDealFinderCaches,
   getItemAnalysis,
   getMarketOverview,
   getOpportunities,
@@ -78,8 +79,11 @@ async function seedSnapshotsAt(itemId: number, instants: readonly Date[]): Promi
 }
 
 const bucketDelta = async (run: () => Promise<void>) => {
+  // AUD-10: the scan cache (60s TTL) must not mask just-seeded fixtures.
+  clearDealFinderCaches();
   const before = await getMarketOverview(userA);
   await run();
+  clearDealFinderCaches();
   const after = await getMarketOverview(userA);
   return {
     d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
@@ -134,12 +138,16 @@ afterAll(async () => {
   // Own ranges only: correctness 980xxx, perf PERF_BASE…, P1-1 buckets 989xxx.
   // (The previous blanket 980000–983000 also deleted the companion suite's
   // 982xxx fixtures when files ran in parallel — post-merge CI failure.)
-  await db.tornItemPriceSnapshot.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
-  await db.tornItemCatalog.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
+  await db.tornItemPriceSnapshot.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 986_000, lt: 987_000 } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
+  await db.tornItemCatalog.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 986_000, lt: 987_000 } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
   await db.$disconnect();
 });
 
 suite("deal finder service", () => {
+  // AUD-10: drop the 60s scan cache before every case so seeds made inside a
+  // case are always visible to its first read (bucketDelta clears mid-case).
+  beforeEach(() => clearDealFinderCaches());
+
   it("opportunities: gates admit only the strong item; flags reflect watchlist/portfolio/targets", async () => {
     const w = await createWatchlistItem(userA, { itemId: STRONG });
     const tx = await createTransaction(userA, { type: "buy", itemId: STRONG, quantity: 2, unitPrice: 900 });
@@ -159,6 +167,7 @@ suite("deal finder service", () => {
       expect(strong.deviationPct).toBe(-20);
       expect(strong.theoreticalNetPerUnit).toBe(150); // sell 1000 − 5% fee 50 − buy 800
       expect(strong.gatesPassed).toBe(true);
+      expect(strong.scoreCap).toBe(100); // AUD-46: 16 distinct days ≥50% coverage → uncapped
       expect(strong.opportunityScore).not.toBeNull();
       expect(strong.scoreFactors.reduce((s, f) => s + f.points, 0)).toBe(strong.opportunityScore);
       expect(strong.scoreFactors).toHaveLength(6);
@@ -248,6 +257,33 @@ suite("deal finder service", () => {
     }
   });
 
+  it("AUD-47/C-12: window7d excludes future rows beyond the 300s tolerance", async () => {
+    const FUTURE_ITEM = 980_020;
+    await upsertCatalog(FUTURE_ITEM, "Deal Future7d", 1000n);
+    await clearItem(FUTURE_ITEM);
+    try {
+      await seedSnapshots(FUTURE_ITEM, [[5, 1000n], [3, 1100n], [1, 900n], [0, 1000n]]);
+      // Far-future row (+2d) with an extreme price: must not enter window7d
+      // stats (points/max/last) — future-filter ONLY, no outlier band.
+      await db.tornItemPriceSnapshot.create({
+        data: {
+          itemId: FUTURE_ITEM,
+          price: 999_999n,
+          observedAt: new Date(Date.now() + 2 * DAY_MS),
+          observedDay: new Date(Date.UTC(new Date(Date.now() + 2 * DAY_MS).getUTCFullYear(), new Date(Date.now() + 2 * DAY_MS).getUTCMonth(), new Date(Date.now() + 2 * DAY_MS).getUTCDate())),
+          source: "torn_items_market_price",
+          quality: "observed",
+        },
+      });
+      const a = await getItemAnalysis(userA, FUTURE_ITEM);
+      expect(a.window7d.points).toBe(4);
+      expect(a.window7d.max).toBe(1100);
+      expect(a.window7d.last).toBe(1000);
+    } finally {
+      await cleanupItem(FUTURE_ITEM);
+    }
+  });
+
   it("saved deals: defaults, overrides, recompute on edit, cross-user 404, delete", async () => {
     const deal = await createSavedDeal(userA, { itemId: STRONG, buyPrice: 800, sellPrice: 1000, quantity: 3 });
     expect(deal.channel).toBe("item_market");
@@ -311,6 +347,7 @@ suite("deal finder service", () => {
     expect(partialItem).toBeDefined();
     expect(partialItem!.dataConfidence).toBe("partial");
     expect(partialItem!.opportunityScore).toBe(59); // coverage 10/30 → partial cap
+    expect(partialItem!.scoreCap).toBe(59); // AUD-46: cap is visible in the DTO, not just implied
 
     const overflowAnalysis = await getItemAnalysis(userA, OVERFLOW);
     expect(overflowAnalysis.gatesPassed).toBe(true);
@@ -353,6 +390,140 @@ suite("deal finder service", () => {
     expect(mover!.points7d).toBeGreaterThanOrEqual(7);
     expect(overview.topSignals.map((s) => s.itemId)).toContain(STRONG);
     expect(overview.topSignals[0]!.opportunityScore).toBeGreaterThan(0);
+    // AUD-17/AUD-46 additive DTO fields are always present on the overview.
+    expect(overview.moverCandidateLimit).toBe(500);
+    expect(typeof overview.moversTruncated).toBe("boolean");
+    expect([39, 59, 100]).toContain(overview.topSignals[0]!.scoreCap);
+    expect(overview.topSignals[0]!.scoreCap).toBeGreaterThanOrEqual(overview.topSignals[0]!.opportunityScore);
+  });
+
+  // AUD-02 (C-08): movers are re-gated per item (gatesPassed + priced +
+  // ≤48h fresh + ≥7 distinct days in the EXACT summarizer window) before
+  // ranking. Each bad fixture below WOULD have headlined pre-fix (≥7
+  // calendar-prefilter days, 7d change present, ≥2 points in 7d).
+  it("AUD-02 movers: stale, unpriced, 6-distinct-days and future-padded items are excluded; gated mover included", async () => {
+    const STALE_MOVER = 989_201;
+    const UNPRICED_MOVER = 989_202;
+    const SIX_DAY_MOVER = 989_203;
+    const FUTURE_PADDED = 989_204;
+    const GOOD_MOVER = 989_205;
+    const dropping10: readonly (readonly [number, bigint])[] = [
+      [9, 1000n], [8, 980n], [7, 960n], [6, 940n], [5, 920n], [4, 900n], [3, 880n], [2, 860n], [1, 840n], [0, 820n],
+    ];
+    const dropping6: readonly (readonly [number, bigint])[] = [
+      [5, 1000n], [4, 950n], [3, 900n], [2, 850n], [1, 800n], [0, 750n],
+    ];
+    try {
+      // Stale: 8 distinct days ending 5d ago (last observation >48h old).
+      await clearItem(STALE_MOVER);
+      await upsertCatalog(STALE_MOVER, "Mover Stale", 900n);
+      await seedSnapshots(STALE_MOVER, [
+        [12, 1000n], [11, 990n], [10, 980n], [9, 970n], [8, 960n], [7, 950n], [6, 940n], [5, 930n],
+      ]);
+      // Unpriced: fresh + 10 distinct days, but catalog price 0 → null.
+      await clearItem(UNPRICED_MOVER);
+      await upsertCatalog(UNPRICED_MOVER, "Mover Unpriced", 0n);
+      await seedSnapshots(UNPRICED_MOVER, dropping10);
+      // Only 6 distinct days (prefilter + exact-window gate both exclude).
+      await clearItem(SIX_DAY_MOVER);
+      await upsertCatalog(SIX_DAY_MOVER, "Mover Six Days", 700n);
+      await seedSnapshots(SIX_DAY_MOVER, dropping6);
+      // 6 real distinct days + one far-future row on a new UTC day: the old
+      // calendar prefilter counted 7 and headlined it; exact-window gating
+      // discards the future row and counts 6.
+      await clearItem(FUTURE_PADDED);
+      await upsertCatalog(FUTURE_PADDED, "Mover Future Padded", 700n);
+      await seedSnapshots(FUTURE_PADDED, dropping6);
+      await seedSnapshotsAt(FUTURE_PADDED, [new Date(Date.now() + 2 * DAY_MS)]);
+      // Control: priced, fresh today, 10 distinct days, real 7d drop.
+      await clearItem(GOOD_MOVER);
+      await upsertCatalog(GOOD_MOVER, "Mover Good", 800n);
+      await seedSnapshots(GOOD_MOVER, dropping10);
+
+      clearDealFinderCaches();
+      const ov = await getMarketOverview(userA);
+      const ids = ov.topMovers7d.map((m) => m.itemId);
+      expect(ids).not.toContain(STALE_MOVER);
+      expect(ids).not.toContain(UNPRICED_MOVER);
+      expect(ids).not.toContain(SIX_DAY_MOVER);
+      expect(ids).not.toContain(FUTURE_PADDED);
+      expect(ids).toContain(GOOD_MOVER);
+    } finally {
+      for (const id of [STALE_MOVER, UNPRICED_MOVER, SIX_DAY_MOVER, FUTURE_PADDED, GOOD_MOVER]) await cleanupItem(id);
+      clearDealFinderCaches();
+    }
+  });
+
+  // AUD-17 (C-09): >500 qualifying mover candidates must surface the
+  // truncatievlag instead of silently presenting the lowest 500 itemIds as
+  // catalog-wide. Fixture range 986xxx is cleaned in afterAll too.
+  it("AUD-17 movers: 501 qualifying candidates set moversTruncated with limit 500", async () => {
+    const TRUNC_BASE = 986_000;
+    const TRUNC_COUNT = 501;
+    try {
+      for (let start = 0; start < TRUNC_COUNT; start += 250) {
+        const batch = Array.from({ length: Math.min(250, TRUNC_COUNT - start) }, (_, k) => {
+          const i = start + k;
+          return { itemId: TRUNC_BASE + i, name: `Trunc Item ${i}`, type: "Plushie", marketPrice: 900n };
+        });
+        await db.tornItemCatalog.createMany({ data: batch, skipDuplicates: true });
+      }
+      const rows: Parameters<typeof db.tornItemPriceSnapshot.createMany>[0]["data"] = [];
+      const now = Date.now();
+      for (let i = 0; i < TRUNC_COUNT; i++) {
+        for (let d = 6; d >= 0; d--) {
+          const observedAt = new Date(now - d * DAY_MS);
+          rows.push({
+            itemId: TRUNC_BASE + i,
+            price: BigInt(1000 - d * 10),
+            observedAt,
+            observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+            source: "torn_items_market_price",
+            quality: "observed",
+          });
+        }
+      }
+      await db.tornItemPriceSnapshot.createMany({ data: rows, skipDuplicates: true });
+      clearDealFinderCaches();
+      const ov = await getMarketOverview(userA);
+      expect(ov.moversTruncated).toBe(true);
+      expect(ov.moverCandidateLimit).toBe(500);
+      expect(ov.topMovers7d.length).toBeLessThanOrEqual(5);
+    } finally {
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: TRUNC_BASE, lt: TRUNC_BASE + TRUNC_COUNT } } });
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: TRUNC_BASE, lt: TRUNC_BASE + TRUNC_COUNT } } });
+      clearDealFinderCaches();
+    }
+  }, 300_000);
+
+  // AUD-10 (J-3): the global scan is served from a 60s single-flight cache;
+  // snapshot mutations underneath it stay invisible until the TTL seam clears.
+  it("AUD-10 scan cache: cached scan hides new snapshots until clearDealFinderCaches()", async () => {
+    const CACHE_ITEM = 989_210;
+    const strong16: readonly (readonly [number, bigint])[] = [
+      [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
+      [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
+    ];
+    await clearItem(CACHE_ITEM);
+    await upsertCatalog(CACHE_ITEM, "Deal Cache Probe", 500n);
+    try {
+      await seedSnapshots(CACHE_ITEM, strong16);
+      clearDealFinderCaches();
+      const first = await getOpportunities(userA, { limit: 100, q: "Cache Probe" });
+      expect(first.items.map((i) => i.itemId)).toContain(CACHE_ITEM);
+      // Replace the history with a thin series WITHOUT clearing: the cached
+      // scan still serves the strong history (TTL 60s >> this test).
+      await clearItem(CACHE_ITEM);
+      await seedSnapshots(CACHE_ITEM, [[2, 600n], [1, 550n], [0, 500n]]);
+      const cached = await getOpportunities(userA, { limit: 100, q: "Cache Probe" });
+      expect(cached.items.map((i) => i.itemId)).toContain(CACHE_ITEM);
+      clearDealFinderCaches();
+      const fresh = await getOpportunities(userA, { limit: 100, q: "Cache Probe" });
+      expect(fresh.items.map((i) => i.itemId)).not.toContain(CACHE_ITEM);
+    } finally {
+      await cleanupItem(CACHE_ITEM);
+      clearDealFinderCaches();
+    }
   });
 
   // 2.15.2 P1-1 remediation: coverage buckets count distinct UTC days within

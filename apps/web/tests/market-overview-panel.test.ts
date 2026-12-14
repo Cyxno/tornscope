@@ -30,4 +30,22 @@ describe("market overview panel period labels (P1-1)", () => {
     expect(panel).toContain("data.coverage.itemsWith7DistinctDays === 0");
     expect(panel).toContain("Price history is still building");
   });
+
+  it("AUD-02: mover caption states the full server gate (priced + fresh + exact window)", () => {
+    expect(panel).toContain("Priced");
+    expect(panel).toContain("≤48h");
+    expect(panel).toContain("≥7 distinct days in 30d");
+    expect(panel).toContain("≥2 observations in 7d");
+  });
+
+  it("AUD-17: truncation flag + limit are labelled from the DTO", () => {
+    expect(panel).toContain("data.moversTruncated");
+    expect(panel).toContain("data.moverCandidateLimit");
+    expect(panel).toContain("truncated");
+  });
+
+  it("AUD-46: capped scores show their coverage cap in the signals table", () => {
+    expect(panel).toContain("s.scoreCap");
+    expect(panel).toContain("capped at");
+  });
 });
