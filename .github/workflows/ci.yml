@@ -92,6 +92,11 @@ jobs:
         run: node scripts/ci/route-integrity.mjs
       - name: Test (with DB-backed suites)
         run: pnpm test
+      # AUD-36: coverage regression floors (thresholds in vitest.config.ts,
+      # set just below the measured 74.7% lines baseline). Separate rerun
+      # with coverage reporting; only meaningful when the suite above passed.
+      - name: Coverage floors
+        run: pnpm test:coverage
       - name: Assert DB-backed suites actually ran
         run: |
           # Re-run a known DB-backed suite and assert it was NOT skipped

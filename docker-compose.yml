@@ -87,6 +87,10 @@ services:
       - /tmp
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-tornscope}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-tornscope}?schema=public
+      # AUD-42 review: HOME on the writable tmpfs for the prebuilt-image
+      # path too (migrator stage sets it in-image; runtime stage does not).
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
     depends_on:
       postgres:
         condition: service_healthy
@@ -120,7 +124,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       # Trust X-Forwarded-* headers behind a reverse proxy (false only for
       # direct unproxied exposure).
-      TRUST_PROXY: ${TRUST_PROXY:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-} # AUD-38: empty default ⇒ unset ⇒ fail-safe mint cap; set explicitly in .env when a proxy really fronts the API
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Proactive alerts (2.9.0): evaluation/dispatch switch + Discord delivery tuning.
       ALERTS_ENABLED: ${ALERTS_ENABLED:-true}

@@ -448,3 +448,13 @@ schema anchor comments, and live `pg_indexes`/`pg_constraint` when
 `prisma migrate deploy` so the lifecycle migration's index step no-ops
 instead of locking writers (AUD-39); do not add concurrent builds to
 migrations (Prisma runs them in a transaction).
+
+**Lock window (review F6):** the 17 validating `ADD CONSTRAINT … CHECK`
+statements in migration 41 each scan their table under a
+`SHARE ROW EXCLUSIVE` lock (sequential, inside Prisma's migration
+transaction), so writers to those tables block for the scan duration.
+On production-scale tables (`SyncRun`, `NotificationEvent`) this is a
+brief low-traffic window, not an instantaneous metadata-only change —
+schedule the deploy accordingly (the deploy gate already stops writers
+via the migrate-first boot order) and rehearse on a production copy with
+production-like row counts before scheduling.
