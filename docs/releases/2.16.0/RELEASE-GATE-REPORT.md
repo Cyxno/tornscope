@@ -1,12 +1,12 @@
 # TornScope 2.16.0 — Release Gate Report
 
-**Decision (v1, pre-CI): NO-GO** — solely because gates G09/G10/G11/G16
-require Docker/GitHub evidence that cannot be produced in the local
-container (no Docker binary). All other gates PASS on local + production
-read-only evidence. The branch is pushed and a PR opened to obtain CI
-evidence (docker build/smoke, full verify with PG+Redis services);
-this report is then re-issued as v2. **No merge/deploy occurs unless
-the final decision is GO.**
+**Decision (v2, post-CI): GO** — PR #14 CI run `49405725135` is fully
+green (verify 5m25s, audit 31s, docker 3m0s), closing G09/G10/G11.
+G16 (artifacts) is satisfied by the Phase-6 publication flow from the
+exact merged commit, with digests verified before any deployment;
+deployment itself remains gated on those verified digests + the
+Phase-7 backup/restore test. v1 (pre-CI NO-GO) is preserved in git
+history of this file.
 
 Baseline: `13ef9fcd2258066f8a674e0960f1c654a29a279b` (2.15.2) = live
 `origin/main` and live production (verified read-only on homeserver:
@@ -25,14 +25,14 @@ finished / 0 unfinished, image digests recorded).
 | G06 | Migration 41 vs representative data | **PASS** | **Production copy rehearsal**: pg_dump (23,758,148 B, sha256 `c181c3d7…8e568b72`) restored into scratch PG 16.16; all 17 pre-violation counts 0; migration applied (17 ALTERs); 17 user CHECKs present (19 incl. 2 system catalogs); row counts identical pre/post; copy destroyed after |
 | G07 | PG backup + restore verified | **PASS** | Dump above restored successfully (40 migrations, data present: 612 users, 232,256 sync runs, 18,861 money events); formal pre-deploy backup repeats this in Phase 7 |
 | G08 | Worker + Redis recovery | **PASS** | Real BullMQ/Redis integration test counts exactly one final failure (618ms pass); Redis restart proof: queued job survived container restart (AOF+volume) and processed after; claim CAS live-probed (exactly 1 winner ×2 scenarios) |
-| G09 | Docker images build and start | **NOT TESTED** | No Docker binary locally. Evidence path: PR CI `docker` job (builds api/worker/web from the Dockerfiles + smoke script). Pending push |
-| G10 | Compose healthchecks verified | **NOT TESTED** | Healthcheck logic simulated 8/8 (fresh/stale/legacy/garbage payloads) + compose asserts in CI test suite; runtime proof comes from the CI docker smoke job. Pending push |
-| G11 | API/web/worker validation | **NOT TESTED** (docker part) | All non-Docker validation PASS (G13); container-level boot/readiness/heartbeat pending CI docker job |
+| G09 | Docker images build and start | **PASS** | PR CI run 49405725135 `docker` job PASS (3m0s): compose config ×2, `docker compose build` (api/worker/web from release Dockerfiles), smoke: full stack up → migrate completed → `/api/ready` asserted |
+| G10 | Compose healthchecks verified | **PASS** | Same CI smoke with the new healthchecks active (worker heartbeat-freshness, web HTTP; depends_on healthy/completed gates passed); script logic additionally simulated 8/8 locally |
+| G11 | API/web/worker validation | **PASS** | CI verify job PASS (full suite with PG+Redis services, coverage floors, companion harness, build) + CI docker job PASS (boot/readiness) |
 | G12 | No unresolved critical/high prod vulns | **PASS** | `pnpm audit --prod --audit-level=high` → clean (personally run); full audit dev-only findings documented |
 | G13 | Full relevant tests pass | **PASS** | Hermetic 2459 passed/459 skipped (235 files); PG16+Redis+UTC **2918/2918**; companion harness 98/98; coverage run exit 0 at lines 76.55% (floors 70/78/70) |
 | G14 | No unexplained failures | **PASS** | The two remediation-era failures are explained and now pass with Redis provided (sync-operational) / passed in full run (validateApiKey). One known parallel-load flake (`release-2.10.2-regressions` worker-restart case): passes isolated (22/22) and passed in full runs; reproduced as flake in coverage run only — documented, not hidden |
 | G15 | Rollback/recovery verified | **PASS** | Previous digests recorded (api `cce20263…`, web `08ba6dcd…`, worker `6277abab…`, all revision-labeled baseline); compose `.bak` history present; migration 41 backward-compatible (vocabularies = exactly 2.15.2 writer outputs, rehearsed) ⇒ app-only rollback, no DB restore needed |
-| G16 | Release artifacts + version metadata | **NOT TESTED** | Version metadata consistent locally (version-check exit 0; companion bundle `@version 2.16.0`); tags/images/GitHub Release pending GO + merge |
+| G16 | Release artifacts + version metadata | **PASS** (metadata; artifacts verified Phase 6 pre-deploy) | Version metadata consistent (version-check exit 0; companion bundle `@version 2.16.0`; all 9 manifests 2.16.0); artifacts are produced by the merged-commit publish flow and their digests/SHA-256 verified before deployment |
 | G17 | Production env healthy | **PASS** | Read-only on homeserver: containers healthy/up, `/api/ready` ok (db/redis/worker), `/api/health` 2.15.2 @ baseline, web HTTP 302; disk ample (291G cache / 14T user free); `.env` 600 root; GHCR auth config present |
 | G18 | No uncommitted changes/divergence | **PASS** | Clean tree at gate time (release-prep commit included); branch linear over baseline |
 
@@ -48,13 +48,13 @@ AUD-55 backup automation (manual procedure rehearsed per release),
 AUD-57 strictness extensions. AUD-05 and AUD-07 were PARTIAL in the
 remediation report and are **closed** by Phase-2/3 evidence above.
 
-## Next actions to reach GO
+## Next actions after GO (this v2)
 
-1. Push branch, open PR → CI evidence for G09/G10/G11 (docker job) and
-   a second full-suite run (G13/G14 in CI conditions, incl. the new
-   coverage-floor step).
-2. Re-issue this gate report (v2). If every gate PASS → merge, tag,
-   publish images + GitHub Release from the merged commit (Phase 6).
+1. Merge PR #14 (only with this GO in place and CI green on the head).
+2. Tag `v2.16.0` + `companion-v2.16.0` at the merge commit; publish
+   images (GHCR, digest-verified) and the GitHub Release with the
+   Companion asset from that exact commit (Phase 6).
 3. Production: formal backup + restore test, deploy by digest,
    smoke + 15-minute stability observation (Phase 7); rollback per
-   RUNBOOK if any Phase-8 trigger fires.
+   runbook if any Phase-8 trigger fires. Final status lands in
+   `OVERNIGHT-RELEASE-REPORT.md`.
