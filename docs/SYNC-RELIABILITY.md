@@ -89,12 +89,21 @@ So a 10-minute resource tolerates ~20 min between runs, an hourly resource
 `progressResource` refreshes the heartbeat on every progress report, even
 zero-record pages, so a long quiet re-walk never reads as a dead worker.
 The scheduler's orphan detection and the operational derivation use the SAME
-shared threshold — there are no duplicated stale constants.
+shared threshold — there are no duplicated stale constants. (Distinct from
+this per-resource heartbeat is the worker-process heartbeat in Redis,
+written only after a completed scheduler tick — see "Hard deadlines"
+above.)
 
 ## Retry / backoff model
 
-BullMQ runs every job with `attempts: 1` **by design** (a sync must never
-auto-hammer the Torn API). Retries are schedule-level:
+Every sync job runs through the shared queue factory
+(`createSyncQueueOptions` / `SYNC_DEFAULT_JOB_OPTIONS` in
+`packages/shared/src/queues.ts`, used by BOTH the worker and the API
+producer — AUD-04): **`attempts: 2`** with a fixed 60 s backoff, i.e. one
+automatic BullMQ retry after 60 s, plus bounded retention
+(`removeOnComplete`/`removeOnFail` count 500). The failed set (last 500)
+is the de-facto dead-letter retention. Schedule-level retries on top of
+that (unchanged):
 
 | Failure | Retry schedule |
 |---|---|
@@ -102,6 +111,33 @@ auto-hammer the Torn API). Retries are schedule-level:
 | Failed category (walk resources) | ladder 1 m → 5 m → 15 m → 30 m → 1 h cap |
 | `access_denied` (runtime) / parked capability | 6 h re-check |
 | Torn 429 / transient inside a request | in-client: 4 retries, exp backoff (1.5 s base, +2 s if rate-limited, ≤ 30 % jitter) |
+
+### Final failures (dead-letter signal, AUD-05)
+
+BullMQ fires `failed` on EVERY failed attempt. The worker handler
+(`apps/worker/src/failed-jobs.ts`) distinguishes retries (debug log) from
+FINAL failures (attempts exhausted): those get a structured error log
+(`stage: "job_failed_final"`, no auto-replay — a permanently failing job
+must stay visible, not loop) and bump a cumulative snapshot persisted in
+Redis (`tornscope:worker:failed-jobs`). The API system-health service
+surfaces it — owner-visible only (AUD-25) — as
+`sync.queue.finalFailedJobs` / `sync.queue.lastFinalFailureAt`
+(`queueVisible` flag tells the UI whether counts are withheld, AUD-25
+restant). Replay procedure: [runbooks/dlq-replay.md](runbooks/dlq-replay.md).
+
+### Hard deadlines (AUD-06)
+
+- **Sync jobs:** 15 min default (`SYNC_JOB_DEADLINE_MS`, floor 60 s) — a
+  job that exceeds it fails and retries; the slot is always released.
+- **Scheduler tick:** 240 s default (`SCHEDULER_TICK_DEADLINE_MS`
+  = 4 min, floor 60 s). The worker heartbeat
+  (`tornscope:worker:heartbeat`) is written ONLY after a tick COMPLETES,
+  as JSON `{"at": <epoch ms>, "durationMs": <n>}` (legacy bare timestamps
+  stay readable in the API probe), with a 180 s TTL. A wedged tick
+  therefore goes stale in `/api/ready` instead of being masked by a
+  timer-written heartbeat. `lastTickDurationMs` in system health carries
+  the last completed tick's duration. Procedure for "heartbeat alive but
+  scheduler wedged": [runbooks/worker-wedged-scheduler.md](runbooks/worker-wedged-scheduler.md).
 
 Failures map to machine reason codes (stored in `SyncState.lastErrorKind`,
 cleared on success): `rate_limited`, `timeout`, `upstream_error`,

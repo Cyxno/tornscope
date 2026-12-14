@@ -26,14 +26,15 @@ export async function getTimeline(userId: string, rangeInput: DateRangeInput, fi
   const rows = await db.timelineEvent.findMany({
     where,
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: filters.limit,
+    // AUD-43: limit+1 probe row for exact-end nextCursor (see cursor.ts).
+    take: filters.limit + 1,
     // metadata is the raw Torn log payload (kept for renormalize) — never
     // shipped to the timeline page.
     select: { id: true, occurredAt: true, type: true, category: true, title: true, description: true, amount: true, source: true },
   });
 
   return {
-    items: rows.map((row) => ({
+    items: rows.slice(0, filters.limit).map((row) => ({
       id: row.id,
       occurredAt: Math.floor(row.occurredAt.getTime() / 1000),
       type: row.type,

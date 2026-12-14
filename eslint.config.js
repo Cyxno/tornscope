@@ -22,9 +22,17 @@ export default tseslint.config(
     files: ["**/*.ts"],
     rules: {
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
-      "@typescript-eslint/no-explicit-any": "off",
+      // AUD-57/B1 measured 2026-12-15: exactly ONE explicit any in hand-written
+      // src (worker notifications fetch) — migrated to the torn-api client in
+      // AUD-41, so the rule now errors in src. Test fake req/reply builders
+      // keep their exemption in the tests block below (8 measured sites).
+      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-empty-object-type": "off",
-      "@typescript-eslint/non-null-type-assertion": "off",
+      // AUD-57 measured 1.461 no-non-null-assertion hits (2026-12-15): the
+      // guard-then-`!` idiom under noUncheckedIndexedAccess is pervasive and
+      // deliberate — enabling this rule is rejected with that telling. (The
+      // previous key `non-null-type-assertion` named no real rule.)
+      "@typescript-eslint/no-non-null-assertion": "off",
       "no-console": "off",
       "no-undef": "off",
       "no-useless-assignment": "off",
@@ -32,7 +40,7 @@ export default tseslint.config(
   },
   {
     files: ["**/*.svelte", "**/*.test.ts", "**/tests/**"],
-    rules: { "@typescript-eslint/no-unused-vars": "off" },
+    rules: { "@typescript-eslint/no-unused-vars": "off", "@typescript-eslint/no-explicit-any": "off" },
   },
   {
     // Playwright browser fixture harness: Node script that also holds

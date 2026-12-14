@@ -6,7 +6,13 @@ export class AppError extends Error {
     readonly code: string,
     message: string,
     readonly statusCode: number = 400,
-    readonly details?: unknown
+    readonly details?: unknown,
+    /**
+     * AUD-43: structured Retry-After hint for 429s. The central error
+     * handler (server.ts) turns this into the `Retry-After` RESPONSE
+     * HEADER uniformly — routes must not hand-set the header per site.
+     */
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.name = "AppError";
@@ -21,11 +27,13 @@ export const errors = {
   tornUnavailable: (message: string) => new AppError("torn_unavailable", `Torn API is currently unavailable: ${message}`, 503),
   notFound: (what: string) => new AppError("not_found", `${what} not found`, 404),
   validation: (details: unknown) => new AppError("validation_error", "Request validation failed", 400, details),
-  cooldown: (message: string) => new AppError("cooldown", message, 429),
+  cooldown: (message: string, retryAfterSeconds?: number) => new AppError("cooldown", message, 429, undefined, retryAfterSeconds),
   /** Rate-limit denial: ALWAYS 429 with a Retry-After hint so automated
-   *  clients can back off and monitors can distinguish abuse from errors. */
+   *  clients can back off and monitors can distinguish abuse from errors.
+   *  The hint travels in details (body) AND as the Retry-After header
+   *  (AUD-43 uniform: emitted centrally by the error handler). */
   rateLimited: (message: string, retryAfterSeconds: number) =>
-    new AppError("rate_limited", message, 429, { retryAfterSeconds }),
+    new AppError("rate_limited", message, 429, { retryAfterSeconds }, retryAfterSeconds),
   forbidden: (message: string) => new AppError("forbidden", message, 403),
   conflict: (message: string) => new AppError("conflict", message, 409),
   internal: (message: string) => new AppError("internal_error", message, 500),

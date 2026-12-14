@@ -31,6 +31,22 @@ describe("cursor pagination", () => {
       { occurredAt: new Date(1_699_999_000 * 1000), id: "b" },
     ];
     expect(nextPageCursor(rows, 3)).toBeNull();
-    expect(nextPageCursor(rows, 2)).not.toBeNull();
+    // AUD-43 exact-end: rows.length === limit means NO probe row → no next
+    // page (previously this emitted a cursor to one trailing empty page).
+    expect(nextPageCursor(rows, 2)).toBeNull();
+  });
+
+  it("nextPageCursor points at the last page row when a probe row exists (AUD-43)", () => {
+    const rows = [
+      { occurredAt: new Date(1_700_000_000 * 1000), id: "a" },
+      { occurredAt: new Date(1_699_999_000 * 1000), id: "b" },
+      { occurredAt: new Date(1_699_998_000 * 1000), id: "c" }, // probe row (limit+1-th)
+    ];
+    const cursor = nextPageCursor(rows, 2);
+    expect(cursor).not.toBeNull();
+    // Continuation starts AFTER "b" — the probe row "c" is not skipped.
+    expect(decodeCursor(cursor!)).toEqual({ occurredAt: 1_699_999_000, id: "b" });
+    expect(nextPageCursor([], 2)).toBeNull();
+    expect(nextPageCursor(rows.slice(0, 1), 1)).toBeNull();
   });
 });

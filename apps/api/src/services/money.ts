@@ -94,12 +94,13 @@ export async function getMoneyEvents(userId: string, rangeInput: DateRangeInput,
   const rows = await db.moneyEvent.findMany({
     where,
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: filters.limit,
+    // AUD-43: limit+1 probe row for exact-end nextCursor (see cursor.ts).
+    take: filters.limit + 1,
     select: { id: true, occurredAt: true, category: true, subcategory: true, direction: true, amount: true, description: true, source: true },
   });
 
   return {
-    items: rows.map(toDto),
+    items: rows.slice(0, filters.limit).map(toDto),
     nextCursor: nextPageCursor(rows, filters.limit),
   };
 }

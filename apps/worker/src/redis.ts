@@ -1,16 +1,7 @@
-import type { Queue } from "bullmq";
-
 /**
- * BullMQ's `queue.client` exposes a minimal adapter interface; the runtime
- * object is ioredis. This helper returns the subset TornScope actually uses,
- * with strict types instead of `any`.
+ * AUD-41: the RedisLike surface + queueRedis extraction moved to
+ * `@tornscope/shared` (pure, no bullmq/ioredis import there — this app
+ * still constructs its own clients). This shim keeps the local import path
+ * (`./redis.js`) working for existing call sites.
  */
-export interface RedisLike {
-  ping(): Promise<string>;
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, mode: "EX", ttlSeconds: number): Promise<unknown>;
-}
-
-export async function queueRedis(queue: Queue): Promise<RedisLike> {
-  return (await queue.client) as unknown as RedisLike;
-}
+export { queueRedis, redisConnectionOptions, type RedisLike } from "@tornscope/shared";

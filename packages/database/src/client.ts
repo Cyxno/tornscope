@@ -15,14 +15,20 @@ export function getPrismaClient(): PrismaClient {
   return singleton;
 }
 
-/** Convert a Prisma BigInt to a JS number safely for API boundaries. */
+/**
+ * Convert a Prisma BigInt to a JS number for API boundaries.
+ *
+ * AUD-50 honesty note: an earlier version pretended to "flag" values beyond
+ * Number.MAX_SAFE_INTEGER — both branches returned `Number(value)`, so the
+ * branch was dead and nothing was ever flagged. Behavior is deliberately
+ * UNCHANGED (single Number() conversion): Torn money values stay far below
+ * 2^53 in practice, and every caller was already written against this
+ * rounding behavior (several `?? 0` fallbacks would turn a null here into a
+ * fabricated zero — worse than a rounded value). Code paths that need exact
+ * arithmetic must stay on BigInt end-to-end (cf. AUD-15 >2^53 replay guards
+ * in trading), NOT route through this helper.
+ */
 export function bigintToNumber(value: bigint | null | undefined): number | null {
   if (value === null || value === undefined) return null;
-  const n = Number(value);
-  if (!Number.isSafeInteger(n)) {
-    // Torn money values stay far below 2^53 in practice; flag rather than
-    // silently lose precision.
-    return Number(value);
-  }
-  return n;
+  return Number(value);
 }

@@ -329,11 +329,13 @@ export async function listAlertDeliveries(
   const rows = await db().alertDelivery.findMany({
     where: cursorCondition ? { ...where, AND: [cursorCondition] } : where,
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: limit,
+    // AUD-43: limit+1 probe row for exact-end nextCursor (see cursor.ts).
+    take: limit + 1,
     include: { channelDeliveries: { select: { channelId: true, status: true, errorKind: true, errorMessage: true, attempts: true } } },
   });
 
-  const entries: AlertDeliveryDto[] = rows.map((row) => ({
+  const pageRows = rows.slice(0, limit);
+  const entries: AlertDeliveryDto[] = pageRows.map((row) => ({
     id: row.id,
     ruleId: row.ruleId,
     triggerType: row.triggerType as AlertDeliveryDto["triggerType"],
@@ -353,10 +355,10 @@ export async function listAlertDeliveries(
       attempts: cd.attempts,
     })),
   }));
-  const last = rows[rows.length - 1];
+  const last = pageRows[pageRows.length - 1];
   return {
     entries,
-    nextCursor: rows.length < limit || !last ? null : encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }),
+    nextCursor: rows.length > limit && last ? encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }) : null,
   };
 }
 

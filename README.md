@@ -4,7 +4,7 @@
 
 TornScope is a personal historical analytics platform for Torn players. It transforms account history into meaningful insights about wealth, progression, combat, activity and long-term development — collecting continuously from day one, because Torn's own API only ever shows the present.
 
-[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.14.2)
+[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.15.2)
 [![CI](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml/badge.svg)](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml)
 [![Docker images on GHCR](https://img.shields.io/badge/images-ghcr.io%2Fcyxno-2088FF)](https://github.com/Cyxno?tab=packages&repo_name=tornscope)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
@@ -13,7 +13,7 @@ TornScope is a personal historical analytics platform for Torn players. It trans
 
 ![TornScope Overview — Paper edition](docs/images/overview-paper.webp)
 
-*Overview in the Paper edition. Current production release: **2.14.2** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.14.2). Screenshots show TornScope's synthetic demo profile; no real account data.*
+*Overview in the Paper edition. Current production release: **2.15.2** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.15.2). The `feat/2.16.0-full-quality-remediation` branch carries the unreleased 2.16.0 remediation work (package versions stay 2.15.2 until the separate version decision); 2.16.0 is **not** a released version. Screenshots show TornScope's synthetic demo profile; no real account data.*
 
 ## Why historical analytics?
 
@@ -127,7 +127,7 @@ The annotated [.env.example](.env.example) is the reference; defaults work on lo
 
 | Variable | Purpose |
 | --- | --- |
-| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.14.2) |
+| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.15.2) |
 | `POSTGRES_PASSWORD` | Database password (**required**) |
 | `API_KEY_ENCRYPTION_KEY` | 64-hex AES-256-GCM master key (**required**) |
 | `DATABASE_URL` / `REDIS_URL` | PostgreSQL and Redis connection strings |
@@ -137,7 +137,7 @@ The annotated [.env.example](.env.example) is the reference; defaults work on lo
 
 ## Deployment
 
-Runtime is a single Docker Compose stack: `web`, `api` and `worker` from GHCR (`ghcr.io/cyxno/tornscope-web`, `-api`, `-worker`, multi-arch `linux/amd64` + `linux/arm64`), plus official `postgres:16-alpine` and `redis:7-alpine` with named volumes for persistent storage. Pin the exact version tag; floating tags (`2.13.x`, `latest`) only move once all three images of a release have published.
+Runtime is a single Docker Compose stack: `web`, `api` and `worker` from GHCR (`ghcr.io/cyxno/tornscope-web`, `-api`, `-worker`, multi-arch `linux/amd64` + `linux/arm64`), plus official `postgres:16-alpine` and `redis:7-alpine`. Data persists on named volumes: `postgres-data` (`/var/lib/postgresql/data`) and `redis-data` (`/data`, Redis AOF persistence with `--appendonly yes --appendfsync everysec`, RDB snapshots off — a Redis restart must not lose queued/delayed/repeat BullMQ jobs). Pin the exact version tag; floating tags (`2.13.x`, `latest`) only move once all three images of a release have published. If the GHCR packages are private, `docker compose pull` needs a registry login first — see [docs/runbooks/ghcr-private-pull.md](docs/runbooks/ghcr-private-pull.md).
 
 ```bash
 # update: bump TORNSCOPE_VERSION in .env, then
@@ -184,8 +184,7 @@ tornscope/
 │   ├── torn-api/     Torn API v2 client (rate limiter, retry, typed endpoints)
 │   ├── database/     Prisma schema, repositories, normalizers, encryption, demo seed
 │   ├── analytics/    Pure calculation functions (no I/O)
-│   ├── shared/       Branding, contracts, Torn constants
-│   └── ui/           Shared design tokens
+│   └── shared/       Branding, contracts, Torn constants
 ├── docker/           Production Dockerfiles (api, worker, web)
 ├── docs/             Documentation index: docs/README.md
 └── docker-compose.yml
@@ -203,7 +202,8 @@ tornscope/
 | Companion | [Install](docs/COMPANION-INSTALL.md) · [Architecture & security](docs/TRADING-COMPANION.md) · [Live test checklist](docs/COMPANION-LIVE-TEST.md) |
 | Development | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Deployment | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) · [docs/BACKUP.md](docs/BACKUP.md) · [docs/HOSTED-SECURITY.md](docs/HOSTED-SECURITY.md) |
-| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.14.0.md](docs/RELEASE-NOTES-2.14.0.md) · in-app `/changelog` |
+| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.15.2.md](docs/RELEASE-NOTES-2.15.2.md) · in-app `/changelog` |
+| Operations | [Runbooks](docs/runbooks/README.md) · [Sync reliability](docs/SYNC-RELIABILITY.md) · [Architecture decisions](docs/adr/README.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
 
 The full index, including historical audits and migration reports, lives in [docs/README.md](docs/README.md).

@@ -1,7 +1,7 @@
 import { buildServer } from "./server.js";
 import { env, logger, validateVapidConfig } from "./env.js";
 import { getApiContext } from "./context.js";
-import { assertNotificationLifecycleSchema } from "@tornscope/database";
+import { assertNotificationLifecycleSchema, getPrismaClient } from "@tornscope/database";
 
 /** API entry point. */
 async function main(): Promise<void> {
@@ -25,6 +25,9 @@ async function main(): Promise<void> {
     logger.info({ signal }, "shutting down api");
     await app.close();
     await getApiContext().syncQueue.close().catch(() => undefined);
+    // AUD-50: release the Prisma pool explicitly — harmless under
+    // process.exit, correct for embedded/test reuse of the singleton.
+    await getPrismaClient().$disconnect().catch(() => undefined);
     process.exit(0);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM"));

@@ -98,7 +98,8 @@ export async function getCrimesTimeline(userId: string, rangeInput: DateRangeInp
   const rows = await db.crimeEvent.findMany({
     where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) }, ...cursorWhere(cursor) },
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: limit,
+    // AUD-43: limit+1 probe row for exact-end nextCursor (see cursor.ts).
+    take: limit + 1,
     select: { id: true, occurredAt: true, crimeName: true, crimeCategory: true, success: true, nerveUsed: true, moneyDelta: true, itemsValue: true, jailSeconds: true, metadata: true },
   });
 
@@ -108,7 +109,7 @@ export async function getCrimesTimeline(userId: string, rangeInput: DateRangeInp
   // unpriced.
   const [itemNameById, marketPriceById] = await Promise.all([loadItemNameMap(db), loadMarketPrices(db)]);
 
-  const items: CrimeEventDto[] = rows.map((r) => {
+  const items: CrimeEventDto[] = rows.slice(0, limit).map((r) => {
     const data = (r.metadata as { data?: Record<string, unknown> } | null)?.data ?? null;
     const parsed = data ? parseRewardComponents(data) : { components: [], malformed: 0 };
     return {
@@ -124,11 +125,11 @@ export async function getCrimesTimeline(userId: string, rangeInput: DateRangeInp
       otherRewards: parsed.components.map((c) => priceRewardComponent(c, itemNameById, marketPriceById)),
     };
   });
-  const last = rows[rows.length - 1];
+  const last = rows[Math.min(limit, rows.length) - 1];
   return {
     range: { from: range.from, to: range.to },
     items,
-    nextCursor: rows.length < limit || !last ? null : encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }),
+    nextCursor: rows.length > limit && last ? encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }) : null,
   } satisfies Paginated<CrimeEventDto> & CrimesTimelineResponse;
 }
 
@@ -205,10 +206,11 @@ export async function getCombatTimeline(userId: string, rangeInput: DateRangeInp
   const rows = await db.combatEvent.findMany({
     where: { userId, occurredAt: { gte: new Date(range.from * 1000), lte: new Date(range.to * 1000) }, ...cursorWhere(cursor) },
     orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-    take: limit,
+    // AUD-43: limit+1 probe row for exact-end nextCursor (see cursor.ts).
+    take: limit + 1,
     select: { id: true, occurredAt: true, direction: true, opponentName: true, result: true, respectDelta: true },
   });
-  const items: CombatEventDto[] = rows.map((r) => ({
+  const items: CombatEventDto[] = rows.slice(0, limit).map((r) => ({
     id: r.id,
     occurredAt: Math.floor(r.occurredAt.getTime() / 1000),
     direction: r.direction as CombatEventDto["direction"],
@@ -216,10 +218,10 @@ export async function getCombatTimeline(userId: string, rangeInput: DateRangeInp
     result: r.result,
     respectDelta: r.respectDelta,
   }));
-  const last = rows[rows.length - 1];
+  const last = rows[Math.min(limit, rows.length) - 1];
   return {
     range: { from: range.from, to: range.to },
     items,
-    nextCursor: rows.length < limit || !last ? null : encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }),
+    nextCursor: rows.length > limit && last ? encodeCursor({ occurredAt: Math.floor(last.occurredAt.getTime() / 1000), id: last.id }) : null,
   } satisfies Paginated<CombatEventDto> & CombatTimelineResponse;
 }
