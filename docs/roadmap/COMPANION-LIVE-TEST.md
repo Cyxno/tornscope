@@ -63,3 +63,10 @@ Specifiek per pagina letten op:
 - Paneel verdwijnt volledig: FAIL (host-destructie — noteer welke
   Torn-actie voorafging).
 - Dubbele overlays na tabwissel: FAIL.
+
+## Uitrol-update (2026-12-14)
+
+De productie-backend is inmiddels bijgewerkt naar TornScope 2.15.2
+en Companion 2.15.2 is gepubliceerd. De live-test hierboven is nog
+**niet** uitgevoerd — alle statussen blijven NOT TESTED tot de
+procedure in een echte Torn/Tampermonkey-omgeving is doorlopen.
