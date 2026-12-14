@@ -1,9 +1,11 @@
 # Companion Live Test — Settings-Timer Bugfix (2.15.2)
 
-Status: **NOT TESTED** — nog geen Companion 2.15.2-build gepubliceerd of
-live geïnstalleerd. Dit document is de uit te voeren procedure ná
-publicatie van Companion 2.15.2. Geen enkele uitkomst hieronder mag als
-PASS worden gemarkeerd voordat de procedure daadwerkelijk is doorlopen.
+Status: **NOT TESTED** — Companion 2.15.2 is gepubliceerd (2026-12-14),
+maar nog niet live geïnstalleerd/getest; de bijbehorende app-uitrol is
+op 2026-12-14 geblokkeerd op GHCR-authenticatie (productie nog 2.14.3).
+Dit document is de uit te voeren procedure. Geen enkele uitkomst
+hieronder mag als PASS worden gemarkeerd voordat de procedure
+daadwerkelijk is doorlopen.
 
 ## Voorwaarden
 
