@@ -1,5 +1,5 @@
 import { getSyncStates, getSyncCategoryStates, getPrismaClient, type SyncStateRow } from "@tornscope/database";
-import { deriveSetupPhase, normalizeCapabilitiesWithFallback, resourceAllowed, resourceRequirementLabel, SYNC_JOB_NAME, buildSyncJobId, SYNC_RESOURCES, deriveSyncOperationalState, deriveResourceIncidents, summarizeSyncMetrics, buildDataFreshness, type SyncIncident, type SyncOperationalMeta, type SyncResource, type SyncRunFact, type SyncRunMetrics } from "@tornscope/shared";
+import { deriveSetupPhase, normalizeCapabilitiesWithFallback, resourceAllowed, resourceRequirementLabel, SYNC_JOB_NAME, buildSyncJobId, buildSyncJobOptions, SYNC_RESOURCES, deriveSyncOperationalState, deriveResourceIncidents, summarizeSyncMetrics, buildDataFreshness, type SyncIncident, type SyncOperationalMeta, type SyncResource, type SyncRunFact, type SyncRunMetrics } from "@tornscope/shared";
 import { AppError } from "../errors.js";
 import { getApiContext } from "../context.js";
 import { resourceConfidence } from "./confidence.js";
@@ -439,8 +439,9 @@ export async function requestManualSync(
   await ctx.syncQueue.add(
     SYNC_JOB_NAME,
     { userId, resource, manual: true },
-    // BullMQ forbids ":" in custom job ids — build ids via the shared helper.
-    { jobId: buildSyncJobId(userId, resource, `manual${Date.now()}`) }
+    // BullMQ forbids ":" in custom job ids — build ids via the shared helper;
+    // AUD-04: job options come from the shared factory (attempts/backoff/retention).
+    buildSyncJobOptions(buildSyncJobId(userId, resource, `manual${Date.now()}`))
   );
   return { queued: true };
 }
@@ -488,7 +489,7 @@ export async function retrySyncNow(
   await ctx.syncQueue.add(
     SYNC_JOB_NAME,
     { userId, resource, manual: true },
-    { jobId: buildSyncJobId(userId, resource, `retrynow${Date.now()}`) }
+    buildSyncJobOptions(buildSyncJobId(userId, resource, `retrynow${Date.now()}`))
   );
   return { queued: true };
 }
@@ -511,7 +512,7 @@ export async function retryFailedSyncs(userId: string): Promise<{ queued: string
     await ctx.syncQueue.add(
       SYNC_JOB_NAME,
       { userId, resource: state.resource, manual: true },
-      { jobId: buildSyncJobId(userId, state.resource, `retry${Date.now()}`) }
+      buildSyncJobOptions(buildSyncJobId(userId, state.resource, `retry${Date.now()}`))
     );
     queued.push(state.resource);
   }
@@ -565,7 +566,7 @@ export async function restartBackfill(userId: string): Promise<{ queued: number;
       await ctx.syncQueue.add(
         SYNC_JOB_NAME,
         { userId, resource, manual: true },
-        { jobId: buildSyncJobId(userId, resource, `backfill${Date.now()}`) }
+        buildSyncJobOptions(buildSyncJobId(userId, resource, `backfill${Date.now()}`))
       );
       queued += 1;
     } catch {

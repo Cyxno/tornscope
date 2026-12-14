@@ -84,7 +84,12 @@ function fakeDb(seed: PriceSnapshotRow[] = []): { db: PriceSnapshotDb; rows: Pri
         async findMany({ where, select }) {
           void select;
           return rows
-            .filter((r) => r.observedAt >= where.observedAt.gte && where.itemId.in.includes(r.itemId))
+            .filter(
+              (r) =>
+                r.observedAt >= where.observedAt.gte &&
+                (where.observedAt.lt === undefined || r.observedAt < where.observedAt.lt) &&
+                where.itemId.in.includes(r.itemId)
+            )
             .map((r) => ({ itemId: r.itemId }));
         },
         async createMany({ data, skipDuplicates }) {
@@ -131,6 +136,20 @@ describe("recordCatalogPriceSnapshots", () => {
     const result = await recordCatalogPriceSnapshots(db, [entry(1, 500n)], AT);
     expect(result.inserted).toBe(1);
     expect(rows).toHaveLength(2);
+  });
+
+  // AUD-47/C-15: a FUTURE-dated row must not count as "already observed
+  // today" — the day window needs an upper bound, otherwise one skewed/
+  // backfilled future row suppresses today's real observation for that item.
+  it("a future-dated row does NOT block today (upper-bounded day window)", async () => {
+    const tomorrow = new Date("2026-12-13T10:00:00.000Z");
+    const { db, rows } = fakeDb([
+      { itemId: 1, price: 400n, observedAt: tomorrow, observedDay: utcDayStart(tomorrow), source: PRICE_SNAPSHOT_SOURCE, quality: "observed" },
+    ]);
+    const result = await recordCatalogPriceSnapshots(db, [entry(1, 500n)], AT);
+    expect(result.inserted).toBe(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ itemId: 1, price: 500n, observedDay: utcDayStart(AT) });
   });
 
   it("DB day-uniqueness converges even when both writers miss the day-read", async () => {

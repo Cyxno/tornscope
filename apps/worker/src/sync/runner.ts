@@ -138,8 +138,18 @@ export async function runResourceSync(
   }
   logger.info({ userId, resource, stage: "job_started" }, "sync job started");
 
+  // AUD-20: AbortController linked to the handler deadline below. Once it
+  // fires, progress/heartbeat writes from the zombie handler are DROPPED
+  // (marked in logs once) instead of interleaving with the retry attempt.
+  const abortController = new AbortController();
+  let zombieProgressLogged = false;
+
   // Time-based liveness for the whole run (cleared on every exit path below).
   const runHeartbeat = setInterval(() => {
+    if (abortController.signal.aborted) {
+      clearInterval(runHeartbeat);
+      return;
+    }
     void progressResource(ctx.db, userId, resource, 0).catch(() => undefined);
   }, RUN_HEARTBEAT_INTERVAL_MS);
   const stopRunHeartbeat = (): void => clearInterval(runHeartbeat);
@@ -201,6 +211,15 @@ export async function runResourceSync(
   // cursor is only advanced by completeResource after the handler returns).
   let committed = 0;
   const onProgress = (recordsSoFar: number): void => {
+    if (abortController.signal.aborted) {
+      // Zombie handler writing progress after the deadline: drop it (the
+      // retry attempt owns bookkeeping now) and say so exactly once.
+      if (!zombieProgressLogged) {
+        zombieProgressLogged = true;
+        logger.warn({ userId, resource, stage: "zombie_progress_dropped" }, "sync progress dropped: hard deadline already exceeded");
+      }
+      return;
+    }
     const delta = recordsSoFar - committed;
     if (delta > 0) {
       committed = recordsSoFar;
@@ -227,12 +246,16 @@ export async function runResourceSync(
         force: opts.force === true,
         capabilities: caps,
         onProgress,
+        // AUD-20: cooperative deadline signal — handlers stop at checkpoints
+        // instead of running on as zombies after the deadline fires.
+        signal: abortController.signal,
         setPhase: (p) => {
           phase.phase = p;
         },
       }),
       phase,
-      SYNC_JOB_DEADLINE_MS
+      SYNC_JOB_DEADLINE_MS,
+      { controller: abortController }
     );
     phase.phase = "db:commit_result";
     logger.info({ userId, resource, stage: "records_written", records: result.records }, "torn responses normalized and written");

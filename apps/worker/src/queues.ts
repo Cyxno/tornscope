@@ -1,5 +1,6 @@
 import { Queue, Worker, type ConnectionOptions, type Processor } from "bullmq";
 import {
+  createSyncQueueOptions,
   SCHEDULER_QUEUE,
   SCHEDULER_TICK_JOB_ID,
   SCHEDULER_TICK_JOB_NAME,
@@ -24,19 +25,10 @@ export function connectionOptions(redisUrl: string): ConnectionOptions {
 }
 
 export function createSyncQueue(redisUrl: string): Queue<SyncJobData> {
-  return new Queue<SyncJobData>(SYNC_QUEUE, {
-    connection: connectionOptions(redisUrl),
-    defaultJobOptions: {
-      removeOnComplete: { count: 500 },
-      removeOnFail: { count: 500 },
-      // A sync must not hang forever; Torn pagination is bounded per handler
-      // and the runner enforces a hard deadline (deadline.ts). One retry after
-      // a fixed backoff so a transient failure (incl. deadline) is retried
-      // while the queue keeps draining either way.
-      attempts: 2,
-      backoff: { type: "fixed", delay: 60_000 },
-    },
-  });
+  // AUD-04: attempts/backoff/retention defaults live in the shared factory
+  // (@tornscope/shared queues.ts) so the API producer inherits the same
+  // policy — never hand-roll defaultJobOptions here again.
+  return new Queue<SyncJobData>(SYNC_QUEUE, createSyncQueueOptions({ url: redisUrl }));
 }
 
 export function createSyncWorker(redisUrl: string, processor: Processor<SyncJobData>): Worker {

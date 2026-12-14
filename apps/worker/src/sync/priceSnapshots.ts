@@ -58,7 +58,7 @@ export interface RecordPriceSnapshotsResult {
 export interface PriceSnapshotDb {
   tornItemPriceSnapshot: {
     findMany(args: {
-      where: { observedAt: { gte: Date }; itemId: { in: number[] } };
+      where: { observedAt: { gte: Date; lt: Date }; itemId: { in: number[] } };
       select: { itemId: true };
     }): Promise<Array<{ itemId: number }>>;
     createMany(args: { data: PriceSnapshotRow[]; skipDuplicates: true }): Promise<{ count: number }>;
@@ -85,6 +85,23 @@ export function parseCatalogMarketPrice(raw: unknown): bigint | null {
 /** UTC start of the day containing `d` — the dedupe window boundary. */
 export function utcDayStart(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/** UTC start of the NEXT day — the exclusive upper bound of `d`'s day window. */
+export function utcDayEnd(d: Date): Date {
+  return new Date(utcDayStart(d).getTime() + 86_400_000);
+}
+
+/**
+ * AUD-47/C-15: the "today" window is [dayStart, dayEnd) — UPPER-bounded.
+ * Without `lt`, a future-dated row (clock skew, manual backfill, buggy
+ * writer) counts as "already observed today" and suppresses today's real
+ * observation for that item (and makes the early trigger believe today is
+ * covered). Future rows stay in the table; they just never claim a past or
+ * current day. Idempotence is unchanged: (itemId, observedDay) unique.
+ */
+export function utcDayWindow(d: Date): { gte: Date; lt: Date } {
+  return { gte: utcDayStart(d), lt: utcDayEnd(d) };
 }
 
 /**
@@ -130,12 +147,12 @@ export async function recordCatalogPriceSnapshots(
 ): Promise<RecordPriceSnapshotsResult> {
   const positiveIds = [...new Set(entries.filter((e) => e.marketPrice != null && e.marketPrice > 0n).map((e) => e.itemId))];
 
-  const dayStart = utcDayStart(observedAt);
   const alreadyRows =
     positiveIds.length === 0
       ? []
       : await db.tornItemPriceSnapshot.findMany({
-          where: { observedAt: { gte: dayStart }, itemId: { in: positiveIds } },
+          // AUD-47/C-15: upper-bounded window — future rows never block today.
+          where: { observedAt: utcDayWindow(observedAt), itemId: { in: positiveIds } },
           select: { itemId: true },
         });
   const alreadyObservedToday = new Set(alreadyRows.map((r) => r.itemId));

@@ -1,7 +1,7 @@
 import { RateLimiter, TornApiClient, TornEndpoints, type TornClientLogger } from "@tornscope/torn-api";
 import { EncryptionService, encryptionFromEnv, getPrismaClient, type PrismaClientType } from "@tornscope/database";
 import { Queue } from "bullmq";
-import { SCHEDULER_QUEUE, SYNC_QUEUE } from "@tornscope/shared";
+import { createSyncQueueOptions, SYNC_QUEUE } from "@tornscope/shared";
 import { env, logger } from "./env.js";
 
 /** Shape needed to decrypt a stored credential. */
@@ -19,18 +19,18 @@ export class ApiContext {
   readonly db: PrismaClientType;
   readonly rateLimiter: RateLimiter;
   readonly syncQueue: Queue;
-  readonly schedulerQueue: Queue;
   private readonly encryption: EncryptionService;
 
   constructor() {
     this.db = getPrismaClient();
     this.encryption = encryptionFromEnv();
     this.rateLimiter = new RateLimiter(env.tornMinRequestIntervalMs);
-    // Same queues as the worker consumer; names and options live in
-    // @tornscope/shared so producer and consumer cannot drift.
-    const connection = { url: env.redisUrl };
-    this.syncQueue = new Queue(SYNC_QUEUE, { connection });
-    this.schedulerQueue = new Queue(SCHEDULER_QUEUE, { connection });
+    // AUD-04: the sync queue is built through the SHARED factory so manual/
+    // init/backfill jobs inherit the worker's attempts/backoff/retention
+    // defaults (previously hand-rolled here with NO defaultJobOptions — I-1).
+    // The API's dead `schedulerQueue` (zero usages, never closed) is removed;
+    // the live scheduler queue belongs to the worker alone.
+    this.syncQueue = new Queue(SYNC_QUEUE, createSyncQueueOptions({ url: env.redisUrl }));
   }
 
   encryptApiKey(plaintext: string) {
