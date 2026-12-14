@@ -89,6 +89,95 @@ function fixturePlayerState(nowSec) {
 }
 
 function itemContext(itemId) {
+  // S13 P1-2 fixtures (real server payload shapes):
+  // 210 = thin data (partial, unscored, thin_coverage reason, no history fields)
+  // 211 = partial data WITH score (capped-style 59, thin_coverage reason)
+  // 212 = null/unavailable data (no price, no factors, no history fields)
+  if (itemId === 210 || itemId === 211 || itemId === 212) {
+    const base = {
+      itemId,
+      name: `Item ${itemId}`,
+      currentPrice: 950_000,
+      referencePrice: 1_000_000,
+      deviationPct: -5,
+      theoreticalNetPerUnit: 25_000,
+      theoreticalNetPct: 2.5,
+      points30d: 28,
+      lastObservedAt: Math.floor(Date.now() / 1000) - 3600,
+      opportunityScore: null,
+      scoreFactors: [
+        { key: "deviation", label: "Price below 30d median", points: 6, max: 30 },
+        { key: "margin", label: "Theoretical net margin", points: 3, max: 25 },
+        { key: "confidence", label: "Data confidence", points: 8, max: 15 },
+        { key: "freshness", label: "Observation freshness", points: 10, max: 10 },
+        { key: "liquidity", label: "Liquidity evidence", points: 2, max: 10 },
+        { key: "volatility", label: "Price stability", points: 10, max: 10 },
+      ],
+      signals: [],
+      confidenceReasons: [],
+      min30d: 900_000,
+      max30d: 1_100_000,
+      average30d: 1_000_000,
+      volatilityCv30d: 0.05,
+      dataConfidence: "complete",
+      liquidityTier: "strong",
+      gateReasons: [],
+      onWatchlist: false,
+      priceTargets: [],
+    };
+    if (itemId === 210) {
+      return {
+        ...base,
+        name: "ThinItem",
+        opportunityScore: null,
+        confidenceReasons: ["thin_coverage"],
+        min30d: null,
+        max30d: null,
+        average30d: null,
+        volatilityCv30d: null,
+        dataConfidence: "partial",
+        liquidityTier: "limited",
+        gateReasons: ["insufficient_observations"],
+        points30d: 6,
+      };
+    }
+    if (itemId === 211) {
+      return {
+        ...base,
+        name: "PartialItem",
+        currentPrice: 760_000,
+        opportunityScore: 59,
+        signals: ["below_30d_range"],
+        confidenceReasons: ["thin_coverage"],
+        min30d: 800_000,
+        max30d: 1_200_000,
+        average30d: 950_000,
+        volatilityCv30d: 0.12,
+        dataConfidence: "partial",
+        liquidityTier: "limited",
+        points30d: 10,
+      };
+    }
+    return {
+      ...base,
+      name: "NullItem",
+      currentPrice: null,
+      referencePrice: null,
+      deviationPct: null,
+      theoreticalNetPerUnit: null,
+      theoreticalNetPct: null,
+      points30d: 0,
+      lastObservedAt: null,
+      scoreFactors: [],
+      min30d: null,
+      max30d: null,
+      average30d: null,
+      volatilityCv30d: null,
+      dataConfidence: "unavailable",
+      liquidityTier: "unknown",
+      gateReasons: ["no_current_price", "insufficient_observations", "no_reference_price", "stale_observation"],
+    };
+  }
   return {
     itemId,
     name: itemId === 206 ? "Xanax" : `Item ${itemId}`,
@@ -241,6 +330,18 @@ const PAGES = {
   // unlabeled variant is selected by query string instead of path.
   "/trade.php?unlabeled=1": () =>
     page("Trade", `<div><a href="trade.php?item=206">Xanax</a> x2</div>`),
+  // S13 P1-2: own line = thin fixture (210), counterparty = partial+score (211).
+  "/trade.php?s13=1": () =>
+    page(
+      "Trade",
+      `<div><h3>Your items</h3><a href="trade.php?item=210">ThinItem</a> x1</div>
+       <div><h3>Their items</h3><a href="trade.php?item=211">PartialItem</a> x1</div>`
+    ),
+  "/bazaar.php?s13=1": () =>
+    page(
+      "Bazaar",
+      `<table><tr><td><a href="bazaar.php?item=210"><span class="name">ThinItem</span></a> 1 in stock</td></tr></table>`
+    ),
   "/csp.php": () =>
     page("CSP fixture", `<p>assistant ignores style-src for structure</p>`, {
       // No unsafe-inline: panel styles may be blocked, structure must survive.
@@ -417,6 +518,33 @@ async function waitForNodeText(cdp, selector, needle, timeoutMs = 9000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if ((await nodeText(cdp, selector)).includes(needle)) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+/**
+ * Visibility probe for the first node matching `selector` (S13 P1-2):
+ * rendered AND visibly laid out. Combined with node-scoped textContent this
+ * cannot be satisfied by bundle <script> source text.
+ */
+async function nodeIsVisible(cdp, selector) {
+  const nodeId = await findSelectorNodeId(cdp, selector);
+  if (!nodeId) return false;
+  const { object } = await cdp.send("DOM.resolveNode", { nodeId });
+  const res = await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration:
+      "function() { const r = this.getBoundingClientRect(); const s = getComputedStyle(this); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0'; }",
+    returnByValue: true,
+  });
+  return res.result?.value === true;
+}
+
+async function waitForVisibleNodeText(cdp, selector, needle, timeoutMs = 9000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await nodeIsVisible(cdp, selector)) && (await nodeText(cdp, selector)).includes(needle)) return true;
     await new Promise((r) => setTimeout(r, 200));
   }
   return false;
@@ -720,21 +848,88 @@ async function main() {
       await ctx.close();
     }
 
-    /* S13 — 2.15.2 P0.4: item card renders factors/signals/range; trade line shows score suffix */
+    /* S13 — 2.15.2 P1-2: genuine rendering assertions on VISIBLE DOM nodes.
+       All checks scope text to rendered companion nodes (.ts-card / .ts-body)
+       via nodeText/waitForVisibleNodeText — never document-wide text search,
+       which also matches the injected bundle's own <script> source and could
+       pass vacuously. Fixtures: A=206 normal score, B=210 thin, C=211 partial
+       with score, D=212 null/unavailable. */
     {
+      // Fixture A — normal score (206, complete, scored)
       const { ctx, page, cdp } = await newScenarioPage("legacy");
       await page.goto(`${base}/imarket.php#/item/206`);
       await injectBundle(page);
-      check("S13 P0.4: score factors rendered", await waitForText(cdp, "Score factors"));
-      check("S13 P0.4: 30d range rendered", await waitForText(cdp, "30d range"));
-      check("S13 P0.4: sharp-drop signal rendered", await waitForText(cdp, "Sharp 7d drop"));
+      check("S13 A: score chip renders in visible card", await waitForVisibleNodeText(cdp, ".ts-card", "Score 72"));
+      const cardA = await nodeText(cdp, ".ts-card");
+      check("S13 A: score factors with values render in card", cardA.includes("Score factors") && cardA.includes("Dev 6/30") && cardA.includes("Conf 15/15"));
+      check("S13 A: sharp-drop signal renders in card", cardA.includes("Signals") && cardA.includes("Sharp 7d drop"));
+      check("S13 A: 30d range and average/CV render in card", cardA.includes("30d range") && cardA.includes("$900,000 – $1,100,000") && cardA.includes("30d average") && cardA.includes("CV 0.05"));
+      check("S13 A: confidence renders in card", cardA.includes("Data complete"));
       await ctx.close();
     }
     {
+      // Fixture A continued — trade line score suffix (node-scoped)
       const { ctx, page, cdp } = await newScenarioPage("legacy");
       await page.goto(`${base}/trade.php`);
       await injectBundle(page);
-      check("S13 P0.4: trade line shows score suffix", await waitForText(cdp, "(Score 72)"));
+      check("S13 A: trade line shows score suffix in panel body", await waitForVisibleNodeText(cdp, ".ts-body", "Xanax (Score 72)"));
+      await ctx.close();
+    }
+    {
+      // Fixture B — thin data (210, partial, unscored, thin_coverage)
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php#/item/210`);
+      await injectBundle(page);
+      check("S13 B: thin item renders in visible card", await waitForVisibleNodeText(cdp, ".ts-card", "ThinItem"));
+      const cardB = await nodeText(cdp, ".ts-card");
+      check("S13 B: confidence notes render thin-coverage reason", cardB.includes("Confidence notes") && cardB.includes("thin coverage (<15 distinct days in 30d)"));
+      check("S13 B: no score is claimed for thin data", cardB.includes("Opportunity score unavailable") && !cardB.includes("Score factors") && !cardB.includes("Dev 6/30"));
+      check("S13 B: no invented history fields render", !cardB.includes("30d range") && !cardB.includes("30d average"));
+      await ctx.close();
+    }
+    {
+      // Fixture B/C — trade + bazaar line suffixes from line.context
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/trade.php?s13=1`);
+      await injectBundle(page);
+      check("S13 B/C: trade thin line shows (thin data) in panel body", await waitForVisibleNodeText(cdp, ".ts-body", "ThinItem (thin data)"));
+      check("S13 B/C: trade partial line shows (Score 59) in panel body", await waitForVisibleNodeText(cdp, ".ts-body", "PartialItem (Score 59)"));
+      await page.goto(`${base}/bazaar.php?s13=1`);
+      await injectBundle(page);
+      check("S13 B: bazaar thin line shows (thin data) in panel body", await waitForVisibleNodeText(cdp, ".ts-body", "ThinItem (thin data)"));
+      await ctx.close();
+    }
+    {
+      // Fixture C — partial data with score (211, partial, thin_coverage reason)
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      await page.goto(`${base}/imarket.php#/item/211`);
+      await injectBundle(page);
+      check("S13 C: partial item renders in visible card", await waitForVisibleNodeText(cdp, ".ts-card", "PartialItem"));
+      const cardC = await nodeText(cdp, ".ts-card");
+      check("S13 C: capped score and partial confidence render", cardC.includes("Score 59") && cardC.includes("Data partial"));
+      check("S13 C: factors and below-range signal render", cardC.includes("Score factors") && cardC.includes("Below 30d range"));
+      check("S13 C: confidence notes explain partial coverage", cardC.includes("Confidence notes") && cardC.includes("thin coverage (<15 distinct days in 30d)"));
+      check("S13 C: range and average/CV render", cardC.includes("$800,000 – $1,200,000") && cardC.includes("CV 0.12"));
+      await ctx.close();
+    }
+    {
+      // Fixture D — null/unavailable data (212): UI stays usable, no JS errors,
+      // no leaked undefined/NaN/null, no invented factors/signals/history.
+      const { ctx, page, cdp } = await newScenarioPage("legacy");
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err?.message ?? err)));
+      await page.goto(`${base}/imarket.php#/item/212`);
+      await injectBundle(page);
+      check("S13 D: null item renders in visible card", await waitForVisibleNodeText(cdp, ".ts-card", "NullItem"));
+      const cardD = await nodeText(cdp, ".ts-card");
+      check("S13 D: unavailable confidence and gate note render", cardD.includes("Data unavailable") && cardD.includes("Opportunity score unavailable"));
+      check("S13 D: no factors/signals/history rows for null data", !cardD.includes("Score factors") && !cardD.includes("Signals") && !cardD.includes("30d range") && !cardD.includes("30d average"));
+      check("S13 D: no undefined/NaN/null leaks into the card", !cardD.includes("undefined") && !cardD.includes("NaN") && !cardD.includes("null"));
+      check("S13 D: no page JavaScript errors", pageErrors.length === 0, pageErrors.join(" | "));
+      // Negative control: the bundle <script> (present in the DOM) DOES contain
+      // these literals document-wide, yet the scoped card assertions above
+      // passed/failed on rendered nodes only — script text cannot satisfy them.
+      check("S13 control: script literals exist document-wide but not in fixture D card", (await searchText(cdp, "Score factors")) > 0 && !cardD.includes("Score factors"));
       await ctx.close();
     }
 
