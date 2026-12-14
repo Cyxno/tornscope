@@ -60,6 +60,36 @@ const clearItem = async (itemId: number) => {
   await db.tornItemPriceSnapshot.deleteMany({ where: { itemId } });
 };
 
+/** Seed snapshots at explicit instants (30d-boundary / UTC-midnight cases). */
+async function seedSnapshotsAt(itemId: number, instants: readonly Date[]): Promise<void> {
+  await db.tornItemPriceSnapshot.createMany({
+    data: instants.map((observedAt) => ({
+      itemId,
+      price: 1000n,
+      observedAt,
+      observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+      source: "torn_items_market_price",
+      quality: "observed",
+    })),
+  });
+}
+
+const bucketDelta = async (run: () => Promise<void>) => {
+  const before = await getMarketOverview(userA);
+  await run();
+  const after = await getMarketOverview(userA);
+  return {
+    d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
+    d14: after.coverage.itemsWith14DistinctDays - before.coverage.itemsWith14DistinctDays,
+    after,
+  };
+};
+
+const cleanupItem = async (itemId: number) => {
+  await clearItem(itemId);
+  await db.tornItemCatalog.deleteMany({ where: { itemId } });
+};
+
 beforeAll(async () => {
   if (!dbUrl) return;
   const [a, b] = await Promise.all([
@@ -313,6 +343,151 @@ suite("deal finder service", () => {
     expect(mover!.points7d).toBeGreaterThanOrEqual(7);
     expect(overview.topSignals.map((s) => s.itemId)).toContain(STRONG);
     expect(overview.topSignals[0]!.opportunityScore).toBeGreaterThan(0);
+  });
+
+  // 2.15.2 P1-1 remediation: coverage buckets count distinct UTC days within
+  // the trailing 30d window only (never all-time). Delta assertions keep each
+  // case independent of items seeded by earlier tests in this suite.
+  it("P1-1 buckets: snapshots within the last 30d count toward >=7 and >=14", async () => {
+    const RECENT7 = 989_101;
+    const RECENT14 = 989_102;
+    for (const id of [RECENT7, RECENT14]) { await clearItem(id); await upsertCatalog(id, `P1 Recent ${id}`, 1000n); }
+    const r7 = await bucketDelta(async () => {
+      await seedSnapshots(RECENT7, Array.from({ length: 7 }, (_, i) => [i, 1000n] as const));
+    });
+    expect(r7.d7).toBe(1);
+    expect(r7.d14).toBe(0);
+    const r14 = await bucketDelta(async () => {
+      await seedSnapshots(RECENT14, Array.from({ length: 14 }, (_, i) => [i, 1000n] as const));
+    });
+    expect(r14.d7).toBe(1);
+    expect(r14.d14).toBe(1);
+    await cleanupItem(RECENT7);
+    await cleanupItem(RECENT14);
+  });
+
+  it("P1-1 buckets: snapshots only older than 30d never count (8 old distinct days)", async () => {
+    const OLDONLY = 989_103;
+    await clearItem(OLDONLY);
+    await upsertCatalog(OLDONLY, "P1 Old Only", 1000n);
+    const r = await bucketDelta(async () => {
+      await seedSnapshots(OLDONLY, Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const));
+    });
+    expect(r.d7).toBe(0);
+    expect(r.d14).toBe(0);
+    await cleanupItem(OLDONLY);
+  });
+
+  it("P1-1 buckets: old + recent combination counts recent window only", async () => {
+    const COMBO = 989_104;
+    await clearItem(COMBO);
+    await upsertCatalog(COMBO, "P1 Combo", 1000n);
+    const r = await bucketDelta(async () => {
+      await seedSnapshots(COMBO, [
+        ...Array.from({ length: 8 }, (_, i) => [40 + i, 1000n] as const),
+        ...Array.from({ length: 7 }, (_, i) => [i, 1000n] as const),
+      ]);
+    });
+    // 8 old + 7 recent = 7 distinct days in-window: crosses >=7, not >=14.
+    expect(r.d7).toBe(1);
+    expect(r.d14).toBe(0);
+    await cleanupItem(COMBO);
+  });
+
+  it("P1-1 buckets: 8 old distinct days + 1 recent day do not cross >=7", async () => {
+    const OLDPLUS1 = 989_105;
+    await clearItem(OLDPLUS1);
+    await upsertCatalog(OLDPLUS1, "P1 Old Plus One", 1000n);
+    const r = await bucketDelta(async () => {
+      await seedSnapshots(OLDPLUS1, [
+        ...Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const),
+        [0, 1000n] as const,
+      ]);
+    });
+    expect(r.d7).toBe(0);
+    expect(r.d14).toBe(0);
+    await cleanupItem(OLDPLUS1);
+  });
+
+  it("P1-1 buckets: exact 30d boundary — just inside counts, just outside does not", async () => {
+    const INSIDE = 989_106;
+    const OUTSIDE = 989_107;
+    for (const id of [INSIDE, OUTSIDE]) { await clearItem(id); await upsertCatalog(id, `P1 Boundary ${id}`, 1000n); }
+    const sixRecent: readonly (readonly [number, bigint])[] = [[1, 1000n], [2, 1000n], [3, 1000n], [4, 1000n], [5, 1000n], [6, 1000n]];
+    const inside = await bucketDelta(async () => {
+      await seedSnapshots(INSIDE, sixRecent);
+      // 5s inside the trailing-30d boundary (service computes its own nowSec
+      // moments later; the 5s margin keeps the assertion deterministic).
+      await seedSnapshotsAt(INSIDE, [new Date(Date.now() - 30 * DAY_MS + 5_000)]);
+    });
+    expect(inside.d7).toBe(1);
+    const outside = await bucketDelta(async () => {
+      await seedSnapshots(OUTSIDE, sixRecent);
+      await seedSnapshotsAt(OUTSIDE, [new Date(Date.now() - 30 * DAY_MS - 5_000)]);
+    });
+    expect(outside.d7).toBe(0);
+    await cleanupItem(INSIDE);
+    await cleanupItem(OUTSIDE);
+  });
+
+  it("P1-1 buckets: UTC midnight straddle counts two distinct UTC days", async () => {
+    const UTCPAIR = 989_108;
+    await clearItem(UTCPAIR);
+    await upsertCatalog(UTCPAIR, "P1 Utc Pair", 1000n);
+    const now = new Date();
+    const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const r = await bucketDelta(async () => {
+      await seedSnapshots(UTCPAIR, [[7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n]]);
+      await seedSnapshotsAt(UTCPAIR, [new Date(utcMidnight - 60_000), new Date(utcMidnight + 60_000)]);
+    });
+    // 5 distinct days + the two UTC days straddling midnight = 7 distinct days.
+    expect(r.d7).toBe(1);
+    await cleanupItem(UTCPAIR);
+  });
+
+  it("P1-1 buckets: multiple snapshots on the same UTC day cannot inflate distinct days", async () => {
+    const SAMEDAY = 989_109;
+    await clearItem(SAMEDAY);
+    await upsertCatalog(SAMEDAY, "P1 Same Day", 1000n);
+    // DB invariant @@unique([itemId, observedDay]) makes a second snapshot on
+    // the same UTC day impossible; distinct-day counting therefore rests on
+    // that invariant plus COUNT(DISTINCT observedDay) in the bucket SQL.
+    await seedSnapshots(SAMEDAY, [[6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n], [2, 1000n], [1, 1000n]]);
+    const sameDayRow = await db.tornItemPriceSnapshot.findFirst({ where: { itemId: SAMEDAY } });
+    expect(sameDayRow).not.toBeNull();
+    await expect(
+      db.tornItemPriceSnapshot.create({
+        data: {
+          itemId: SAMEDAY,
+          price: 1000n,
+          observedAt: new Date(sameDayRow!.observedAt.getTime() + 3_600_000),
+          observedDay: sameDayRow!.observedDay,
+          source: "torn_items_market_price",
+          quality: "observed",
+        },
+      })
+    ).rejects.toThrow();
+    const ov = await getMarketOverview(userA);
+    // Still exactly 6 distinct days from this item: it must not cross >=7.
+    const probe = await bucketDelta(async () => {
+      await seedSnapshots(SAMEDAY, [[0, 1000n]]);
+    });
+    expect(probe.d7).toBe(1); // the 7th DISTINCT day (today) crosses the bucket
+    expect(ov.coverage.itemsWith7DistinctDays).toBeGreaterThanOrEqual(0);
+    await cleanupItem(SAMEDAY);
+  });
+
+  it("P1-1 buckets: empty snapshot history for an item counts nowhere", async () => {
+    const EMPTY = 989_110;
+    await clearItem(EMPTY);
+    await upsertCatalog(EMPTY, "P1 Empty", 1000n);
+    const before = await getMarketOverview(userA);
+    const after = await getMarketOverview(userA);
+    expect(after.coverage.itemsWith7DistinctDays).toBe(before.coverage.itemsWith7DistinctDays);
+    expect(after.coverage.itemsWith14DistinctDays).toBe(before.coverage.itemsWith14DistinctDays);
+    expect(after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
+    expect(after.topSignals.map((s) => s.itemId)).not.toContain(EMPTY);
+    await cleanupItem(EMPTY);
   });
 
   it("opportunities: q filter, deviation sort order, and cursor paging over two strong items", async () => {

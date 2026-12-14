@@ -351,7 +351,9 @@ export interface MarketOverviewResponse {
     catalogPriced: number;
     itemsWithSnapshots: number;
     distinctSnapshotDays: number;
+    /** Items with ≥7 distinct UTC snapshot days within the trailing 30d window. */
     itemsWith7DistinctDays: number;
+    /** Items with ≥14 distinct UTC snapshot days within the trailing 30d window. */
     itemsWith14DistinctDays: number;
     firstObservedDay: string | null;
     lastObservedDay: string | null;

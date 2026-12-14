@@ -283,11 +283,15 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
     SELECT count(DISTINCT "itemId") AS items, count(DISTINCT "observedDay") AS days,
            min("observedDay") AS first_day, max("observedDay") AS last_day
     FROM "TornItemPriceSnapshot"`;
+  // 2.15.2 P1 remediation: the ≥7/≥14 buckets count distinct UTC days inside
+  // the trailing 30d window (same exact observedAt window the summarizer and
+  // the frontend "(30d)" labels use) — never all-time history.
   const bucketRows = await db.$queryRaw<Array<{ cand7: bigint; cand14: bigint }>>`
     SELECT
       count(*) FILTER (WHERE d >= 7) AS cand7,
       count(*) FILTER (WHERE d >= 14) AS cand14
-    FROM (SELECT count(DISTINCT "observedDay") AS d FROM "TornItemPriceSnapshot" GROUP BY "itemId") per_item`;
+    FROM (SELECT count(DISTINCT "observedDay") AS d FROM "TornItemPriceSnapshot"
+          WHERE "observedAt" >= ${since30} GROUP BY "itemId") per_item`;
   const agg = aggRows[0];
   const buckets = bucketRows[0];
 
