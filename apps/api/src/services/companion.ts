@@ -20,6 +20,7 @@ import { getPrismaClient } from "@tornscope/database";
 import {
   COMPANION_DEFAULT_SCOPES,
   COMPANION_SCOPES,
+  COMPANION_TOKEN_DEFAULT_EXPIRES_IN_DAYS,
   calculateDeal,
   dealFeePreset,
   type CompanionBazaarContextResponse,
@@ -92,7 +93,7 @@ function toTokenView(row: {
 
 export async function createCompanionToken(
   userId: string,
-  input: { label?: string; expiresInDays?: number; scopes?: CompanionScope[] }
+  input: { label?: string; expiresInDays?: number | null; scopes?: CompanionScope[] }
 ): Promise<CompanionTokenCreatedView> {
   // Scope choice (2.15.0): omitted = legacy default (all scopes, so
   // existing clients/tokens are unaffected). Provided = sanitized
@@ -113,24 +114,42 @@ export async function createCompanionToken(
   if (!owner) throw errors.notFound("User");
   if (owner.isDemo) throw errors.accessDenied("Companion tokens cannot be created for the demo profile.");
   const now = new Date();
-  const active = await db.companionToken.count({
-    where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-  });
-  if (active >= MAX_ACTIVE_TOKENS_PER_USER) {
-    throw errors.conflict(
-      `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active Companion tokens. Revoke one before creating another.`
-    );
-  }
   const token = TOKEN_PREFIX + randomBytes(32).toString("base64url");
-  const row = await db.companionToken.create({
-    data: {
-      userId,
-      label: input.label?.trim() ? input.label.trim() : null,
-      tokenHash: hashToken(token),
-      scopes: grantedScopes,
-      expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000) : null,
-    },
-  });
+  // AUD-11 (F-1): omitted lifetime defaults to 90 days; only an explicit
+  // `null` opts out into never-expires. Tokens created before this default
+  // keep their stored expiresAt untouched (no retroactive expiry).
+  const lifetimeDays = input.expiresInDays === undefined ? COMPANION_TOKEN_DEFAULT_EXPIRES_IN_DAYS : input.expiresInDays;
+  const label = input.label?.trim() ? input.label.trim() : null;
+  const expiresAt = lifetimeDays ? new Date(now.getTime() + lifetimeDays * 86_400_000) : null;
+  // AUD-53 (D-4): cap check + insert run in ONE Serializable transaction so
+  // two concurrent creates for the same profile cannot both pass the count
+  // and overshoot MAX_ACTIVE_TOKENS_PER_USER. A serialization failure
+  // (P2034) just retries the whole attempt once — the cap answer or the
+  // insert is then recomputed against fresh state.
+  const attemptCreate = () =>
+    db.$transaction(
+      async (tx) => {
+        const active = await tx.companionToken.count({
+          where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        });
+        if (active >= MAX_ACTIVE_TOKENS_PER_USER) {
+          throw errors.conflict(
+            `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active Companion tokens. Revoke one before creating another.`
+          );
+        }
+        return tx.companionToken.create({
+          data: { userId, label, tokenHash: hashToken(token), scopes: grantedScopes, expiresAt },
+        });
+      },
+      { isolationLevel: "Serializable" }
+    );
+  let row: Awaited<ReturnType<typeof attemptCreate>>;
+  try {
+    row = await attemptCreate();
+  } catch (err) {
+    if ((err as { code?: unknown })?.code !== "P2034") throw err;
+    row = await attemptCreate();
+  }
   return { ...toTokenView(row), token };
 }
 

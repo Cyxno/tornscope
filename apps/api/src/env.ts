@@ -1,10 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import pino from "pino";
+import { clampIntEnv } from "@tornscope/shared";
 
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
   redact: {
-    paths: ["apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization", "req.headers.authorization"],
+    // AUD-54 (F-7): name-based redaction widened — push endpoints embed the
+    // subscription capability token, `auth`/`p256dh` are push key material,
+    // `token`/`encryptedKey` are credential material. A field with any of
+    // these names must never reach logs at any nesting depth.
+    paths: [
+      "apiKey", "api_key", "key", "*.apiKey", "*.api_key", "*.key", "authorization", "req.headers.authorization",
+      "endpoint", "token", "url", "p256dh", "auth", "encryptedKey",
+      "*.endpoint", "*.token", "*.url", "*.p256dh", "*.auth", "*.encryptedKey",
+    ],
     censor: "[REDACTED]",
   },
 });
@@ -39,6 +48,29 @@ function parseTrustProxy(raw: string | undefined): boolean | string {
     );
   }
   return value;
+}
+
+/**
+ * AUD-38 (F-2) fail-safe for anonymous-profile minting: when TRUST_PROXY is
+ * entirely UNSET the operator has not declared the proxy topology, yet
+ * parseTrustProxy defaults to trusting forwarded headers. In that state the
+ * per-IP guest-mint cap is lowered to this stricter bound — a missing
+ * proxyconfig must shrink the mint budget, never silently keep the normal
+ * one (behind a misconfigured proxy every guest would otherwise share one
+ * bucket, or a spoofable X-Forwarded-For would mint a fresh bucket each).
+ * Setting TRUST_PROXY explicitly (true/false/subnet list, as every compose
+ * variant does) restores the configured HOSTED_PROFILE_CREATIONS_PER_IP_PER_HOUR.
+ * Header source: auth.ts keys the cap on Fastify's req.ip — resolved from
+ * the X-Forwarded-For chain ONLY under this trust decision, never a raw
+ * header read — so this knob and the cap share one trust decision.
+ */
+export const GUEST_MINT_FAILSAFE_CAP_PER_HOUR = 5;
+
+/** Effective guest-mint cap: configured limit when TRUST_PROXY is explicit,
+ *  else min(configured, fail-safe cap). Pure + exported for env tests. */
+export function resolveProfileCreationLimit(trustProxyRaw: string | undefined, configuredLimit: number): number {
+  if (trustProxyRaw !== undefined && trustProxyRaw.trim() !== "") return configuredLimit;
+  return Math.min(configuredLimit, GUEST_MINT_FAILSAFE_CAP_PER_HOUR);
 }
 
 /** Decoded byte length of a base64url/base64 VAPID value, or null when the
@@ -127,8 +159,8 @@ export const env = {
   },
   alerts: {
     enabled: !/^(false|0|off|no)$/i.test((process.env.ALERTS_ENABLED ?? "").trim()),
-    discordTimeoutMs: clampInt(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),
-    deliveryMaxRetries: clampInt(process.env.ALERT_DELIVERY_MAX_RETRIES, 5, 0, 10),
+    discordTimeoutMs: clampIntEnv(process.env.DISCORD_WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),
+    deliveryMaxRetries: clampIntEnv(process.env.ALERT_DELIVERY_MAX_RETRIES, 5, 0, 10),
   },
   /**
    * Build identity (roadmap #9): the root package.json is the CANONICAL
@@ -146,13 +178,25 @@ export const env = {
   hosted: {
     /** Active sessions allowed per profile; oldest (by last-seen) are
      *  revoked beyond this when a new session is created. */
-    maxSessionsPerProfile: clampInt(process.env.HOSTED_MAX_SESSIONS_PER_PROFILE, 10, 1, 50),
-    /** Anonymous profile creations per IP per hour. */
-    profileCreationsPerIpPerHour: clampInt(process.env.HOSTED_PROFILE_CREATIONS_PER_IP_PER_HOUR, 20, 1, 500),
+    maxSessionsPerProfile: clampIntEnv(process.env.HOSTED_MAX_SESSIONS_PER_PROFILE, 10, 1, 50),
+    /** Anonymous profile creations per IP per hour (configured value; the
+     *  EFFECTIVE cap goes through resolveProfileCreationLimit — see the
+     *  AUD-38 fail-safe above). */
+    profileCreationsPerIpPerHour: clampIntEnv(process.env.HOSTED_PROFILE_CREATIONS_PER_IP_PER_HOUR, 20, 1, 500),
     /** Active push devices per profile. */
-    maxPushDevices: clampInt(process.env.HOSTED_MAX_PUSH_DEVICES, 10, 1, 25),
+    maxPushDevices: clampIntEnv(process.env.HOSTED_MAX_PUSH_DEVICES, 10, 1, 25),
   },
 } as const;
+
+// AUD-38 (F-2): make the missing-proxyconfig fail-safe visible at boot —
+// the guest-mint cap is lowered (resolveProfileCreationLimit) until the
+// operator declares the topology explicitly.
+if (process.env.TRUST_PROXY === undefined || process.env.TRUST_PROXY.trim() === "") {
+  logger.warn(
+    "TRUST_PROXY is not set — defaulting to proxy trust with the fail-safe guest-mint cap. " +
+      "Set TRUST_PROXY explicitly (true behind the web proxy, false for direct exposure, or a subnet list) to restore the configured mint cap."
+  );
+}
 
 /**
  * Normalized ALLOWED_ORIGINS (V1.0 hardening): full ORIGIN strings
@@ -208,8 +252,5 @@ function resolveBuildVersion(): { version: string; environment: string } {
   return { version: version || "0.0.0-dev", environment: process.env.ENV_LABEL?.trim() || "Production" };
 }
 
-function clampInt(raw: string | undefined, fallback: number, min: number, max: number): number {
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(parsed)));
-}
+// AUD-41: clampIntEnv imported from @tornscope/shared (was a local copy,
+// byte-identical to the worker's clampNumber).
