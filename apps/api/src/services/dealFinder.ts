@@ -540,30 +540,46 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   // outlier band (that semantic stays a WS1 decision).
   const p7 = points.filter((p) => p.t >= since7 && p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS);
 
-  const position = posRow
-    ? {
-        quantity: posRow.quantity,
-        averageCost: buildTradingMarketView(
-          {
-            quantity: posRow.quantity,
-            totalCostBasis: Number(posRow.totalCostBasis),
-            costBasisKnown: posRow.costBasisKnown,
-            realizedPnl: Number(posRow.realizedPnl),
-            realizedPnlComplete: posRow.realizedPnlComplete,
-          },
-          currentPrice
-        ).averageCost,
-        totalCostBasis: posRow.costBasisKnown ? Number(posRow.totalCostBasis) : null,
-        costBasisKnown: posRow.costBasisKnown,
-      }
-    : null;
+  const position = (() => {
+    if (!posRow) return null;
+    // AUD-01 review F1: legacy rows can carry negative/unsafe "known"
+    // basis from the pre-fix replay — mask exactly like trading
+    // positionToView (safe-range + non-negative), never Number(bigint).
+    const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+    const basisSafe =
+      posRow.totalCostBasis >= 0n && posRow.totalCostBasis <= MAX_SAFE_BIG ? Number(posRow.totalCostBasis) : null;
+    const knownEffective = posRow.costBasisKnown && basisSafe !== null;
+    const realizedSafe =
+      posRow.realizedPnl >= -MAX_SAFE_BIG && posRow.realizedPnl <= MAX_SAFE_BIG ? Number(posRow.realizedPnl) : null;
+    return {
+      quantity: posRow.quantity,
+      averageCost: buildTradingMarketView(
+        {
+          quantity: posRow.quantity,
+          totalCostBasis: basisSafe ?? 0,
+          costBasisKnown: knownEffective,
+          realizedPnl: realizedSafe ?? 0,
+          realizedPnlComplete: posRow.realizedPnlComplete && realizedSafe !== null,
+        },
+        currentPrice
+      ).averageCost,
+      totalCostBasis: knownEffective ? basisSafe : null,
+      costBasisKnown: knownEffective,
+    };
+  })();
 
+  // AUD-16 review F9: target satisfaction on this surface honors the same
+  // freshness gate as portfolio valuation (latest snapshot observation).
+  const targetFreshness = {
+    nowSec,
+    priceObservedAtSec: snapDesc.length ? Math.floor(snapDesc[0]!.observedAt.getTime() / 1000) : null,
+  };
   const targets = targetRows.map((t) => ({
     id: t.id,
     direction: t.direction as "below" | "above",
     thresholdPrice: Number(t.thresholdPrice),
     enabled: t.enabled,
-    satisfiedNow: evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice),
+    satisfiedNow: evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice, targetFreshness),
   }));
 
   const window7 = summarizeWindow7(p7);

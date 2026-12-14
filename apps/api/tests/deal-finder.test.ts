@@ -371,6 +371,34 @@ suite("deal finder service", () => {
     expect(page2.items.map((i) => i.itemId)).toEqual([OVERFLOW2]);
   });
 
+  it("AUD-01 review F1: legacy negative known basis is masked in the item-analysis position DTO", async () => {
+    const LEGACY = 989_300;
+    await clearItem(LEGACY);
+    await upsertCatalog(LEGACY, "Deal Legacy", 300n);
+    await seedSnapshots(LEGACY, [[1, 300n], [0, 300n]]);
+    await db.tradingPosition.create({
+      data: {
+        userId: userA,
+        itemId: LEGACY,
+        quantity: 6,
+        totalCostBasis: -200n,
+        costBasisKnown: true,
+        realizedPnl: 0n,
+        realizedPnlComplete: true,
+        quantitySource: "manual",
+      },
+    });
+    try {
+      const analysis = await getItemAnalysis(userA, LEGACY);
+      expect(analysis.position).not.toBeNull();
+      expect(analysis.position!.costBasisKnown).toBe(false);
+      expect(analysis.position!.totalCostBasis).toBeNull();
+      expect(analysis.position!.averageCost).toBeNull();
+    } finally {
+      await db.tradingPosition.deleteMany({ where: { userId: userA, itemId: LEGACY } });
+    }
+  });
+
   it("2.15.2 market overview: coverage aggregates, catalog-wide mover, top signals", async () => {
     const MOVER = 980_010;
     await clearItem(MOVER);

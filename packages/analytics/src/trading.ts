@@ -405,7 +405,23 @@ export function summarizePriceHistory(
     if (medianPrice > 0) {
       const low = medianPrice / TRADING_OUTLIER_MEDIAN_FACTOR;
       const high = medianPrice * TRADING_OUTLIER_MEDIAN_FACTOR;
-      const kept = sorted.filter(([, price]) => price >= low && price <= high);
+      const inBand = (price: number): boolean => price >= low && price <= high;
+      // Review F4: drop only ISOLATED glitches (both neighbors in-band).
+      // A genuine regime shift (consecutive out-of-band points, incl. the
+      // newest point) is data, not noise — the previous band-everything
+      // filter erased real >10× regime changes from every statistic.
+      const kept = sorted.filter(([, price], i, arr) => {
+        if (inBand(price)) return true;
+        const prev = arr[i - 1];
+        const prevPrev = arr[i - 2];
+        const next = arr[i + 1];
+        // Interior isolated glitch: both neighbors in-band → drop.
+        if (prev && next && inBand(prev[1]) && inBand(next[1])) return false;
+        // Trailing isolated glitch: two preceding in-band points confirm —
+        // drop; a regime shift (out-of-band predecessor) is kept.
+        if (!next && prev && prevPrev && inBand(prev[1]) && inBand(prevPrev[1])) return false;
+        return true;
+      });
       if (kept.length > 0) sorted = kept;
     }
   }

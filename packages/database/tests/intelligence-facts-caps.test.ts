@@ -80,5 +80,40 @@ suite("gatherRecordsFacts caps (AUD-09)", () => {
     // Networth: 4y-old snapshot outside the datavenster is excluded.
     expect(facts.networthSnapshots).toHaveLength(2);
     expect(Math.max(...facts.networthSnapshots.map((s) => s.total))).toBe(2_000_000);
+    // Cap-hit (20k) also raises the AUD-09 disclosure flag.
+    expect(facts.truncated).toBe(true);
+  }, 60_000);
+
+  it("AUD-09 review F3: sparse ancient-only history discloses truncated via window exclusion (no cap hit)", async () => {
+    const user = await db.user.create({ data: { displayName: `facts-window-${randomUUID().slice(0, 8)}`, role: "user" }, select: { id: true } });
+    userIds.push(user.id);
+    const uid = user.id;
+    const rows = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        userId: uid,
+        occurredAt: new Date((nowSec - 4 * 365 * DAY + i * 3600) * 1000),
+        category: "salary",
+        direction: "income",
+        amount: 999_000n,
+        source: "test",
+        sourceRef: `facts-window:old:${uid}:${i}`,
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        userId: uid,
+        occurredAt: new Date((nowSec - i * 3600) * 1000),
+        category: "salary",
+        direction: "income",
+        amount: 100n,
+        source: "test",
+        sourceRef: `facts-window:new:${uid}:${i}`,
+      })),
+    ];
+    await db.moneyEvent.createMany({ data: rows, skipDuplicates: true });
+
+    const facts = await gatherRecordsFacts(db, uid, nowSec);
+    // Far below every row cap — only the 3y window excludes rows.
+    expect(facts.truncated).toBe(true);
+    expect(facts.moneyEvents).toHaveLength(10);
+    expect(facts.moneyEvents.every((e) => e.amount === 100)).toBe(true);
   }, 60_000);
 });

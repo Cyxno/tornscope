@@ -561,12 +561,24 @@ export async function gatherRecordsFacts(
   // AUD-09 review (M1): disclose bounded reads upward so record labels
   // cannot claim complete stored history. Cap-hit detection mirrors the
   // dashboard pattern (length >= cap; exact-cap may false-positive).
-  const truncated =
+  let truncated =
     networthRows.length >= RECORDS_MAX_ROWS ||
     moneyRows.length >= RECORDS_MAX_ROWS ||
     drugRows.length >= RECORDS_MAX_ROWS ||
     statRows.length >= RECORDS_MAX_ROWS ||
     trips.length >= RECORDS_MAX_ROWS;
+  if (!truncated) {
+    // AUD-09 review F3: rows older than the trailing-3y window are also
+    // excluded even when nothing hit the row cap — probe existence so the
+    // "all stored history" label never overclaims for sparse histories.
+    const [oldMoney, oldDrugs, oldNetworth, oldTravel] = await Promise.all([
+      db.moneyEvent.count({ where: { userId, occurredAt: { lt: windowFrom } } }),
+      db.drugEvent.count({ where: { userId, occurredAt: { lt: windowFrom } } }),
+      db.networthSnapshot.count({ where: { userId, capturedAt: { lt: windowFrom } } }),
+      db.travelEvent.count({ where: { userId, departedAt: { lt: windowFrom } } }),
+    ]);
+    truncated = oldMoney > 0 || oldDrugs > 0 || oldNetworth > 0 || oldTravel > 0;
+  }
 
   return {
     truncated,
