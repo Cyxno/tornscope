@@ -176,7 +176,7 @@ libs), `pnpm vitest run apps/companion/tests/…`,
   body-vervanging inclusief observer-verlies), kan een restant bestaan.
   Aanbevolen live-check na een volgende release: Settings openen op
   Travel/Home, 60s observeren, invoer behouden controleren
-  (`docs/COMPANION-LIVE-TEST.md`-aanvulling).
+  (`docs/roadmap/COMPANION-LIVE-TEST.md`).
 - Host-observer voegt een lichte, correct afgebroken observer toe op
   `<html>` (alleen childList); geen interval-duplicatie mogelijk
   (single-shot constructie + destroy-disconnect).

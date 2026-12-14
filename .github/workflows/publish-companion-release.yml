@@ -119,7 +119,8 @@ jobs:
           fi
 
           grep -q '^// @name[[:space:]]*TornScope Companion$' "$asset"
-          grep -q "^// @version[[:space:]]*${COMPANION_VERSION}$" "$asset"
+          version_pattern="$(printf '%s' "$COMPANION_VERSION" | sed 's/\./\\./g')"
+          grep -q "^// @version[[:space:]]*${version_pattern}$" "$asset"
           echo "Canonical bundle verified: $actual_sha256"
           echo "ASSET_PATH=$asset" >> "$GITHUB_ENV"
 
