@@ -37,9 +37,15 @@ let failAt: { categoryId: number; page: number } | null = null;
 
 function makeLogs(categoryId: number, title: string, category: string, count: number, startId: number, makeData: (i: number) => Record<string, unknown>): FakeLog[] {
   const rows: FakeLog[] = [];
+  // Anchor fixtures at creation time, not module-import time: the handler's
+  // 180d window is computed from execution nowSec, and the oldest fixture log
+  // sits exactly on the window edge — with import-anchored timestamps it
+  // falls outside once import→test elapsed exceeds the 120s cursor overlap
+  // (post-merge CI flake: expected 50 hunting logs, got 49).
+  const baseSec = Math.floor(Date.now() / 1000);
   for (let i = 0; i < count; i++) {
     // Spread over the last 180 days, newest last (sorted desc by paginator).
-    const ts = nowSec - Math.floor((count - i) * (180 * DAY) / count);
+    const ts = baseSec - Math.floor((count - i) * (180 * DAY) / count);
     rows.push({ id: String(startId + i), timestamp: ts, details: { id: 1, title, category }, data: makeData(i), params: {} });
   }
   return rows;
