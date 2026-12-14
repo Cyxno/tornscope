@@ -557,3 +557,33 @@ suite("daily summary — dates, isolation, capability tiers, demo", () => {
     expect(s.drugs.xanax.confirmedPersonal).toBe(0);
   });
 });
+
+suite("daily summary — AUD-08 caps", () => {
+  it("money cap keeps newest rows only and flags analysisTruncated", async () => {
+    const p = await makeProfile("DAILY-CAP", FULL_CAPS);
+    await caughtUpStates(p.id);
+    // 150 salary rows that day: oldest 50 @ 9999, newest 100 @ 100.
+    await db.moneyEvent.createMany({
+      data: Array.from({ length: 150 }, (_, i) => ({
+        userId: p.id,
+        occurredAt: new Date((dayStart + 60 + i * 60) * 1000),
+        category: "salary",
+        direction: "income",
+        amount: i < 50 ? 9999n : 100n,
+        source: "test",
+        sourceRef: `daily-cap:${p.id}:${i}`,
+      })),
+      skipDuplicates: true,
+    });
+    const prevEnv = process.env.DAILY_SUMMARY_MAX_MONEY_ROWS;
+    process.env.DAILY_SUMMARY_MAX_MONEY_ROWS = "100";
+    try {
+      const s = await summaryFor(p);
+      expect(s.cashFlow.received.value).toBe(10_000);
+      expect(s.analysisTruncated).toBe(true);
+    } finally {
+      if (prevEnv === undefined) delete process.env.DAILY_SUMMARY_MAX_MONEY_ROWS;
+      else process.env.DAILY_SUMMARY_MAX_MONEY_ROWS = prevEnv;
+    }
+  });
+});

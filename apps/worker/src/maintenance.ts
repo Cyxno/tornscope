@@ -1,6 +1,7 @@
 import { getPrismaClient, type PrismaClientType } from "@tornscope/database";
 import { getSetting, setSetting } from "@tornscope/database";
 import { logger } from "./env.js";
+import { mapWithConcurrency } from "./scheduler.js";
 
 /**
  * Deterministic maintenance: abandoned anonymous profile cleanup and
@@ -83,15 +84,19 @@ export async function runMaintenance(opts: MaintenanceOptions): Promise<Maintena
   });
 
   const dbAny = db as unknown as Record<string, { count: (args: { where: { userId: string } }) => Promise<number> }>;
+  // AUD-21 (J-5): history probes run in parallel per candidate (was up to
+  // 15 sequential counts per guest); candidates themselves are pooled
+  // below. Worst in-flight ≈ 4 candidates × 15 indexed counts — bounded.
   const hasAnyHistory = async (userId: string): Promise<boolean> => {
-    for (const table of HISTORY_TABLES) {
-      const model = dbAny[table];
-      if (!model) continue;
-      if ((await model.count({ where: { userId } })) > 0) return true;
-    }
-    // FactionMembership rows are personal projections too.
-    if ((await db.factionMembership.count({ where: { userId } })) > 0) return true;
-    return false;
+    const counts = await Promise.all([
+      ...HISTORY_TABLES.map(async (table) => {
+        const model = dbAny[table];
+        return model ? model.count({ where: { userId } }) : 0;
+      }),
+      // FactionMembership rows are personal projections too.
+      db.factionMembership.count({ where: { userId } }),
+    ]);
+    return counts.some((n) => n > 0);
   };
 
   const cutoff = new Date(Date.now() - opts.guestRetentionDays * 86_400_000);
@@ -108,13 +113,21 @@ export async function runMaintenance(opts: MaintenanceOptions): Promise<Maintena
     take: opts.maxGuestsPerRun ?? 200,
   });
 
-  let guestsDeleted = 0;
-  for (const candidate of candidates) {
-    if (await hasAnyHistory(candidate.id)) continue;
+  // AUD-21 (J-5): bounded-parallel candidate processing (was a fully
+  // sequential 15-counts-per-guest walk). Deletion eligibility is
+  // unchanged — every candidate is still proven history-free first.
+  const outcomes = await mapWithConcurrency(candidates, 4, async (candidate) => {
+    if (await hasAnyHistory(candidate.id)) return false;
     await db.userSession.deleteMany({ where: { userId: candidate.id } });
     await db.appSetting.deleteMany({ where: { userId: candidate.id } });
     await db.user.delete({ where: { id: candidate.id } });
-    guestsDeleted += 1;
+    return true;
+  });
+  const guestsDeleted = outcomes.filter((o) => o.status === "fulfilled" && o.value).length;
+  for (const outcome of outcomes) {
+    if (outcome.status === "rejected") {
+      logger.error({ err: (outcome.reason as Error).message }, "guest cleanup failed for candidate");
+    }
   }
 
   return { guestsDeleted, sessionsDeleted: sessionsDeleted.count, skipped: false };
@@ -173,6 +186,108 @@ export async function cleanupSyncRuns(
   return deleted;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Price-snapshot retention (AUD-22, J-6)                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * TornItemPriceSnapshot grows ~catalog/day forever (~350k rows/year) with
+ * no retention. Policy: delete rows older than the retention window in
+ * 5k batches (cleanupSyncRuns precedent), with ONE conservative carve-out
+ * — each item's NEWEST observation overall is always kept, even when
+ * stale. That preserves lastObserved/_max semantics exactly: the deal
+ * finder gates on _max freshness (now bounded to its 30d fetch window,
+ * AUD-10), and a stale item's newest row still truthfully reports its
+ * last observation instead of vanishing. Coverage aggregates that count
+ * all-time distinct days/items therefore shrink to the retained window —
+ * disclosed here, accepted by the conservative default.
+ *
+ * Default 730 days (env SNAPSHOT_RETENTION_DAYS, clamped 90..3650; the
+ * 90d floor stays far above the 30d deal-finder window). The observedAt
+ * index already exists (schema @@index([observedAt])) — no migration.
+ */
+export const SNAPSHOT_RETENTION_DEFAULT_DAYS = 730;
+export const SNAPSHOT_RETENTION_MIN_DAYS = 90;
+export const SNAPSHOT_RETENTION_MAX_DAYS = 3650;
+/** snapshot_ensure:* claim rows for past UTC days can never re-claim. */
+export const SNAPSHOT_CLAIM_RETENTION_DAYS = 90;
+
+export function resolveSnapshotRetentionDays(raw: string | undefined): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return SNAPSHOT_RETENTION_DEFAULT_DAYS;
+  return Math.min(SNAPSHOT_RETENTION_MAX_DAYS, Math.max(SNAPSHOT_RETENTION_MIN_DAYS, Math.round(parsed)));
+}
+
+export function snapshotRetentionCutoff(nowMs: number, retentionDays: number): Date {
+  return new Date(nowMs - retentionDays * 86_400_000);
+}
+
+export interface SnapshotRetentionResult {
+  snapshotsDeleted: number;
+  claimsDeleted: number;
+}
+
+export async function cleanupSnapshotRetention(
+  db: PrismaClientType,
+  opts: { retentionDays?: number; claimRetentionDays?: number; nowMs?: number } = {},
+): Promise<SnapshotRetentionResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const retentionDays =
+    opts.retentionDays !== undefined
+      ? Math.min(SNAPSHOT_RETENTION_MAX_DAYS, Math.max(SNAPSHOT_RETENTION_MIN_DAYS, Math.round(opts.retentionDays)))
+      : resolveSnapshotRetentionDays(process.env.SNAPSHOT_RETENTION_DAYS);
+  const cutoff = snapshotRetentionCutoff(nowMs, retentionDays);
+
+  // Keep each stale item's newest observation overall (see policy above).
+  const maxima = await db.tornItemPriceSnapshot.groupBy({ by: ["itemId"], _max: { observedAt: true } });
+  const keepIds: string[] = [];
+  for (const group of maxima) {
+    const newest = group._max.observedAt;
+    if (newest && newest < cutoff) {
+      const latest = await db.tornItemPriceSnapshot.findFirst({
+        where: { itemId: group.itemId },
+        orderBy: { observedAt: "desc" },
+        select: { id: true },
+      });
+      if (latest) keepIds.push(latest.id);
+    }
+  }
+
+  let snapshotsDeleted = 0;
+  for (;;) {
+    const batch = await db.tornItemPriceSnapshot.findMany({
+      where: { observedAt: { lt: cutoff }, ...(keepIds.length > 0 ? { id: { notIn: keepIds } } : {}) },
+      orderBy: { observedAt: "asc" },
+      take: 5000,
+      select: { id: true },
+    });
+    if (batch.length === 0) break;
+    const result = await db.tornItemPriceSnapshot.deleteMany({ where: { id: { in: batch.map((r) => r.id) } } });
+    snapshotsDeleted += result.count;
+    if (result.count < batch.length) break;
+  }
+
+  // snapshot_ensure claim cleanup: one AppSetting row per UTC day
+  // accumulates forever; past-day rows older than the claim retention
+  // can never be re-claimed (dayKey is date-scoped) and are deleted.
+  const claimCutoff = new Date(nowMs - (opts.claimRetentionDays ?? SNAPSHOT_CLAIM_RETENTION_DAYS) * 86_400_000);
+  let claimsDeleted = 0;
+  for (;;) {
+    const batch = await db.appSetting.findMany({
+      where: { userId: "", key: { startsWith: "snapshot_ensure:" }, updatedAt: { lt: claimCutoff } },
+      orderBy: { updatedAt: "asc" },
+      take: 5000,
+      select: { id: true },
+    });
+    if (batch.length === 0) break;
+    const result = await db.appSetting.deleteMany({ where: { id: { in: batch.map((r) => r.id) } } });
+    claimsDeleted += result.count;
+    if (result.count < batch.length) break;
+  }
+
+  return { snapshotsDeleted, claimsDeleted };
+}
+
 /** Run at most once per day from the scheduler tick. */
 const MAINTENANCE_FLAG = "maintenance_last_run";
 
@@ -201,8 +316,20 @@ export async function maybeRunDailyMaintenance(): Promise<MaintenanceResult | nu
       logger.warn({ err: (err as Error).message }, "SyncRun retention cleanup failed");
       return 0;
     });
+    // AUD-22 (J-6): price-snapshot retention (730d conservative default,
+    // env SNAPSHOT_RETENTION_DAYS) + snapshot_ensure claim cleanup.
+    const snapshotRetention = await cleanupSnapshotRetention(db).catch((err) => {
+      logger.warn({ err: (err as Error).message }, "snapshot retention cleanup failed");
+      return { snapshotsDeleted: 0, claimsDeleted: 0 };
+    });
     logger.info(
-      { guestsDeleted: result.guestsDeleted, sessionsDeleted: result.sessionsDeleted, syncRunsDeleted },
+      {
+        guestsDeleted: result.guestsDeleted,
+        sessionsDeleted: result.sessionsDeleted,
+        syncRunsDeleted,
+        snapshotsDeleted: snapshotRetention.snapshotsDeleted,
+        snapshotClaimsDeleted: snapshotRetention.claimsDeleted,
+      },
       "maintenance cleanup ran",
     );
     return result;

@@ -32,6 +32,11 @@ export interface RecordsWindow {
   from: number | null;
   to: number | null;
   label: string;
+  /** AUD-09 (M1 review): the underlying read was bounded (newest 3 years /
+   *  per-family row caps), so older stored history is NOT covered even
+   *  though the window kind is all_time-shaped. Consumers must not claim
+   *  complete history when this is true. */
+  truncated?: boolean;
 }
 
 export interface TornHighWater {
@@ -54,6 +59,11 @@ export interface PersonalRecordsInput {
   /** Optional period slice: period records reuse the same definitions over
    *  only the rows inside [from, to]. */
   period?: { from: number; to: number; label: string };
+  /** AUD-09: true when the fact gather bounded any family (row cap or the
+   *  trailing-3-year window), so "all-time" records cover only the newest
+   *  slice of stored history. Set by the database gather; direct callers
+   *  with complete inputs leave it undefined (= not truncated). */
+  truncated?: boolean;
 }
 
 export interface PersonalRecords {
@@ -122,11 +132,13 @@ export function buildPersonalRecords(input: PersonalRecordsInput): PersonalRecor
     ...networthSnapshots.map((s) => s.capturedAt),
     ...moneyEvents.map((e) => e.occurredAt),
   ]);
+  const boundedLabel = "Newest 3 years (bounded read — older history excluded)";
   const financialWindow: RecordsWindow = {
     kind: "all_time",
     from: finSpan.from,
     to: finSpan.to,
-    label: "All stored history",
+    label: input.truncated ? boundedLabel : "All stored history",
+    ...(input.truncated ? { truncated: true } : {}),
   };
 
   let periodFinancial: PersonalRecords["periodFinancial"] = null;
@@ -186,7 +198,13 @@ export function buildPersonalRecords(input: PersonalRecordsInput): PersonalRecor
       bestWeek: training.records.bestWeek,
     },
     streaks: {
-      window: { kind: "all_time", from: drugSpan.from, to: drugSpan.to, label: "All stored history" },
+      window: {
+        kind: "all_time",
+        from: drugSpan.from,
+        to: drugSpan.to,
+        label: input.truncated ? boundedLabel : "All stored history",
+        ...(input.truncated ? { truncated: true } : {}),
+      },
       overall,
     },
     tornHighWaters: {

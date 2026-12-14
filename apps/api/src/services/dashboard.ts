@@ -56,51 +56,77 @@ export async function getDashboard(
   const from = new Date(range.from * 1000);
   const to = new Date(range.to * 1000);
   // B-01: ?compare=prev widens ONLY the money fetch (one query over
-  // [prevFrom, to], capped on the widened path only — the legacy
-  // uncompare path keeps its exact current shape) + a networth snapshot
-  // read for the two-window anchors. All other gathers stay current-range.
+  // [prevFrom, to]) + a networth snapshot read for the two-window anchors.
+  // All other gathers stay current-range.
   // H1/H2: unfiltered consumers (wallet bridge, breakdowns) use the
-  // current-range filtered lists below, and the compare fetch runs
-  // newest-first so the cap can only truncate the baseline tail.
+  // current-range filtered lists below, and every fetch runs newest-first
+  // so a cap can only truncate the OLDEST tail, never current rows.
+  // AUD-08 (J-1): the non-compare path used to be unbounded (preset "all"
+  // resolves to from:0 — a full-ledger load per request). All tables now
+  // share the economy/compare cap pattern: newest-first + take + the
+  // analysisTruncated DTO flag (+ incomplete availability where the KPI
+  // has an availability slot). Env-injectable so tests can exercise the
+  // truncated path cheaply (economy precedent); caps sit far above real
+  // ledgers (~50k money rows/year for a heavy trader).
   const prevWindow = compare === "prev" ? resolvePreviousWindow(range, rangeInput.preset) : null;
   const fetchFrom = prevWindow ? new Date(prevWindow.from * 1000) : from;
-  const COMPARE_MAX_MONEY_ROWS = 250_000;
+  const envCap = (raw: string | undefined, fallback: number): number => {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 100 ? Math.round(parsed) : fallback;
+  };
+  const MAX_MONEY_ROWS = envCap(process.env.DASHBOARD_MAX_MONEY_ROWS, 250_000);
+  const MAX_AUX_ROWS = envCap(process.env.DASHBOARD_MAX_AUX_ROWS, 100_000);
 
   const [latestNw, moneyRows, unknownMoneyRows, travelEvents, travelItems, travelTransitions, drugRows, consumptionRows, crimeRows, combatRows, rehabRows, rehabCandidates, timelineCount, timelineRows, marketPrices, confidenceCtx] = await Promise.all([
     getLatestNetworth(userId),
     db.moneyEvent.findMany({
       where: { userId, occurredAt: { gte: fetchFrom, lte: to } },
-      ...(compare === "prev" ? { orderBy: { occurredAt: "desc" as const }, take: COMPARE_MAX_MONEY_ROWS } : {}),
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_MONEY_ROWS,
       select: { id: true, occurredAt: true, category: true, subcategory: true, direction: true, amount: true, description: true, source: true, metadata: true },
     }),
     db.moneyEvent.count({ where: { userId, direction: "unknown", occurredAt: { gte: from, lte: to } } }),
     db.travelEvent.findMany({
       where: { userId, departedAt: { gte: new Date((range.from - 7 * 86_400) * 1000), lte: to } },
+      orderBy: [{ departedAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { id: true, destination: true, departedAt: true, returnedAt: true, durationSeconds: true },
     }),
     db.travelItemEvent.findMany({
       where: { userId, occurredAt: { gte: new Date((range.from - 7 * 86_400) * 1000), lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { id: true, travelEventId: true, itemId: true, itemName: true, category: true, quantity: true, unitCost: true, totalCost: true },
     }),
     db.travelTransition.count({ where: { userId, occurredAt: { gte: from, lte: to }, type: { not: "ITEM_PURCHASE" } } }),
     db.drugEvent.findMany({
       where: { userId, occurredAt: { gte: from, lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, drugItemId: true, drugName: true, outcome: true },
     }),
     db.consumptionEvent.findMany({
       where: { userId, occurredAt: { gte: from, lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, category: true, quantity: true, totalValue: true },
     }),
     db.crimeEvent.findMany({
       where: { userId, occurredAt: { gte: from, lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, success: true, moneyDelta: true, itemsValue: true },
     }),
     db.combatEvent.findMany({
       where: { userId, occurredAt: { gte: from, lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, direction: true, result: true },
     }),
     db.rehabEvent.findMany({
       where: { userId, occurredAt: { gte: from, lte: to } },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { occurredAt: true, cost: true, rehabPercent: true },
     }),
     // Rehab candidate logs in range: raw evidence that rehab happened but
@@ -138,9 +164,26 @@ export async function getDashboard(
     return t !== null && (acc === null || t > acc) ? t : acc;
   }, null);
 
-  if (compare === "prev") moneyRows.reverse(); // desc fetch → asc consumers
+  // AUD-08: every fetch above ran newest-first (cap truncates the oldest
+  // tail only); reverse back to the ascending order consumers were built
+  // against, so uncapped results are byte-identical to the legacy path.
+  // Length >= cap is the sibling-pattern hit test (a range holding exactly
+  // cap rows flags truncated — the safe direction).
+  const travelCapHit = travelEvents.length >= MAX_AUX_ROWS || travelItems.length >= MAX_AUX_ROWS;
+  const drugsCapHit = drugRows.length >= MAX_AUX_ROWS;
+  const consumptionCapHit = consumptionRows.length >= MAX_AUX_ROWS;
+  const rehabCapHit = rehabRows.length >= MAX_AUX_ROWS;
+  const crimeCombatCapHit = crimeRows.length >= MAX_AUX_ROWS || combatRows.length >= MAX_AUX_ROWS;
+  moneyRows.reverse();
+  travelEvents.reverse();
+  travelItems.reverse();
+  drugRows.reverse();
+  consumptionRows.reverse();
+  crimeRows.reverse();
+  combatRows.reverse();
+  rehabRows.reverse();
   const oldestFetchedSec = moneyRows.length > 0 ? Math.floor(moneyRows[0]!.occurredAt.getTime() / 1000) : null;
-  const moneyCapHit = compare === "prev" && moneyRows.length >= COMPARE_MAX_MONEY_ROWS;
+  const moneyCapHit = moneyRows.length >= MAX_MONEY_ROWS;
   const truncatedCurrent = moneyCapHit && oldestFetchedSec !== null && oldestFetchedSec > range.from;
   const truncatedBaseline = moneyCapHit && prevWindow !== null && oldestFetchedSec !== null && oldestFetchedSec > prevWindow.from;
   const moneyRowsCurrent = moneyRows.filter((r) => r.occurredAt.getTime() >= from.getTime() && r.occurredAt.getTime() <= to.getTime());
@@ -195,14 +238,19 @@ export async function getDashboard(
     range.to
   );
 
-  const [nwSeriesRows, nwPeriod] = await Promise.all([
+  const [nwSeriesRowsDesc, nwPeriod] = await Promise.all([
     db.networthSnapshot.findMany({
       where: { userId, capturedAt: { gte: from, lte: to } },
-      orderBy: { capturedAt: "asc" },
+      // AUD-08: newest-first + cap (chart series; KPI anchors below use their
+      // own bounded findFirst reads and networthChange uses nwPeriod).
+      orderBy: [{ capturedAt: "desc" }, { id: "desc" }],
+      take: MAX_AUX_ROWS,
       select: { capturedAt: true, total: true },
     }),
     getNetworthPeriodForRange(userId, range.from, range.to),
   ]);
+  const nwSeriesCapHit = nwSeriesRowsDesc.length >= MAX_AUX_ROWS;
+  const nwSeriesRows = nwSeriesRowsDesc.reverse(); // desc fetch → asc chart series
   // Wallet bridge endpoints: first snapshot at/before the range start and the
   // latest snapshot at/before the range end.
   const [walletStart, walletEnd] = await Promise.all([
@@ -253,16 +301,18 @@ export async function getDashboard(
     }
     return availability;
   })();
+  // AUD-08: a capped table can never render "ok" — its figure covers only
+  // the newest retained rows ("ok" is the identity element of worst()).
   const rehabAvailability: KpiAvailability = worstKpiAvailability(
-    kpiAvailabilityFromConfidence(rehabConfidence),
+    worstKpiAvailability(kpiAvailabilityFromConfidence(rehabConfidence), rehabCapHit ? "incomplete" : "ok"),
     rehabRows.length > 0 || rehabCandidates === 0 ? "ok" : "incomplete"
   );
   const drugsAvailability: KpiAvailability = worstKpiAvailability(
-    kpiAvailabilityFromConfidence(drugsConfidence),
+    worstKpiAvailability(kpiAvailabilityFromConfidence(drugsConfidence), drugsCapHit ? "incomplete" : "ok"),
     drugRows.length > 0 ? "ok" : timelineCount === 0 ? "unavailable" : "incomplete"
   );
   const travelAvailability: KpiAvailability = worstKpiAvailability(
-    kpiAvailabilityFromConfidence(travelConfidence),
+    worstKpiAvailability(kpiAvailabilityFromConfidence(travelConfidence), travelCapHit ? "incomplete" : "ok"),
     travelInRange.length > 0
       ? "ok"
       : travelTransitions === 0 && timelineCount === 0
@@ -274,7 +324,7 @@ export async function getDashboard(
     nwPeriod.coverage === "none" ? "unavailable" : "ok"
   );
   const consumptionAvailability: KpiAvailability = worstKpiAvailability(
-    kpiAvailabilityFromConfidence(drugsConfidence),
+    worstKpiAvailability(kpiAvailabilityFromConfidence(drugsConfidence), consumptionCapHit ? "incomplete" : "ok"),
     consumptionRows.length > 0 ? (consumedUnknown > 0 ? "incomplete" : "ok") : drugsAvailability === "ok" ? "ok" : drugsAvailability
   );
 
@@ -293,15 +343,19 @@ export async function getDashboard(
     }
   }
   let factionSummary: DashboardResponse["faction"] = null;
+  let factionPayoutsCapHit = false;
   if (accountRow?.factionId) {
     const [lastWar, factionNameRow, myPayoutRows] = await Promise.all([
       db.rankedWar.findFirst({ where: { factionId: accountRow.factionId }, orderBy: { startedAt: "desc" }, select: { opponentName: true, endedAt: true, winnerFactionId: true, factionId: true } }),
       db.faction.findUnique({ where: { id: accountRow.factionId }, select: { name: true } }),
       db.moneyEvent.findMany({
         where: { userId, category: "faction", direction: "income", occurredAt: { gte: from, lte: to } },
+        orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+        take: MAX_AUX_ROWS,
         select: { amount: true, metadata: true },
       }),
     ]);
+    factionPayoutsCapHit = myPayoutRows.length >= MAX_AUX_ROWS;
     // "My payouts" here = faction income NOT carrying OC scenario metadata
     // (those are exact OC payouts, never ranked-war payouts) — see Faction
     // → Finance for the labeled breakdown.
@@ -542,6 +596,19 @@ export async function getDashboard(
       amount: bigintToNumber(r.amount),
     })),
     lastSyncAt: lastSync,
+    // AUD-08 (J-1): disclosure when any bounded read truncated the range.
+    // Money uses the precise current/baseline window tests; aux tables
+    // flag on cap hit (their figures have no window-relative test).
+    analysisTruncated:
+      truncatedCurrent ||
+      truncatedBaseline ||
+      travelCapHit ||
+      drugsCapHit ||
+      consumptionCapHit ||
+      rehabCapHit ||
+      crimeCombatCapHit ||
+      nwSeriesCapHit ||
+      factionPayoutsCapHit,
     confidence: {
       cashFlow: cashFlowConfidence,
       drugs: drugsConfidence,

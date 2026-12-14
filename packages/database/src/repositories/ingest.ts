@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "../generated/client/client.js";
 import type { PrismaClientType } from "../client.js";
 import { rejectImplausibleRows, isPlausibleIngestedDate } from "../normalizers/guards.js";
@@ -7,6 +8,7 @@ import type {
   CrimeEventInput,
   DrugEventInput,
   MoneyEventInput,
+  NormalizedLogWrites,
   RehabEventInput,
   TimelineEventInput,
   TravelItemEventInput,
@@ -542,6 +544,17 @@ export interface FactionRosterMemberInput {
  * by (userId, factionId, sourceRef="member:<tornId>"). Rows no longer on the
  * roster are marked inactive so historical members keep their stored display
  * name — the only name source for members who later leave.
+ *
+ * AUD-52 (D-7): batched — was ~100 sequential awaited upserts + per-row
+ * retire updates (N+1 writes). Now: chunks of ≤200 rows per single
+ * INSERT … ON CONFLICT DO UPDATE statement (one roundtrip per chunk;
+ * heterogeneous per-row values cannot be expressed by Prisma createMany
+ * alone, hence the VALUES upsert — same pattern as snapshotTrigger's raw
+ * claim SQL), then ONE updateMany retiring departed rows. Duplicate
+ * memberIds in one call collapse last-wins (sequential-upsert semantics;
+ * also required because Postgres rejects double-row effects in one
+ * statement). Ids for new rows are randomUUIDs without dashes
+ * (snapshotTrigger claim precedent; the PK is an opaque cuid string).
  */
 export async function upsertFactionMemberRoster(
   db: PrismaClientType,
@@ -550,36 +563,45 @@ export async function upsertFactionMemberRoster(
   members: readonly FactionRosterMemberInput[],
   now = new Date()
 ): Promise<number> {
-  for (const m of members) {
-    const sourceRef = `member:${m.memberId}`;
-    const data = {
-      memberId: m.memberId,
-      name: m.name ?? null,
-      position: m.position ?? null,
-      level: m.level ?? null,
-      daysInFaction: m.daysInFaction ?? null,
-      lastActionAt: m.lastActionAt ?? null,
-      lastActionStatus: m.lastActionStatus ?? null,
-      isActive: true,
-      leftAt: null,
-    };
-    await db.factionMembership.upsert({
-      where: { userId_factionId_sourceRef: { userId, factionId, sourceRef } },
-      create: { userId, factionId, sourceRef, ...data },
-      update: data,
-    });
+  const byMember = new Map<number, FactionRosterMemberInput>();
+  for (const m of members) byMember.set(m.memberId, m);
+  const unique = [...byMember.values()];
+
+  const CHUNK = 200;
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK);
+    const values = chunk.map(
+      (m) =>
+        Prisma.sql`(${randomUUID().replace(/-/g, "")}, ${userId}, ${factionId}, ${`member:${m.memberId}`}, ${m.memberId}, ${m.name ?? null}, ${m.position ?? null}, ${m.level ?? null}, ${m.daysInFaction ?? null}, ${m.lastActionAt ?? null}, ${m.lastActionStatus ?? null}, ${true}, ${null})`,
+    );
+    await db.$executeRaw`
+      INSERT INTO "FactionMembership" ("id", "userId", "factionId", "sourceRef", "memberId", "name", "position", "level", "daysInFaction", "lastActionAt", "lastActionStatus", "isActive", "leftAt")
+      VALUES ${Prisma.join(values, ", ")}
+      ON CONFLICT ("userId", "factionId", "sourceRef") DO UPDATE SET
+        "memberId" = EXCLUDED."memberId",
+        "name" = EXCLUDED."name",
+        "position" = EXCLUDED."position",
+        "level" = EXCLUDED."level",
+        "daysInFaction" = EXCLUDED."daysInFaction",
+        "lastActionAt" = EXCLUDED."lastActionAt",
+        "lastActionStatus" = EXCLUDED."lastActionStatus",
+        "isActive" = true,
+        "leftAt" = NULL`;
   }
-  // Retire roster rows whose member is gone (keeps their name for history).
-  const keep = new Set(members.map((m) => `member:${m.memberId}`));
-  const tracked = await db.factionMembership.findMany({
-    where: { userId, factionId, isActive: true, sourceRef: { startsWith: "member:" } },
-    select: { id: true, sourceRef: true },
+
+  // Retire roster rows whose member is gone in ONE updateMany (keeps their
+  // name for history). Empty roster → no keep-list → retire all tracked.
+  const keep = unique.map((m) => `member:${m.memberId}`);
+  const retireWhere: Prisma.FactionMembershipWhereInput = {
+    userId,
+    factionId,
+    isActive: true,
+    sourceRef: keep.length > 0 ? { startsWith: "member:", notIn: keep } : { startsWith: "member:" },
+  };
+  await db.factionMembership.updateMany({
+    where: retireWhere,
+    data: { isActive: false, leftAt: now },
   });
-  for (const row of tracked) {
-    if (!keep.has(row.sourceRef)) {
-      await db.factionMembership.update({ where: { id: row.id }, data: { isActive: false, leftAt: now } });
-    }
-  }
   return members.length;
 }
 
@@ -750,4 +772,38 @@ export async function insertActivityEvents(db: PrismaClientType, userId: string,
     skipDuplicates: true,
   });
   return result.count;
+}
+
+/**
+ * AUD-21 (J-4): page-level batched ingest for the log walk. The hot walk
+ * previously awaited up to 9 `insert*` calls PER LOG (≈1 roundtrip per
+ * log per non-empty family; ~800 roundtrips per 100-row page worst case).
+ * This aggregates one page of normalized writes and issues ONE createMany
+ * per non-empty family (≤9 queries/page), families in parallel (disjoint
+ * tables, idempotent by unique sourceRef — a partial failure replays the
+ * whole page safely). Returns total rows actually inserted.
+ *
+ * Wiring note: the walk in worker handlers.ts still calls the per-log
+ * insert* fanout; switching it to accumulate NormalizedLogWrites per page
+ * and call this once is a one-site change owned by WS3 (handlers.ts is
+ * outside the WS4 write scope).
+ */
+export async function insertNormalizedLogs(
+  db: PrismaClientType,
+  userId: string,
+  entries: readonly NormalizedLogWrites[],
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  const counts = await Promise.all([
+    insertTimelineEvents(db, userId, entries.flatMap((e) => e.timelineEvents)),
+    insertActivityEvents(db, userId, entries.flatMap((e) => e.activityEvents)),
+    insertDrugEvents(db, userId, entries.flatMap((e) => e.drugEvents)),
+    insertConsumptionEvents(db, userId, entries.flatMap((e) => e.consumptionEvents)),
+    insertRehabEvents(db, userId, entries.flatMap((e) => e.rehabEvents)),
+    insertTravelTransitions(db, userId, entries.flatMap((e) => e.travelTransitions)),
+    insertTravelItemEvents(db, userId, entries.flatMap((e) => e.travelItemEvents)),
+    insertMoneyEvents(db, userId, entries.flatMap((e) => e.moneyEvents)),
+    insertCrimeEvents(db, userId, entries.flatMap((e) => e.crimeEvents)),
+  ]);
+  return counts.reduce((sum, n) => sum + n, 0);
 }
