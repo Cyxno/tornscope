@@ -64,6 +64,7 @@ import type {
   TradingItemPriceHistory,
   TradingPriceHistoryRange,
   TradingOpportunitiesResponse,
+  MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
   SavedDealCreateInput,
@@ -302,6 +303,7 @@ export const endpoints = {
   // ---- 2.14.0 trading foundation ----
   // Response DTOs come from @tornscope/shared; all money math is server-side.
   tradingOverview: () => api.get<TradingOverview>("/trading/overview"),
+  tradingMarketOverview: () => api.get<MarketOverviewResponse>("/trading/market/overview"),
   tradingCatalog: (q: string, limit = 20) =>
     api.get<TradingCatalogItem[]>(`/trading/catalog?q=${encodeURIComponent(q)}&limit=${limit}`),
   tradingWatchlist: () => api.get<TradingWatchlistItemView[]>("/trading/watchlist"),

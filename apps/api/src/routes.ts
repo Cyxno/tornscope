@@ -66,6 +66,7 @@ import {
   deleteSavedDeal,
   getItemAnalysis,
   getOpportunities,
+  getMarketOverview,
   listSavedDeals,
   updateSavedDeal,
 } from "./services/dealFinder.js";
@@ -801,6 +802,11 @@ export function registerRoutes(app: FastifyInstance): void {
 
   // Scanner computes on read from snapshots (hard data gates inside the
   // service); saved deals are personal plans, never journal entries.
+  // 2.15.2 Market Overview: global coverage + catalog-wide movers + top signals.
+  app.get("/api/trading/market/overview", async (req) => {
+    return getMarketOverview(currentUser(req).id);
+  });
+
   app.get("/api/trading/deals/opportunities", async (req) => {
     const query = z
       .object({

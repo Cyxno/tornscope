@@ -18,9 +18,14 @@ export interface CatalogEntry {
 /** Bulk-upsert catalog entries with parameterized INSERT tuples. */
 export async function upsertCatalogEntries(db: PrismaClientType, entries: CatalogEntry[]): Promise<void> {
   if (entries.length === 0) return;
+  // 2.15.2 writer integrity (defense in depth at the storage boundary):
+  // a zero/negative price is "no usable price" — normalize to null so the
+  // COALESCE below preserves any stored positive price instead of
+  // overwriting it with 0 (567/1515 prod catalog rows carried stored 0s).
+  const normalized = entries.map((e) => (e.marketPrice != null && e.marketPrice <= 0n ? { ...e, marketPrice: null } : e));
   const chunkSize = 400;
-  for (let i = 0; i < entries.length; i += chunkSize) {
-    const chunk = entries.slice(i, i + chunkSize);
+  for (let i = 0; i < normalized.length; i += chunkSize) {
+    const chunk = normalized.slice(i, i + chunkSize);
     const values = Prisma.join(
       chunk.map((e) => Prisma.sql`(${e.itemId}, ${e.name}, ${e.type}, ${e.marketPrice}, now())`)
     );

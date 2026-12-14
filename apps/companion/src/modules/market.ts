@@ -242,6 +242,37 @@ export class MarketModule implements CompanionModule {
     row(card, "Margin after fees", fmtPct(item.theoreticalNetPct));
     row(card, "Observations (30d)", fmtInt(item.points30d));
     row(card, "Last observation", fmtAge(item.lastObservedAt, nowSec));
+    // 2.15.2 P0.4: render the evaluation detail the API already sends
+    // (no new endpoint, no client-side math). Nulls stay honest.
+    if (item.min30d !== null && item.max30d !== null) {
+      row(card, "30d range", `${fmtMoney(item.min30d)} – ${fmtMoney(item.max30d)}`);
+    }
+    if (item.average30d !== null) {
+      row(card, "30d average", fmtMoney(item.average30d) + (item.volatilityCv30d !== null ? ` · CV ${item.volatilityCv30d.toFixed(2)}` : ""));
+    }
+    if (item.opportunityScore !== null && item.scoreFactors.length > 0) {
+      const short: Record<string, string> = {
+        deviation: "Dev",
+        margin: "Margin",
+        confidence: "Conf",
+        freshness: "Fresh",
+        liquidity: "Liq",
+        volatility: "Vol",
+      };
+      row(card, "Score factors", item.scoreFactors.map((f) => `${short[f.key] ?? f.key} ${f.points}/${f.max}`).join(" · "));
+    }
+    if (item.signals.length > 0) {
+      const labels: Record<string, string> = {
+        sharp_7d_drop: "Sharp 7d drop",
+        sharp_7d_rise: "Sharp 7d rise",
+        below_30d_range: "Below 30d range",
+        above_30d_range: "Above 30d range",
+      };
+      row(card, "Signals", item.signals.map((s) => labels[s] ?? s).join(" · "));
+    }
+    if (item.dataConfidence === "partial" && item.confidenceReasons.length > 0) {
+      row(card, "Confidence notes", item.confidenceReasons.map(fmtGateReason).join("; "));
+    }
 
     if (item.opportunityScore === null) {
       const why = el("div", "ts-note ts-warn");
@@ -302,8 +333,16 @@ export class MarketModule implements CompanionModule {
     table.appendChild(headRow);
     for (const line of side.lines) {
       const tr = el("tr");
+      // 2.15.2: per-line deal context is already on the wire — surface the
+      // score (or its absence) compactly next to the item name.
+      const ctxSuffix =
+        line.context.opportunityScore !== null
+          ? ` (Score ${line.context.opportunityScore})`
+          : line.context.dataConfidence === "partial"
+            ? " (thin data)"
+            : "";
       tr.append(
-        el("td", undefined, line.name ?? `Item #${line.itemId}`),
+        el("td", undefined, (line.name ?? `Item #${line.itemId}`) + ctxSuffix),
         el("td", undefined, fmtInt(line.quantity)),
         el("td", undefined, fmtMoney(line.marketValue)),
         el("td", undefined, fmtMoney(line.purchaseValue)),
@@ -352,8 +391,14 @@ export class MarketModule implements CompanionModule {
     table.appendChild(headRow);
     for (const line of resp.lines) {
       const tr = el("tr");
+      const ctxSuffix =
+        line.context.opportunityScore !== null
+          ? ` (Score ${line.context.opportunityScore})`
+          : line.context.dataConfidence === "partial"
+            ? " (thin data)"
+            : "";
       tr.append(
-        el("td", undefined, line.name ?? `Item #${line.itemId}`),
+        el("td", undefined, (line.name ?? `Item #${line.itemId}`) + ctxSuffix),
         el("td", undefined, fmtInt(line.quantity)),
         el("td", undefined, fmtMoney(line.marketValue)),
         el("td", undefined, line.knownCostBasis === null ? "unknown" : fmtMoney(line.knownCostBasis)),

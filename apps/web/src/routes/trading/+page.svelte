@@ -23,6 +23,7 @@
     type TradingPriceTargetView,
     type TradingTransactionView,
     type TradingWatchlistItemView,
+    type MarketOverviewResponse,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -39,6 +40,7 @@
   import PriceHistoryChart from "$lib/components/trading/PriceHistoryChart.svelte";
   import DealCalculator from "$lib/components/trading/DealCalculator.svelte";
   import SavedDealsPanel from "$lib/components/trading/SavedDealsPanel.svelte";
+  import MarketOverviewPanel from "$lib/components/trading/MarketOverviewPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -156,6 +158,10 @@
   let savedCursor = $state<string | null>(null);
   let savedLoading = $state(false);
   let savedSeq = 0;
+  let marketOverview = $state<MarketOverviewResponse | null>(null);
+  let marketLoading = $state(false);
+  let marketError = $state<string | null>(null);
+  let marketSeq = 0;
   let calcPreset = $state<{ item: TradingCatalogItem | null; buy: number | null; sell: number | null }>({
     item: null,
     buy: null,
@@ -164,6 +170,7 @@
 
   const TABS = [
     { value: "overview", label: "Overview" },
+    { value: "market", label: "Market" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
     { value: "transactions", label: "Transactions" },
@@ -394,11 +401,26 @@
     }).then(() => void loadSavedDeals(true));
   }
 
+  async function loadMarketOverview() {
+    const seq = ++marketSeq;
+    marketLoading = true;
+    marketError = null;
+    try {
+      const data = await endpoints.tradingMarketOverview();
+      if (seq === marketSeq) marketOverview = data;
+    } catch (err) {
+      if (seq === marketSeq) marketError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === marketSeq) marketLoading = false;
+    }
+  }
+
   onMount(() => {
     tab = parseTradingTab(window.location.search);
     itemId = parseItemId(window.location.search);
     void loadAll();
     if (tab === "deals") void loadOpportunities(true);
+    if (tab === "market") void loadMarketOverview();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -406,6 +428,7 @@
     if (item != null) itemId = item;
     if (next === "item" && itemId != null) void loadIntel(itemId);
     if (next === "deals" && opps.length === 0) void loadOpportunities(true);
+    if (next === "market" && marketOverview == null) void loadMarketOverview();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -659,6 +682,10 @@
         </Panel>
       </div>
     {/if}
+  {/if}
+
+  {#if tab === "market"}
+    <MarketOverviewPanel data={marketOverview} loading={marketLoading} error={marketError} onRetry={() => void loadMarketOverview()} />
   {/if}
 
   {#if tab === "watchlist"}

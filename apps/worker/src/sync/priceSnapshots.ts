@@ -65,6 +65,23 @@ export interface PriceSnapshotDb {
   };
 }
 
+/**
+ * 2.15.2 writer integrity: parse one raw Torn `value.market_price` into a
+ * storable catalog price. Semantics are explicit and total (never throws):
+ * - positive finite integer within safe-integer range → BigInt(value)
+ * - 0, negative, non-integer float, non-finite, beyond safe range,
+ *   non-number, null/undefined → null ("no usable price")
+ * Null is preserved by the catalog upsert (COALESCE) and skipped by the
+ * snapshot selector, so a 0/malformed reading can never wipe a stored
+ * price or abort the whole catalog sync the way `BigInt(12.5)` would.
+ * No silent rounding: fractional values are rejected, not truncated.
+ */
+export function parseCatalogMarketPrice(raw: unknown): bigint | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) return null;
+  if (raw <= 0 || raw > Number.MAX_SAFE_INTEGER) return null;
+  return BigInt(raw);
+}
+
 /** UTC start of the day containing `d` — the dedupe window boundary. */
 export function utcDayStart(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));

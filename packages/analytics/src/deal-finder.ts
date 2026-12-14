@@ -26,7 +26,30 @@ import { summarizePriceHistory } from "./trading.js";
 
 /** Hard gates (audit §2): below these, no opportunity is ever presented. */
 export const DEAL_MIN_OBSERVATIONS_30D = 7;
+/**
+ * 2.15.2 scoring integrity: the ≥7-evidence gate counts DISTINCT UTC days,
+ * not raw points, so seven same-day observations can never pass as
+ * "sufficient history". (Production snapshots are ≤1/item/day by DB design;
+ * this makes the pure function enforce the same invariant on any input.)
+ */
+export const DEAL_MIN_DISTINCT_DAYS_30D = 7;
 export const DEAL_MAX_OBSERVATION_AGE_SECONDS = 48 * 3600;
+/**
+ * 2.15.2 scoring integrity: points further than this into the future are
+ * discarded entirely (impossible data must never earn freshness/liquidity
+ * credit). Within tolerance the point is treated as "now".
+ */
+export const DEAL_FUTURE_TOLERANCE_SECONDS = 300;
+/**
+ * 2.15.2 scoring integrity: absolute score caps by 30d distinct-day coverage
+ * (coverage = distinctDays30 / 30). Thin evidence can never present as a
+ * strong opportunity however favourable the factors look:
+ *   coverage >= 0.50 → uncapped (100)
+ *   0.25 <= coverage < 0.50 ("partial") → cap 59
+ *   coverage < 0.25 ("thin") → cap 39
+ */
+export const DEAL_SCORE_CAP_PARTIAL = 59;
+export const DEAL_SCORE_CAP_THIN = 39;
 const WINDOW_30D_SECONDS = 30 * 86_400;
 const WINDOW_7D_SECONDS = 7 * 86_400;
 
@@ -108,7 +131,9 @@ export function summarizeDealObservations(input: {
   const currentPrice = input.currentPrice != null && input.currentPrice > 0 ? Math.round(input.currentPrice) : null;
   // Clean once via the shared summarizer (positive prices, deduped seconds,
   // ascending) so scanner stats and chart points can never disagree.
-  const cleaned = summarizePriceHistory(input.points).points;
+  // 2.15.2: drop impossible future points (> tolerance) before any window,
+  // gate or statistic sees them.
+  const cleaned = summarizePriceHistory(input.points).points.filter((p) => p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS);
   const since30 = nowSec - WINDOW_30D_SECONDS;
   const since7 = nowSec - WINDOW_7D_SECONDS;
   const p30 = cleaned.filter((p) => p.t >= since30);
@@ -120,12 +145,16 @@ export function summarizeDealObservations(input: {
   const max30 = prices30.length ? Math.max(...prices30) : null;
   const cv30 = coefficientOfVariation(prices30);
   const distinctDays30 = new Set(p30.map((p) => new Date(p.t * 1000).toISOString().slice(0, 10))).size;
-  const lastObservedAt = input.lastObservedAt ?? (cleaned.length ? cleaned[cleaned.length - 1]!.t : null);
-  const ageSeconds = lastObservedAt != null ? nowSec - lastObservedAt : null;
+  const rawLastObservedAt = input.lastObservedAt ?? (cleaned.length ? cleaned[cleaned.length - 1]!.t : null);
+  // A caller-supplied latest-observation beyond the future tolerance is
+  // impossible data: discard it (age becomes null → stale gate fires).
+  const lastObservedAt =
+    rawLastObservedAt != null && rawLastObservedAt > nowSec + DEAL_FUTURE_TOLERANCE_SECONDS ? null : rawLastObservedAt;
+  const ageSeconds = lastObservedAt != null ? Math.max(0, nowSec - lastObservedAt) : null;
 
   const gateReasons: DealGateReason[] = [];
   if (currentPrice == null) gateReasons.push("no_current_price");
-  if (p30.length < DEAL_MIN_OBSERVATIONS_30D) gateReasons.push("insufficient_observations");
+  if (distinctDays30 < DEAL_MIN_DISTINCT_DAYS_30D) gateReasons.push("insufficient_observations");
   if (p30.length === 0 || median30 == null) gateReasons.push("no_reference_price");
   if (ageSeconds === null || ageSeconds > DEAL_MAX_OBSERVATION_AGE_SECONDS) gateReasons.push("stale_observation");
   const gatesPassed = gateReasons.length === 0;
@@ -156,14 +185,14 @@ export function summarizeDealObservations(input: {
   const signals: string[] = [];
   if (change7d !== null && change7d <= -10) signals.push("sharp_7d_drop");
   if (change7d !== null && change7d >= 10) signals.push("sharp_7d_rise");
-  if (currentPrice != null && min30 != null && currentPrice < min30 && p30.length >= DEAL_MIN_OBSERVATIONS_30D) signals.push("below_30d_range");
-  if (currentPrice != null && max30 != null && currentPrice > max30 && p30.length >= DEAL_MIN_OBSERVATIONS_30D) signals.push("above_30d_range");
+  if (currentPrice != null && min30 != null && currentPrice < min30 && distinctDays30 >= DEAL_MIN_DISTINCT_DAYS_30D) signals.push("below_30d_range");
+  if (currentPrice != null && max30 != null && currentPrice > max30 && distinctDays30 >= DEAL_MIN_DISTINCT_DAYS_30D) signals.push("above_30d_range");
 
   const liquidityTier = classifyLiquidity({ points30d: p30.length, distinctDays30d: distinctDays30, ageSeconds, volatilityCv30d: cv30 });
 
   const confidenceReasons: string[] = [];
   if (currentPrice == null) confidenceReasons.push("no_current_price");
-  if (p30.length < DEAL_MIN_OBSERVATIONS_30D) confidenceReasons.push("insufficient_observations");
+  if (distinctDays30 < DEAL_MIN_DISTINCT_DAYS_30D) confidenceReasons.push("insufficient_observations");
   if (ageSeconds === null || ageSeconds > DEAL_MAX_OBSERVATION_AGE_SECONDS) confidenceReasons.push("stale_observation");
   if (distinctDays30 / 30 < 0.5 && p30.length > 0) confidenceReasons.push("thin_coverage");
   const dataConfidence: DealDataConfidence =
@@ -203,7 +232,12 @@ export function summarizeDealObservations(input: {
     { key: "liquidity", label: "Liquidity evidence", points: liquidityPoints, max: 10 },
     { key: "volatility", label: "Price stability", points: volatilityPoints, max: 10 },
   ];
-  const opportunityScore = gatesPassed ? scoreFactors.reduce((s, f) => s + f.points, 0) : null;
+  // 2.15.2: cap the total by distinct-day coverage (factors stay raw and
+  // itemised — the cap is a separate, visible integrity rule, and the
+  // confidence axis already exposes the coverage classification).
+  const coverage30 = distinctDays30 / 30;
+  const scoreCap = coverage30 >= 0.5 ? 100 : coverage30 >= 0.25 ? DEAL_SCORE_CAP_PARTIAL : DEAL_SCORE_CAP_THIN;
+  const opportunityScore = gatesPassed ? Math.min(scoreCap, scoreFactors.reduce((s, f) => s + f.points, 0)) : null;
 
   return {
     currentPrice,

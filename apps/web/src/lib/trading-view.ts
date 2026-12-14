@@ -18,7 +18,7 @@ import type {
   TradingTransactionType,
 } from "@tornscope/shared";
 
-export const TRADING_TABS = ["overview", "watchlist", "portfolio", "transactions", "item", "deals"] as const;
+export const TRADING_TABS = ["overview", "market", "watchlist", "portfolio", "transactions", "item", "deals"] as const;
 export type TradingTab = (typeof TRADING_TABS)[number];
 
 export function parseTradingTab(search: string): TradingTab {
