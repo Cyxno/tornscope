@@ -193,3 +193,16 @@ sluitpaden af. Voorwaarde aan de releasekant: de companion-versiebump naar
 2.15.2 moet wél gebeuren (buiten scope van deze bugfix-branch), anders
 bereikt de fix bestaande installaties niet via auto-update. Live-check op
 Travel/Home na uitrol blijft aanbevolen (zie §10).
+
+---
+
+## Publicatie-update (2026-12-14)
+
+Deze fix is gepubliceerd als onderdeel van **Companion 2.15.2**
+(tag `companion-v2.15.2` → commit `13ef9fc…`, dezelfde inhoud als
+`af71eb2`-boom). Release:
+https://github.com/Cyxno/tornscope/releases/tag/companion-v2.15.2
+(artifact SHA-256 `013c235b0a29c359dd5c7a6fc77064aae132b9857b24809ef826aa52b8d52eb1`,
+onafhankelijk geverifieerd). De live-test in de echte Torn/
+Tampermonkey-omgeving blijft **NOT TESTED** tot de procedure in
+`docs/roadmap/COMPANION-LIVE-TEST.md` is uitgevoerd.

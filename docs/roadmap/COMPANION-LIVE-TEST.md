@@ -1,9 +1,12 @@
 # Companion Live Test — Settings-Timer Bugfix (2.15.2)
 
-Status: **NOT TESTED** — nog geen Companion 2.15.2-build gepubliceerd of
-live geïnstalleerd. Dit document is de uit te voeren procedure ná
-publicatie van Companion 2.15.2. Geen enkele uitkomst hieronder mag als
-PASS worden gemarkeerd voordat de procedure daadwerkelijk is doorlopen.
+Status: **NOT TESTED** — Companion 2.15.2 is gepubliceerd op 2026-12-14
+(release https://github.com/Cyxno/tornscope/releases/tag/companion-v2.15.2,
+artifact SHA-256 `013c235b…8d52eb1`), maar nog niet live geïnstalleerd
+en getest in een echte Torn/Tampermonkey-omgeving. Dit document is de
+uit te voeren procedure ná installatie. Geen enkele uitkomst hieronder
+mag als PASS worden gemarkeerd voordat de procedure daadwerkelijk is
+doorlopen.
 
 ## Voorwaarden
 
