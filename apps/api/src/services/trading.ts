@@ -1,9 +1,12 @@
 import {
+  TRADING_FUTURE_TOLERANCE_SEC,
   buildTradingMarketView,
   evaluatePriceTarget,
   priceHistoryWindowStart,
   replayItemTransactions,
+  splitBestWorstPerformers,
   summarizePriceHistory,
+  tradingCoverageOf,
   type TradingTxLite,
 } from "@tornscope/analytics";
 import { getPrismaClient, Prisma } from "@tornscope/database";
@@ -26,6 +29,7 @@ import {
   type TradingWatchlistCreateInput,
   type TradingWatchlistItemView,
   type TradingWatchlistUpdateInput,
+  TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC,
 } from "@tornscope/shared";
 import { cursorWhere, nextPageCursor } from "../cursor.js";
 import { AppError, errors } from "../errors.js";
@@ -46,20 +50,66 @@ const sec = (d: Date | null | undefined): number | null => (d ? Math.floor(d.get
 const num = (b: bigint | null | undefined): number | null => (b == null ? null : Number(b));
 const money = (v: number): bigint => BigInt(Math.round(v));
 
+/** AUD-15: a stored BigInt outside the safe-integer range has no exact
+ *  JS-number form — surface null (unknown) instead of rounded money. */
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const safeNum = (b: bigint | null | undefined): number | null =>
+  b == null || b > MAX_SAFE_BIGINT || b < -MAX_SAFE_BIGINT ? null : Number(b);
+
 interface CatalogLite {
   name: string;
   type: string;
   marketPrice: number | null;
   priceUpdatedAt: number | null;
+  /** AUD-16: latest real snapshot observation (unix s), future-cleaned;
+   *  null when the item has no observation at all or freshness was not
+   *  requested. The catalog updatedAt touch time is NOT a price age. */
+  priceObservedAtSec: number | null;
 }
 
-async function loadCatalog(db: Db | TxDb, itemIds: readonly number[]): Promise<Map<number, CatalogLite>> {
+async function loadCatalog(db: Db | TxDb, itemIds: readonly number[], opts?: { freshness?: boolean }): Promise<Map<number, CatalogLite>> {
   const ids = [...new Set(itemIds.filter((i) => Number.isInteger(i) && i > 0))];
   if (ids.length === 0) return new Map();
   const rows = await db.tornItemCatalog.findMany({ where: { itemId: { in: ids } } });
+  const observed = new Map<number, number>();
+  if (opts?.freshness) {
+    const bound = new Date(Date.now() + TRADING_FUTURE_TOLERANCE_SEC * 1000);
+    // One grouped max instead of a findFirst per item (review minor: the
+    // portfolio cap allows 2000 items → up to 2000 parallel queries).
+    const grouped = await db.tornItemPriceSnapshot.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: ids }, observedAt: { lte: bound } },
+      _max: { observedAt: true },
+    });
+    for (const g of grouped) {
+      if (g._max.observedAt) observed.set(g.itemId, Math.floor(g._max.observedAt.getTime() / 1000));
+    }
+  }
   return new Map(
-    rows.map((r) => [r.itemId, { name: r.name, type: r.type, marketPrice: num(r.marketPrice), priceUpdatedAt: sec(r.updatedAt) }])
+    rows.map((r) => [
+      r.itemId,
+      {
+        name: r.name,
+        type: r.type,
+        marketPrice: num(r.marketPrice),
+        priceUpdatedAt: sec(r.updatedAt),
+        priceObservedAtSec: observed.get(r.itemId) ?? null,
+      },
+    ])
   );
+}
+
+const freshnessOf = (cat: CatalogLite | undefined): { nowSec: number; priceObservedAtSec: number | null } => ({
+  nowSec: Math.floor(Date.now() / 1000),
+  priceObservedAtSec: cat?.priceObservedAtSec ?? null,
+});
+
+/** AUD-14 defense in depth: the schema refuses future occurredAt, and the
+ *  service refuses it again for direct/internal callers. */
+export function assertOccurredAtNotFuture(occurredAtSec: number): void {
+  if (occurredAtSec > Math.floor(Date.now() / 1000) + TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC) {
+    throw new AppError("validation_error", "occurredAt must not be in the future.", 400);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -107,15 +157,21 @@ interface PositionRow {
 function positionToView(row: PositionRow, catalog: Map<number, CatalogLite>): TradingPositionView {
   const cat = catalog.get(row.itemId);
   const marketPrice = cat?.marketPrice ?? null;
+  // AUD-15: legacy rows stored outside the safe range (or negative known
+  // basis from the pre-AUD-01 replay) must present as unknown, not rounded.
+  const basisSafe = safeNum(row.totalCostBasis);
+  const knownEffective = row.costBasisKnown && basisSafe != null && basisSafe >= 0;
+  const realizedSafe = safeNum(row.realizedPnl);
   const market = buildTradingMarketView(
     {
       quantity: row.quantity,
-      totalCostBasis: Number(row.totalCostBasis),
-      costBasisKnown: row.costBasisKnown,
-      realizedPnl: Number(row.realizedPnl),
-      realizedPnlComplete: row.realizedPnlComplete,
+      totalCostBasis: basisSafe ?? 0,
+      costBasisKnown: knownEffective,
+      realizedPnl: realizedSafe ?? 0,
+      realizedPnlComplete: row.realizedPnlComplete && realizedSafe != null,
     },
-    marketPrice
+    marketPrice,
+    freshnessOf(cat)
   );
   return {
     itemId: row.itemId,
@@ -123,15 +179,15 @@ function positionToView(row: PositionRow, catalog: Map<number, CatalogLite>): Tr
     type: cat?.type ?? null,
     quantity: row.quantity,
     averageCost: market.averageCost,
-    totalCostBasis: row.costBasisKnown ? Number(row.totalCostBasis) : null,
-    costBasisKnown: row.costBasisKnown,
+    totalCostBasis: knownEffective ? basisSafe : null,
+    costBasisKnown: knownEffective,
     marketPrice,
     priceUpdatedAt: cat?.priceUpdatedAt ?? null,
     marketValue: market.marketValue,
     unrealizedPnl: market.unrealizedPnl,
     unrealizedPct: market.unrealizedPct,
-    realizedPnl: Number(row.realizedPnl),
-    realizedPnlComplete: row.realizedPnlComplete,
+    realizedPnl: realizedSafe ?? 0,
+    realizedPnlComplete: row.realizedPnlComplete && realizedSafe != null,
     quantitySource: row.quantitySource as TradingQuantitySource,
     provenance: "estimated",
     note: row.note,
@@ -162,7 +218,7 @@ function targetToView(row: TargetRow, catalog: Map<number, CatalogLite>): Tradin
     enabled: row.enabled,
     currentPrice,
     priceUpdatedAt: cat?.priceUpdatedAt ?? null,
-    satisfiedNow: evaluatePriceTarget(row.direction as TradingPriceTargetDirection, Number(row.thresholdPrice), currentPrice),
+    satisfiedNow: evaluatePriceTarget(row.direction as TradingPriceTargetDirection, Number(row.thresholdPrice), currentPrice, freshnessOf(cat)),
     createdAt: Math.floor(row.createdAt.getTime() / 1000),
     updatedAt: Math.floor(row.updatedAt.getTime() / 1000),
   };
@@ -192,7 +248,7 @@ function txToView(row: TxRow, catalog: Map<number, CatalogLite>): TradingTransac
     quantity: row.quantity,
     unitPrice: num(row.unitPrice),
     fee: Number(row.fee),
-    totalValue: num(row.totalValue),
+    totalValue: safeNum(row.totalValue),
     occurredAt: Math.floor(row.occurredAt.getTime() / 1000),
     source: row.source as TradingTransactionView["source"],
     note: row.note,
@@ -253,7 +309,9 @@ function computeTotalValue(input: {
 }): bigint | null {
   if (input.itemId == null) return input.amount != null ? money(input.amount) : null;
   if (input.unitPrice == null) return null;
-  return money(input.quantity * input.unitPrice);
+  // AUD-15: exact BigInt product — quantity×unitPrice can exceed 2^53 and
+  // must never be rounded through a float before storage.
+  return BigInt(input.quantity) * BigInt(input.unitPrice);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -281,6 +339,7 @@ function toTxData(input: TradingTransactionCreateInput, now: Date) {
 }
 
 export async function createTransaction(userId: string, input: TradingTransactionCreateInput): Promise<CreateTransactionResult> {
+  assertOccurredAtNotFuture(input.occurredAt ?? Math.floor(Date.now() / 1000));
   const db = getPrismaClient();
   if (input.externalRef) {
     const existing = await db.tradingTransaction.findFirst({ where: { userId, externalRef: input.externalRef } });
@@ -320,6 +379,7 @@ export async function updateTransaction(
   const db = getPrismaClient();
   const existing = await db.tradingTransaction.findFirst({ where: { id: txId, userId } });
   if (!existing) throw new AppError("not_found", "Transaction not found.", 404);
+  assertOccurredAtNotFuture(input.occurredAt ?? Math.floor(existing.occurredAt.getTime() / 1000));
   const data = toTxData(input, existing.occurredAt);
   const row = await db.$transaction(async (tx) => {
     const updated = await tx.tradingTransaction.update({ where: { id: txId }, data });
@@ -376,7 +436,9 @@ export async function listTransactions(
   });
   const page = rows.slice(0, opts.limit);
   const catalog = await loadCatalog(db, page.flatMap((r) => (r.itemId != null ? [r.itemId] : [])));
-  return { items: page.map((r) => txToView(r, catalog)), nextCursor: nextPageCursor(page, opts.limit) };
+  // AUD-43: pass the limit+1 probe rows (not the sliced page) so an exact
+  // final page yields nextCursor null instead of a trailing empty page.
+  return { items: page.map((r) => txToView(r, catalog)), nextCursor: nextPageCursor(rows, opts.limit) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -385,11 +447,16 @@ export async function listTransactions(
 
 export async function listWatchlist(userId: string): Promise<TradingWatchlistItemView[]> {
   const db = getPrismaClient();
+  // AUD-43: pathological-size bounds. The contract is a BARE ARRAY (web +
+  // companion consume it directly), so it cannot carry a `truncated` flag
+  // without breaking clients — 1000 is ~5-10x any realistic personal
+  // watchlist/target set, and the bound exists to cap a runaway table,
+  // not to paginate. (Goals/portfolio DO carry flags; see listGoals.)
   const [rows, targets] = await Promise.all([
-    db.tradingWatchlistItem.findMany({ where: { userId }, orderBy: [{ active: "desc" }, { createdAt: "asc" }] }),
-    db.tradingPriceTarget.findMany({ where: { userId }, orderBy: [{ createdAt: "asc" }] }),
+    db.tradingWatchlistItem.findMany({ where: { userId }, orderBy: [{ active: "desc" }, { createdAt: "asc" }], take: 1000 }),
+    db.tradingPriceTarget.findMany({ where: { userId }, orderBy: [{ createdAt: "asc" }], take: 1000 }),
   ]);
-  const catalog = await loadCatalog(db, [...rows.map((r) => r.itemId), ...targets.map((t) => t.itemId)]);
+  const catalog = await loadCatalog(db, [...rows.map((r) => r.itemId), ...targets.map((t) => t.itemId)], { freshness: true });
   const byItem = new Map<number, TradingPriceTargetView[]>();
   for (const t of targets) {
     const list = byItem.get(t.itemId) ?? [];
@@ -483,7 +550,7 @@ export async function listPriceTargets(userId: string, itemId?: number): Promise
     where: { userId, ...(itemId != null ? { itemId } : {}) },
     orderBy: [{ createdAt: "asc" }],
   });
-  const catalog = await loadCatalog(db, rows.map((r) => r.itemId));
+  const catalog = await loadCatalog(db, rows.map((r) => r.itemId), { freshness: true });
   return rows.map((r) => targetToView(r, catalog));
 }
 
@@ -502,7 +569,7 @@ export async function createPriceTarget(
       enabled: input.enabled ?? true,
     },
   });
-  const catalog = await loadCatalog(db, [row.itemId]);
+  const catalog = await loadCatalog(db, [row.itemId], { freshness: true });
   return targetToView(row, catalog);
 }
 
@@ -520,7 +587,7 @@ export async function updatePriceTarget(
   if (patch.note !== undefined) data.note = patch.note;
   if (patch.enabled !== undefined) data.enabled = patch.enabled;
   const row = await db.tradingPriceTarget.update({ where: { id: targetId }, data });
-  const catalog = await loadCatalog(db, [row.itemId]);
+  const catalog = await loadCatalog(db, [row.itemId], { freshness: true });
   return targetToView(row, catalog);
 }
 
@@ -538,16 +605,21 @@ export async function deletePriceTarget(userId: string, targetId: string): Promi
 
 export async function listPortfolio(userId: string): Promise<TradingPortfolioResponse> {
   const db = getPrismaClient();
-  const rows = await db.tradingPosition.findMany({ where: { userId }, orderBy: [{ updatedAt: "desc" }] });
-  const catalog = await loadCatalog(db, rows.map((r) => r.itemId));
+  // AUD-43: bounded per-user read (cap+1 probe, newest-updated first). The
+  // Torn catalog has ~1.5k items total, so 2000 is a pathological bound,
+  // not a pagination page; `truncated` flags it honestly if ever hit.
+  // Coverage below is computed over the RETURNED positions (as before).
+  const PORTFOLIO_CAP = 2000;
+  const fetched = await db.tradingPosition.findMany({ where: { userId }, orderBy: [{ updatedAt: "desc" }], take: PORTFOLIO_CAP + 1 });
+  const truncated = fetched.length > PORTFOLIO_CAP;
+  const rows = fetched.slice(0, PORTFOLIO_CAP);
+  const catalog = await loadCatalog(db, rows.map((r) => r.itemId), { freshness: true });
   const positions = rows.map((r) => positionToView(r, catalog));
   return {
     positions,
-    coverage: {
-      pricedPositions: positions.filter((p) => p.marketValue != null).length,
-      totalPositions: positions.length,
-      knownBasisPositions: positions.filter((p) => p.costBasisKnown).length,
-    },
+    // AUD-45: coverage denominators describe current long holdings only.
+    coverage: tradingCoverageOf(positions),
+    ...(truncated ? { truncated: true } : {}),
   };
 }
 
@@ -556,7 +628,7 @@ export async function updatePositionNote(userId: string, itemId: number, note: s
   const existing = await db.tradingPosition.findFirst({ where: { userId, itemId } });
   if (!existing) throw new AppError("not_found", "No position for this item yet — record a transaction first.", 404);
   const row = await db.tradingPosition.update({ where: { id: existing.id }, data: { note } });
-  const catalog = await loadCatalog(db, [itemId]);
+  const catalog = await loadCatalog(db, [itemId], { freshness: true });
   return positionToView(row, catalog);
 }
 
@@ -578,17 +650,21 @@ export async function getTradingOverview(userId: string): Promise<TradingOvervie
     return { value, availability: known === total ? "ok" : "incomplete" };
   };
 
-  const pricedHeld = held.filter((p) => p.marketValue != null);
+  // AUD-45: every availability denominator is the same set — current long
+  // holdings (quantity > 0). Ghost (0) and short (<0) rows are excluded
+  // from priced/invested/unrealized figures and fractions alike.
+  const heldLong = positions.filter((p) => p.quantity > 0);
+  const pricedHeld = heldLong.filter((p) => p.marketValue != null);
   const portfolioValue = figure(
     pricedHeld.reduce((s, p) => s + (p.marketValue ?? 0), 0),
-    held.length,
+    heldLong.length,
     pricedHeld.length
   );
 
-  const knownBasisHeld = held.filter((p) => p.costBasisKnown && p.quantity > 0);
+  const knownBasisHeld = heldLong.filter((p) => p.costBasisKnown);
   const investedValue = figure(
     knownBasisHeld.reduce((s, p) => s + (p.totalCostBasis ?? 0), 0),
-    held.filter((p) => p.quantity > 0).length,
+    heldLong.length,
     knownBasisHeld.length
   );
 
@@ -597,22 +673,25 @@ export async function getTradingOverview(userId: string): Promise<TradingOvervie
     availability: positions.every((p) => p.realizedPnlComplete) ? "ok" : "incomplete",
   };
 
-  const unrealizedKnown = held.filter((p) => p.unrealizedPnl != null);
+  const unrealizedKnown = heldLong.filter((p) => p.unrealizedPnl != null);
   const unrealizedPnl = figure(
     unrealizedKnown.reduce((s, p) => s + (p.unrealizedPnl ?? 0), 0),
-    held.length,
+    heldLong.length,
     unrealizedKnown.length
   );
 
-  const catalog = await loadCatalog(db, targets.map((t) => t.itemId));
+  const catalog = await loadCatalog(db, targets.map((t) => t.itemId), { freshness: true });
   const targetsSatisfiedNow = targets.filter(
-    (t) => evaluatePriceTarget(t.direction as TradingPriceTargetDirection, Number(t.thresholdPrice), catalog.get(t.itemId)?.marketPrice ?? null) === true
+    (t) =>
+      evaluatePriceTarget(t.direction as TradingPriceTargetDirection, Number(t.thresholdPrice), catalog.get(t.itemId)?.marketPrice ?? null, freshnessOf(catalog.get(t.itemId))) === true
   ).length;
 
-  const withUnrealized = held
+  const withUnrealized = heldLong
     .filter((p) => p.unrealizedPnl != null)
     .map((p) => ({ itemId: p.itemId, name: p.name, unrealizedPnl: p.unrealizedPnl as number, unrealizedPct: p.unrealizedPct }))
     .sort((a, b) => b.unrealizedPnl - a.unrealizedPnl);
+  // AUD-45: best/worst are disjoint even with <6 performers.
+  const { best: bestPerformers, worst: worstPerformers } = splitBestWorstPerformers(withUnrealized);
 
   const recentCatalog = await loadCatalog(db, recent.flatMap((r) => (r.itemId != null ? [r.itemId] : [])));
   return {
@@ -626,8 +705,8 @@ export async function getTradingOverview(userId: string): Promise<TradingOvervie
     enabledTargetCount: targets.length,
     targetsSatisfiedNow,
     coverage: positionsRes.coverage,
-    bestPerformers: withUnrealized.slice(0, 3),
-    worstPerformers: [...withUnrealized].reverse().slice(0, 3),
+    bestPerformers,
+    worstPerformers,
     watchlistMovers: await loadWatchlistMovers(db, watchRows.map((w) => w.itemId)),
     recentTransactions: recent.map((r) => txToView(r, recentCatalog)),
   };
@@ -636,7 +715,7 @@ export async function getTradingOverview(userId: string): Promise<TradingOvervie
 export async function getItemIntelligence(userId: string, itemId: number): Promise<TradingItemIntelligence> {
   const db = getPrismaClient();
   const [catRows, posRow, watchRow, targetRows, txRows, anySnapshot] = await Promise.all([
-    loadCatalog(db, [itemId]),
+    loadCatalog(db, [itemId], { freshness: true }),
     db.tradingPosition.findFirst({ where: { userId, itemId } }),
     db.tradingWatchlistItem.findFirst({ where: { userId, itemId } }),
     db.tradingPriceTarget.findMany({ where: { userId, itemId }, orderBy: [{ createdAt: "asc" }] }),
@@ -647,7 +726,10 @@ export async function getItemIntelligence(userId: string, itemId: number): Promi
     }),
     // Global reference data (not user-scoped): does any collected price
     // history exist for this item at all? (2.14.1)
-    db.tornItemPriceSnapshot.findFirst({ where: { itemId }, select: { id: true } }),
+    db.tornItemPriceSnapshot.findFirst({
+      where: { itemId, observedAt: { lte: new Date(Date.now() + TRADING_FUTURE_TOLERANCE_SEC * 1000) } },
+      select: { id: true },
+    }),
   ]);
   const cat = catRows.get(itemId);
   const catalog = catRows;
@@ -716,16 +798,22 @@ export async function getItemPriceHistory(
   const db = getPrismaClient();
   const nowSec = Math.floor(Date.now() / 1000);
   const startSec = priceHistoryWindowStart(range, nowSec);
+  // AUD-47/C-12: future-dated rows are impossible data — excluded at the
+  // query bound (and again in the summarizer) on every history surface.
+  const futureBound = new Date((nowSec + TRADING_FUTURE_TOLERANCE_SEC) * 1000);
   const [rowsDesc, lastRow] = await Promise.all([
     db.tornItemPriceSnapshot.findMany({
-      where: { itemId, ...(startSec != null ? { observedAt: { gte: new Date(startSec * 1000) } } : {}) },
+      where: {
+        itemId,
+        observedAt: { lte: futureBound, ...(startSec != null ? { gte: new Date(startSec * 1000) } : {}) },
+      },
       orderBy: { observedAt: "desc" },
       // One extra row detects truncation without a separate count query.
       take: PRICE_HISTORY_POINT_CAP + 1,
       select: { price: true, observedAt: true },
     }),
     db.tornItemPriceSnapshot.findFirst({
-      where: { itemId },
+      where: { itemId, observedAt: { lte: futureBound } },
       orderBy: { observedAt: "desc" },
       select: { observedAt: true },
     }),
@@ -734,7 +822,7 @@ export async function getItemPriceHistory(
   const bounded = truncated ? rowsDesc.slice(0, PRICE_HISTORY_POINT_CAP) : rowsDesc;
   // Stats, coverage AND the returned series all derive from the
   // summarizer's cleaned points — chart and statistics cannot disagree.
-  const summary = summarizePriceHistory(bounded.map(snapshotToPoint).reverse());
+  const summary = summarizePriceHistory(bounded.map(snapshotToPoint).reverse(), { nowSec });
   return {
     itemId,
     range,
@@ -757,9 +845,13 @@ export async function getItemPriceHistory(
 async function loadWatchlistMovers(db: Db, itemIds: readonly number[]): Promise<TradingMover[]> {
   const ids = [...new Set(itemIds)];
   if (ids.length === 0) return [];
-  const startSec = priceHistoryWindowStart("7d", Math.floor(Date.now() / 1000))!;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const startSec = priceHistoryWindowStart("7d", nowSec)!;
   const rows = await db.tornItemPriceSnapshot.findMany({
-    where: { itemId: { in: ids }, observedAt: { gte: new Date(startSec * 1000) } },
+    where: {
+      itemId: { in: ids },
+      observedAt: { gte: new Date(startSec * 1000), lte: new Date((nowSec + TRADING_FUTURE_TOLERANCE_SEC) * 1000) },
+    },
     orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
     select: { itemId: true, price: true, observedAt: true },
   });
@@ -774,7 +866,7 @@ async function loadWatchlistMovers(db: Db, itemIds: readonly number[]): Promise<
   const catalog = await loadCatalog(db, ids);
   const movers: TradingMover[] = [];
   for (const [itemId, points] of byItem) {
-    const summary = summarizePriceHistory(points);
+    const summary = summarizePriceHistory(points, { nowSec });
     const { last, changeAbs, changePct } = summary.stats;
     if (last == null || changeAbs == null || changePct == null) continue;
     movers.push({

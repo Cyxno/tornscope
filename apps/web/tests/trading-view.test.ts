@@ -74,6 +74,35 @@ describe("txDraftError mirrors server rules", () => {
     expect(txDraftError(draft({ type: "deposit", itemId: 5, quantity: "", amount: "" }), { editing: false })).toMatch(/quantity/i);
   });
 
+  /* AUD-14 (C-02) web mirror: a future occurredAt is refused in the form. */
+  it("AUD-14 rejects a future occurredAt beyond tolerance, accepts within", () => {
+    const nowSec = 1_800_000_000;
+    expect(txDraftError(draft(), { editing: false, occurredAtSec: nowSec + 3600, nowSec })).toMatch(/future/i);
+    expect(txDraftError(draft(), { editing: false, occurredAtSec: nowSec + 120, nowSec })).toBeNull();
+    expect(txDraftError(draft(), { editing: false, occurredAtSec: nowSec - 86_400, nowSec })).toBeNull();
+    expect(txDraftError(draft(), { editing: false, occurredAtSec: null, nowSec })).toBeNull();
+  });
+
+  /* AUD-44 (C-05) web mirror: ignored fee/price are errors in the draft
+   * and are never sent in the payload. */
+  it("AUD-44 flags fee on adjustment/deposit/withdrawal drafts", () => {
+    expect(txDraftError(draft({ type: "adjustment", quantity: "-2", fee: "50" }), { editing: false })).toMatch(/fee/i);
+    expect(txDraftError(draft({ type: "deposit", quantity: "2", fee: "50" }), { editing: false })).toMatch(/fee/i);
+    expect(txDraftError(draft({ type: "withdrawal", quantity: "2", fee: "50" }), { editing: false })).toMatch(/fee/i);
+    expect(txDraftError(draft({ type: "withdrawal", quantity: "2", unitPrice: "100" }), { editing: false })).toMatch(/price/i);
+    expect(txDraftError(draft({ type: "sell", quantity: "5", unitPrice: "100", fee: "600" }), { editing: false })).toMatch(/fee/i);
+    expect(txDraftError(draft({ type: "deposit", itemId: null, quantity: "", amount: "500", fee: "600" }), { editing: false })).toMatch(/fee/i);
+  });
+
+  it("AUD-44 payload never sends ignored fee/price fields", () => {
+    const adj = txDraftPayload(draft({ type: "adjustment", quantity: "-2", unitPrice: "300", fee: "50" }), null);
+    expect(adj).toEqual({ type: "adjustment", itemId: 206, quantity: -2, unitPrice: 300 });
+    const wd = txDraftPayload(draft({ type: "withdrawal", quantity: "2", unitPrice: "300", fee: "50" }), null);
+    expect(wd).toEqual({ type: "withdrawal", itemId: 206, quantity: 2 });
+    const dep = txDraftPayload(draft({ type: "deposit", quantity: "2", unitPrice: "300", fee: "50" }), null);
+    expect(dep).toEqual({ type: "deposit", itemId: 206, quantity: 2, unitPrice: 300 });
+  });
+
   it("payload omits absent money fields instead of sending guessed zeros", () => {
     const p = txDraftPayload(draft({ unitPrice: "", fee: "25" }), 1_700_000_000);
     expect(p).toEqual({ type: "buy", itemId: 206, quantity: 10, fee: 25, occurredAt: 1_700_000_000 });

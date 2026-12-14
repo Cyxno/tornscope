@@ -21,8 +21,12 @@ import type { Provenance } from "@tornscope/shared";
  * PERIOD SEMANTICS (one method, documented):
  *    recent   = the trailing 7 days          [now-7d, now]
  *    baseline = the previous 30 days          [now-37d, now-7d)
- *    Non-overlapping by construction. All rates are per COVERED day of
- *    their own window.
+ *    Non-overlapping by construction (AUD-48: windows are half-open
+ *    [from, to) in `windowStat`, so the boundary second belongs to
+ *    exactly one window; callers pass now+1 as the recent end).
+ *    All rates are per COVERED day of their own window, and every
+ *    comparison grades confidence against ITS OWN signal's baseline
+ *    coverage (income vs income, casino vs casino).
  *
  * ANOMALY METHOD (deterministic, no ML):
  *    |recentRate − baselineMedian| > max(3 × 1.4826 × MAD, 25% of median)
@@ -157,7 +161,9 @@ export interface WindowStat {
 
 const DAY = 86_400;
 
-/** Compute the window aggregation over per-day buckets. */
+/** Compute the window aggregation over per-day buckets. Half-open
+ *  [from, to): an event exactly at `to` belongs to the NEXT window —
+ *  adjacent recent/baseline windows can never double-count it (AUD-48). */
 export function windowStat(
   events: ReadonlyArray<{ t: number; value: number }>,
   from: number,
@@ -167,7 +173,7 @@ export function windowStat(
   let total = 0;
   let events_count = 0;
   for (const e of events) {
-    if (e.t < from || e.t > to) continue;
+    if (e.t < from || e.t >= to) continue;
     days.add(Math.floor(e.t / DAY));
     total += e.value;
     events_count += 1;
@@ -231,7 +237,7 @@ interface BuildInput {
 
 function coveredDaysOf(events: ReadonlyArray<{ t: number }>, from: number, to: number): number {
   const days = new Set<number>();
-  for (const e of events) if (e.t >= from && e.t <= to) days.add(Math.floor(e.t / DAY));
+  for (const e of events) if (e.t >= from && e.t < to) days.add(Math.floor(e.t / DAY));
   return days.size;
 }
 
@@ -252,7 +258,8 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
     .filter((e) => e.direction === "income")
     .map((e) => ({ t: e.t, value: Math.abs(e.amount) }));
 
-  const recentExp = windowStat(expenses, recentFrom, now);
+  const recentEnd = now + 1; // half-open recent window covers through `now`
+  const recentExp = windowStat(expenses, recentFrom, recentEnd);
   const baseExp = windowStat(expenses, baselineFrom, recentFrom);
   // Per-covered-day series for the baseline distribution (robust stats).
   const baselineDailyExpense = dailyTotals(expenses, baselineFrom, recentFrom);
@@ -262,14 +269,14 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
   // 1. Spending anomaly (RISK/ANOMALY).
   if (
     recentExp.coveredDays >= MIN_RECENT_COVERED_DAYS &&
-    baselineDailyExpense.length >= 10 &&
+    baselineDailyExpense.length >= MIN_BASELINE_COVERED_DAYS &&
     baselineMedian !== null &&
     baselineMad !== null
   ) {
     const threshold = Math.max(baselineMedian + 3 * baselineMad, baselineMedian * 1.25);
     if (recentExp.perCoveredDay !== null && recentExp.perCoveredDay > threshold) {
       const uplift = (recentExp.perCoveredDay - baselineMedian) / baselineMedian;
-      const topCategory = topExpenseCategory(facts.money.events, recentFrom, now);
+      const topCategory = topExpenseCategory(facts.money.events, recentFrom, recentEnd);
       out.push({
         id: "money.spending-anomaly",
         domain: "money",
@@ -302,12 +309,13 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
   }
 
   // 2. Income drop (TREND).
-  const recentInc = windowStat(income, recentFrom, now);
+  const recentInc = windowStat(income, recentFrom, recentEnd);
+  const baseInc = windowStat(income, baselineFrom, recentFrom);
   const baselineDailyIncome = dailyTotals(income, baselineFrom, recentFrom);
   const incomeMedian = median(baselineDailyIncome);
   if (
     recentInc.coveredDays >= MIN_RECENT_COVERED_DAYS &&
-    baselineDailyIncome.length >= 10 &&
+    baselineDailyIncome.length >= MIN_BASELINE_COVERED_DAYS &&
     incomeMedian !== null &&
     incomeMedian > 0 &&
     recentInc.perCoveredDay !== null &&
@@ -326,7 +334,7 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
         `Comparison floor: 60% of the baseline median`,
       ],
       impact: `−${pct(drop)}% daily income vs baseline`,
-      confidence: confidenceFor(recentInc.events, baseExp.coveredDays, "exact"),
+      confidence: confidenceFor(recentInc.events, baseInc.coveredDays, "exact"),
       provenance: "exact",
       urgency: 62,
       horizon: "7d",
@@ -344,13 +352,14 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
   const casinoExpenses = facts.money.events
     .filter((e) => e.direction === "expense" && e.category === "casino")
     .map((e) => ({ t: e.t, value: Math.abs(e.amount) }));
-  const recentCasino = windowStat(casinoExpenses, recentFrom, now);
+  const recentCasino = windowStat(casinoExpenses, recentFrom, recentEnd);
+  const baseCasino = windowStat(casinoExpenses, baselineFrom, recentFrom);
   const baselineCasinoDaily = dailyTotals(casinoExpenses, baselineFrom, recentFrom);
   const casinoMedian = median(baselineCasinoDaily);
   if (
     recentCasino.coveredDays >= MIN_RECENT_COVERED_DAYS &&
     recentCasino.total > 0 &&
-    baselineCasinoDaily.length >= 10 &&
+    baselineCasinoDaily.length >= MIN_BASELINE_COVERED_DAYS &&
     casinoMedian !== null
   ) {
     const threshold = Math.max(casinoMedian + 3 * (scaledMad(baselineCasinoDaily) ?? 0), casinoMedian * 2, 1);
@@ -366,7 +375,7 @@ function buildMoneySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
           `Previous 30-day daily median: ${fmtMoney(casinoMedian)}`,
         ],
         impact: `${fmtMoney(recentCasino.total)} casino losses this week`,
-        confidence: confidenceFor(recentCasino.events, baseExp.coveredDays, "exact"),
+        confidence: confidenceFor(recentCasino.events, baseCasino.coveredDays, "exact"),
         provenance: "exact",
         urgency: 55,
         horizon: "7d",
@@ -399,7 +408,7 @@ function topExpenseCategory(
 ): { category: string; total: number } | null {
   const byCat = new Map<string, number>();
   for (const e of events) {
-    if (e.direction !== "expense" || e.t < from || e.t > to) continue;
+    if (e.direction !== "expense" || e.t < from || e.t >= to) continue;
     byCat.set(e.category, (byCat.get(e.category) ?? 0) + Math.abs(e.amount));
   }
   const top = [...byCat.entries()].sort((a, b) => b[1] - a[1])[0];
@@ -535,11 +544,16 @@ function buildDrugSignals(facts: DecisionFacts, out: DecisionSignal[]): void {
   const baselineFrom = now - RECENT_WINDOW_SEC - BASELINE_WINDOW_SEC;
 
   const xanax = facts.drugs.events.filter((e) => e.drugName === "Xanax" && e.outcome === "success");
-  const recentXanax = windowStat(xanax.map((e) => ({ t: e.t, value: 1 })), recentFrom, now);
+  const recentXanax = windowStat(xanax.map((e) => ({ t: e.t, value: 1 })), recentFrom, now + 1);
   const baselineXanax = windowStat(xanax.map((e) => ({ t: e.t, value: 1 })), baselineFrom, recentFrom);
 
   // 1. Xanax pace (TREND) — descriptive only, never a prescription.
-  if (recentXanax.coveredDays >= MIN_RECENT_COVERED_DAYS && baselineXanax.perCoveredDay !== null && baselineXanax.perCoveredDay > 0) {
+  if (
+    recentXanax.coveredDays >= MIN_RECENT_COVERED_DAYS &&
+    baselineXanax.coveredDays >= MIN_BASELINE_COVERED_DAYS &&
+    baselineXanax.perCoveredDay !== null &&
+    baselineXanax.perCoveredDay > 0
+  ) {
     const delta = ((recentXanax.perCoveredDay ?? 0) - baselineXanax.perCoveredDay) / baselineXanax.perCoveredDay;
     if (Math.abs(delta) >= 0.3) {
       const down = delta < 0;
@@ -649,11 +663,16 @@ function buildEnergySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
   const baselineFrom = now - RECENT_WINDOW_SEC - BASELINE_WINDOW_SEC;
 
   const gym = facts.energy.gym.map((g) => ({ t: g.t, value: g.energyUsed }));
-  const recentGym = windowStat(gym, recentFrom, now);
+  const recentGym = windowStat(gym, recentFrom, now + 1);
   const baselineGym = windowStat(gym, baselineFrom, recentFrom);
 
   // 1. Gym allocation trend (TREND/INEFFICIENCY) — exact payload energy.
-  if (recentGym.coveredDays >= MIN_RECENT_COVERED_DAYS && baselineGym.perCoveredDay !== null && baselineGym.perCoveredDay > 0) {
+  if (
+    recentGym.coveredDays >= MIN_RECENT_COVERED_DAYS &&
+    baselineGym.coveredDays >= MIN_BASELINE_COVERED_DAYS &&
+    baselineGym.perCoveredDay !== null &&
+    baselineGym.perCoveredDay > 0
+  ) {
     const delta = ((recentGym.perCoveredDay ?? 0) - baselineGym.perCoveredDay) / baselineGym.perCoveredDay;
     if (Math.abs(delta) >= 0.3) {
       const up = delta > 0;
@@ -685,9 +704,14 @@ function buildEnergySignals(facts: DecisionFacts, out: DecisionSignal[]): void {
 
   // 2. Refill pace (TREND).
   const refills = facts.energy.refills.map((r) => ({ t: r.t, value: 1 }));
-  const recentRefills = windowStat(refills, recentFrom, now);
+  const recentRefills = windowStat(refills, recentFrom, now + 1);
   const baselineRefills = windowStat(refills, baselineFrom, recentFrom);
-  if (recentRefills.coveredDays >= MIN_RECENT_COVERED_DAYS && baselineRefills.perCoveredDay !== null && baselineRefills.perCoveredDay > 0) {
+  if (
+    recentRefills.coveredDays >= MIN_RECENT_COVERED_DAYS &&
+    baselineRefills.coveredDays >= MIN_BASELINE_COVERED_DAYS &&
+    baselineRefills.perCoveredDay !== null &&
+    baselineRefills.perCoveredDay > 0
+  ) {
     const delta = ((recentRefills.perCoveredDay ?? 0) - baselineRefills.perCoveredDay) / baselineRefills.perCoveredDay;
     if (Math.abs(delta) >= 0.5) {
       out.push({

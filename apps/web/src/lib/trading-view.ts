@@ -7,6 +7,7 @@
  * sorts already-computed rows for display, and maps codes to labels —
  * the same split the goals/money pages use.
  */
+import { TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC } from "@tornscope/shared";
 import type {
   DealDataConfidence,
   DealGateReason,
@@ -74,8 +75,13 @@ export interface TxDraft {
   note: string;
 }
 
-/** UX-side mirror of the shared server rules. Returns the first problem. */
-export function txDraftError(d: TxDraft, opts: { editing: boolean }): string | null {
+/** UX-side mirror of the shared server rules. Returns the first problem.
+ *  `occurredAtSec`/`nowSec` (AUD-14): the resolved entry date is refused
+ *  when it is in the future beyond the shared clock-skew tolerance. */
+export function txDraftError(
+  d: TxDraft,
+  opts: { editing: boolean; occurredAtSec?: number | null; nowSec?: number }
+): string | null {
   const isCashOnly = d.type === "deposit" || d.type === "withdrawal";
   const itemBased = d.type !== "deposit" && d.type !== "withdrawal" ? true : d.itemId != null;
   if (itemBased && d.itemId == null) return "Pick an item from the catalog.";
@@ -87,6 +93,23 @@ export function txDraftError(d: TxDraft, opts: { editing: boolean }): string | n
   if (price != null && Number.isNaN(price)) return "Unit price must be a whole-dollar amount (or blank if unknown).";
   if (fee != null && Number.isNaN(fee)) return "Fee must be a whole-dollar amount.";
   if (amount != null && Number.isNaN(amount)) return "Amount must be a whole-dollar amount.";
+  const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
+  if (opts.occurredAtSec != null && opts.occurredAtSec > nowSec + TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC) {
+    return "Date & time is in the future — a journal entry cannot be dated ahead of now.";
+  }
+  // AUD-44: ignored fields are explicit errors, never silently dropped.
+  if (fee != null && fee !== 0 && d.itemId != null && (d.type === "adjustment" || d.type === "deposit" || d.type === "withdrawal")) {
+    return `Fee is not used for ${d.type} entries — leave Fee blank (fees apply to buy/sell).`;
+  }
+  if (d.type === "withdrawal" && d.itemId != null && price != null) {
+    return "Price each is not used for item withdrawals — cost basis is reduced proportionally. Leave it blank.";
+  }
+  if (d.type === "sell" && qty != null && qty > 0 && price != null && fee != null) {
+    if (BigInt(fee) > BigInt(qty) * BigInt(price)) return "Fee must not exceed the gross sale proceeds (quantity × price).";
+  }
+  if ((d.type === "deposit" || d.type === "withdrawal") && d.itemId == null && fee != null && amount != null && fee > amount) {
+    return "Fee must not exceed the cash amount.";
+  }
   switch (d.type) {
     case "buy":
     case "sell":
@@ -116,13 +139,19 @@ export function txDraftPayload(d: TxDraft, occurredAt: number | null): Record<st
   if (d.itemId != null) payload.itemId = d.itemId;
   const qty = intInputValue(d.quantity);
   if (qty != null) payload.quantity = qty;
-  // Cash movements carry no unit price (server rejects it there).
-  if (d.itemId != null) {
+  // Cash movements carry no unit price (server rejects it there); item
+  // withdrawals reduce basis proportionally and never carry a price (AUD-44).
+  if (d.itemId != null && d.type !== "withdrawal") {
     const price = moneyInputValue(d.unitPrice);
     if (price != null) payload.unitPrice = price;
   }
-  const fee = moneyInputValue(d.fee);
-  if (fee != null) payload.fee = fee;
+  // Fees apply only to buy/sell (and cash movements); adjustment/deposit/
+  // withdrawal fees would be silently ignored (AUD-44) — never send them.
+  const feeApplies = d.type === "buy" || d.type === "sell" || d.itemId == null;
+  if (feeApplies) {
+    const fee = moneyInputValue(d.fee);
+    if (fee != null) payload.fee = fee;
+  }
   if (d.itemId == null) {
     const amount = moneyInputValue(d.amount);
     if (amount != null) payload.amount = amount;

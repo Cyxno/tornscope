@@ -46,6 +46,11 @@ export type TradingPriceHistoryRange = (typeof TRADING_PRICE_HISTORY_RANGES)[num
 export const TradingPriceHistoryRangeSchema = z.enum(TRADING_PRICE_HISTORY_RANGES);
 export const DEFAULT_TRADING_PRICE_HISTORY_RANGE: TradingPriceHistoryRange = "30d";
 
+/** AUD-14 (2.16.0): journal occurredAt may be at most this far in the
+ *  future (clock-skew tolerance, unix seconds). Beyond it the entry is
+ *  refused in schema, service, and web validation alike. */
+export const TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC = 300;
+
 const moneyInput = z.number().int().nonnegative().max(1_000_000_000_000_000);
 const itemIdInput = z.number().int().positive().max(2_147_483_647);
 const noteInput = z.string().max(280);
@@ -105,6 +110,23 @@ export const TradingTransactionCreateInputSchema = z
     }
     if ((v.type === "deposit" || v.type === "withdrawal") && v.fee != null && v.fee !== 0 && v.itemId == null && v.amount != null && v.fee > v.amount) {
       fail(`fee must not exceed the cash amount`);
+    }
+    // AUD-14: refuse future-dated journal entries beyond clock tolerance.
+    if (v.occurredAt != null && v.occurredAt > Math.floor(Date.now() / 1000) + TRADING_OCCURRED_AT_FUTURE_TOLERANCE_SEC) {
+      fail(`occurredAt must not be in the future`);
+    }
+    // AUD-44: a sell fee above gross proceeds cannot complete honestly.
+    if (v.type === "sell" && v.unitPrice != null && v.fee != null && qty > 0) {
+      if (BigInt(v.fee) > BigInt(qty) * BigInt(v.unitPrice)) fail(`fee must not exceed the gross sale proceeds (quantity × unitPrice)`);
+    }
+    // AUD-44: fields replay never uses are rejected explicitly instead of
+    // being silently ignored (adjustment/deposit fees; withdrawal fee and
+    // unitPrice — withdrawal reduces basis proportionally).
+    if (v.fee != null && v.fee !== 0 && v.itemId != null && (v.type === "adjustment" || v.type === "deposit" || v.type === "withdrawal")) {
+      fail(`fee is not used for ${v.type} entries — record buy/sell fees on buy/sell transactions`);
+    }
+    if (v.type === "withdrawal" && v.itemId != null && v.unitPrice != null) {
+      fail(`unitPrice is not used for item withdrawals — basis is reduced proportionally`);
     }
   });
 export type TradingTransactionCreateInput = z.infer<typeof TradingTransactionCreateInputSchema>;
@@ -357,7 +379,11 @@ export interface TradingOverview {
   /** Enabled targets the current catalog price satisfies right now. */
   targetsSatisfiedNow: number;
   coverage: {
+    /** Positions with quantity > 0 carrying a (freshness-gated) market value. */
     pricedPositions: number;
+    /** Current long holdings (quantity > 0) — the single denominator for
+     *  coverage and priced/basis availability (AUD-45: zero-quantity ghost
+     *  rows and negative-quantity rows are excluded everywhere). */
     totalPositions: number;
     knownBasisPositions: number;
   };
@@ -389,4 +415,10 @@ export interface TradingItemIntelligence {
 export interface TradingPortfolioResponse {
   positions: TradingPositionView[];
   coverage: TradingOverview["coverage"];
+  /**
+   * AUD-43: true when the bounded per-user positions cap truncated the
+   * list (server cap documented in listPortfolio). Optional for
+   * older payloads; the service sets it only when truncation happened.
+   */
+  truncated?: boolean;
 }
