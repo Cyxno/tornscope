@@ -1,0 +1,37 @@
+{
+  "initiative": "2.17.0-quality-followup",
+  "branch": "feat/2.17.0-quality-followup",
+  "head": "eb16ac6",
+  "base": "aafad7e",
+  "versionPolicy": "no version bump (versions remain 2.16.0)",
+  "tickets": [
+    { "id": "AUD-16", "severity": "P2", "status": "PASS", "summary": "Strict zero-snapshot freshness gating; all callers audited" },
+    { "id": "AUD-21", "severity": "P2", "status": "PASS", "summary": "Alerts/notifications engines bulk-fetch + bounded concurrency" },
+    { "id": "AUD-23", "severity": "P2", "status": "PASS", "summary": "Base images digest-pinned (registry-verified)" },
+    { "id": "AUD-36", "severity": "P2", "status": "PASS", "summary": "jsdom DOM harness + real ItemPicker DOM test; CI coverage existed since PR31" },
+    { "id": "AUD-37", "severity": "P2", "status": "PASS", "summary": "Notifications import cycle broken (ingest/delivery extracted)" },
+    { "id": "AUD-40", "severity": "P3", "status": "PASS", "summary": "Lint 47 warnings -> 0; worker ioredis retention documented" },
+    { "id": "AUD-41", "severity": "P3", "status": "PASS", "summary": "StoredCredential deduped to @tornscope/shared; notifications share worker limiter" },
+    { "id": "AUD-42", "severity": "P3", "status": "PASS", "summary": "Runtime images pruned (prod install stage); boot proven by CI docker job" },
+    { "id": "AUD-47", "severity": "P3", "status": "PASS", "summary": "Write-side catalog price sanity (>10x held, raw snapshot kept, next-day corroboration)" },
+    { "id": "AUD-49", "severity": "P3", "status": "PASS", "summary": "Decimal half-up percent rendering adopted in web + companion (2dp and 0/1dp)" },
+    { "id": "AUD-55", "severity": "P3", "status": "PASS", "summary": "backup-prod.sh with retention + tests; resource limits documented (no active limits)" },
+    { "id": "AUD-57", "severity": "P3", "status": "PASS", "summary": "Web noUncheckedIndexedAccess + noUnusedLocals everywhere; non-null rule stays off (documented)" }
+  ],
+  "counts": { "pass": 12, "partial": 0, "accepted": 0, "obsolete": 0, "blocked": 0 },
+  "validation": {
+    "hermetic": { "passed": 2471, "skipped": 459 },
+    "postgresRedis": { "passed": 2930, "failed": 0 },
+    "lint": { "errors": 0, "warnings": 0 },
+    "typecheck": "PASS",
+    "svelteCheck": "0 errors 0 warnings",
+    "build": "PASS",
+    "companionHarness": "98/98",
+    "coverageLinesPct": 76.53,
+    "auditProd": "clean",
+    "shellcheck": "0 findings in new files; 24 pre-existing in legacy lines (host-docker run)",
+    "ci": "PR #33 run 49520440595: verify/audit/docker PASS"
+  },
+  "database": "no migrations; migration 41 constraints untouched",
+  "production": "untouched (2.16.0 @ 9eee32b, IDs/restarts identical before/after)"
+}
