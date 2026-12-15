@@ -18,7 +18,7 @@
       "title": "Torn API HTTP 403 diagnostics",
       "implementation": "Bounded status-dependent body read (4MiB ok / 256KiB error parse caps; never-throw read boundedBody with readError state), TornApiError.diagnostics {category,status,statusText,contentType,redacted bodyExcerpt<=512,bodyTruncated,requestId,at}, structured warn log per failed response incl torn_error branch, Torn error message redacted before persistence, runner logs torn fields. Kind/retryable branch-for-branch preserved (verified by reviewer + retry-count tests).",
       "files": ["packages/torn-api/src/client.ts", "packages/torn-api/src/errors.ts", "apps/worker/src/sync/runner.ts"],
-      "tests": "18 diagnostics its in packages/torn-api/tests/client.test.ts: 403 JSON/HTML/text, 429, 500-retry-count, empty, invalid JSON, timeout, connection failure, secret matrix (excerpt+logs+message), 200KB bounded, 401, parseable-no-code legacy, >100KB success page (B1), rejecting text()/json(), torn_error warn count, malformed shapes."
+      "tests": "19 diagnostics its in packages/torn-api/tests/client.test.ts: 403 JSON/HTML/text, 429, 500-retry-count, empty, invalid JSON, timeout, connection failure, secret matrix (excerpt+logs+message), 200KB bounded, 401, parseable-no-code legacy, >100KB success page (B1), rejecting text()/json(), torn_error warn count, malformed shapes."
     },
     {
       "id": "F-02", "roadmap": "R-A2", "severity": "P2", "status": "resolved",
