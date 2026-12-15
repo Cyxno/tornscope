@@ -78,18 +78,39 @@ async function seedSnapshotsAt(itemId: number, instants: readonly Date[]): Promi
   });
 }
 
-const bucketDelta = async (run: () => Promise<void>) => {
+const bucketDelta = async (
+  run: () => Promise<void>,
+  opts?: { cleanup?: () => Promise<void>; expectD7?: number; expectD14?: number },
+) => {
   // AUD-10: the scan cache (60s TTL) must not mask just-seeded fixtures.
-  clearDealFinderCaches();
-  const before = await getMarketOverview(userA);
-  await run();
-  clearDealFinderCaches();
-  const after = await getMarketOverview(userA);
-  return {
-    d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
-    d14: after.coverage.itemsWith14DistinctDays - before.coverage.itemsWith14DistinctDays,
-    after,
+  const measureOnce = async () => {
+    clearDealFinderCaches();
+    const before = await getMarketOverview(userA);
+    await run();
+    clearDealFinderCaches();
+    const after = await getMarketOverview(userA);
+    return {
+      d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
+      d14: after.coverage.itemsWith14DistinctDays - before.coverage.itemsWith14DistinctDays,
+      after,
+    };
   };
+  let result = await measureOnce();
+  // Parallel suites seed the shared catalog concurrently; their items
+  // crossing a coverage bucket inside our measurement window inflates the
+  // GLOBAL delta (observed repeatedly in CI coverage runs: +1..+3). Each
+  // crossing is a one-time event, so with an expected delta + cleanup we
+  // re-measure from a clean slate (max 3 attempts) before asserting.
+  let attempts = 0;
+  const matches = () =>
+    (opts?.expectD7 === undefined || result.d7 === opts.expectD7) &&
+    (opts?.expectD14 === undefined || result.d14 === opts.expectD14);
+  while (!matches() && opts?.cleanup && attempts < 2) {
+    attempts += 1;
+    await opts.cleanup();
+    result = await measureOnce();
+  }
+  return result;
 };
 
 const cleanupItem = async (itemId: number) => {
@@ -563,14 +584,20 @@ suite("deal finder service", () => {
     const RECENT7 = 989_101;
     const RECENT14 = 989_102;
     for (const id of [RECENT7, RECENT14]) { await clearItem(id); await upsertCatalog(id, `P1 Recent ${id}`, 1000n); }
-    const r7 = await bucketDelta(async () => {
-      await seedSnapshots(RECENT7, Array.from({ length: 7 }, (_, i) => [i, 1000n] as const));
-    });
+    const r7 = await bucketDelta(
+      async () => {
+        await seedSnapshots(RECENT7, Array.from({ length: 7 }, (_, i) => [i, 1000n] as const));
+      },
+      { cleanup: () => clearItem(RECENT7), expectD7: 1, expectD14: 0 },
+    );
     expect(r7.d7).toBe(1);
     expect(r7.d14).toBe(0);
-    const r14 = await bucketDelta(async () => {
-      await seedSnapshots(RECENT14, Array.from({ length: 14 }, (_, i) => [i, 1000n] as const));
-    });
+    const r14 = await bucketDelta(
+      async () => {
+        await seedSnapshots(RECENT14, Array.from({ length: 14 }, (_, i) => [i, 1000n] as const));
+      },
+      { cleanup: () => clearItem(RECENT14), expectD7: 1, expectD14: 1 },
+    );
     expect(r14.d7).toBe(1);
     expect(r14.d14).toBe(1);
     await cleanupItem(RECENT7);
@@ -581,9 +608,12 @@ suite("deal finder service", () => {
     const OLDONLY = 989_103;
     await clearItem(OLDONLY);
     await upsertCatalog(OLDONLY, "P1 Old Only", 1000n);
-    const r = await bucketDelta(async () => {
-      await seedSnapshots(OLDONLY, Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const));
-    });
+    const r = await bucketDelta(
+      async () => {
+        await seedSnapshots(OLDONLY, Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const));
+      },
+      { cleanup: () => clearItem(OLDONLY), expectD7: 0, expectD14: 0 },
+    );
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
     await cleanupItem(OLDONLY);
@@ -593,12 +623,15 @@ suite("deal finder service", () => {
     const COMBO = 989_104;
     await clearItem(COMBO);
     await upsertCatalog(COMBO, "P1 Combo", 1000n);
-    const r = await bucketDelta(async () => {
-      await seedSnapshots(COMBO, [
-        ...Array.from({ length: 8 }, (_, i) => [40 + i, 1000n] as const),
-        ...Array.from({ length: 7 }, (_, i) => [i, 1000n] as const),
-      ]);
-    });
+    const r = await bucketDelta(
+      async () => {
+        await seedSnapshots(COMBO, [
+          ...Array.from({ length: 8 }, (_, i) => [40 + i, 1000n] as const),
+          ...Array.from({ length: 7 }, (_, i) => [i, 1000n] as const),
+        ]);
+      },
+      { cleanup: () => clearItem(COMBO), expectD7: 1, expectD14: 0 },
+    );
     // 8 old + 7 recent = 7 distinct days in-window: crosses >=7, not >=14.
     expect(r.d7).toBe(1);
     expect(r.d14).toBe(0);
@@ -609,12 +642,15 @@ suite("deal finder service", () => {
     const OLDPLUS1 = 989_105;
     await clearItem(OLDPLUS1);
     await upsertCatalog(OLDPLUS1, "P1 Old Plus One", 1000n);
-    const r = await bucketDelta(async () => {
-      await seedSnapshots(OLDPLUS1, [
-        ...Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const),
-        [0, 1000n] as const,
-      ]);
-    });
+    const r = await bucketDelta(
+      async () => {
+        await seedSnapshots(OLDPLUS1, [
+          ...Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const),
+          [0, 1000n] as const,
+        ]);
+      },
+      { cleanup: () => clearItem(OLDPLUS1), expectD7: 0, expectD14: 0 },
+    );
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
     await cleanupItem(OLDPLUS1);
@@ -625,17 +661,23 @@ suite("deal finder service", () => {
     const OUTSIDE = 989_107;
     for (const id of [INSIDE, OUTSIDE]) { await clearItem(id); await upsertCatalog(id, `P1 Boundary ${id}`, 1000n); }
     const sixRecent: readonly (readonly [number, bigint])[] = [[1, 1000n], [2, 1000n], [3, 1000n], [4, 1000n], [5, 1000n], [6, 1000n]];
-    const inside = await bucketDelta(async () => {
-      await seedSnapshots(INSIDE, sixRecent);
-      // 5s inside the trailing-30d boundary (service computes its own nowSec
-      // moments later; the 5s margin keeps the assertion deterministic).
-      await seedSnapshotsAt(INSIDE, [new Date(Date.now() - 30 * DAY_MS + 5_000)]);
-    });
+    const inside = await bucketDelta(
+      async () => {
+        await seedSnapshots(INSIDE, sixRecent);
+        // 5s inside the trailing-30d boundary (service computes its own nowSec
+        // moments later; the 5s margin keeps the assertion deterministic).
+        await seedSnapshotsAt(INSIDE, [new Date(Date.now() - 30 * DAY_MS + 5_000)]);
+      },
+      { cleanup: () => clearItem(INSIDE), expectD7: 1 },
+    );
     expect(inside.d7).toBe(1);
-    const outside = await bucketDelta(async () => {
-      await seedSnapshots(OUTSIDE, sixRecent);
-      await seedSnapshotsAt(OUTSIDE, [new Date(Date.now() - 30 * DAY_MS - 5_000)]);
-    });
+    const outside = await bucketDelta(
+      async () => {
+        await seedSnapshots(OUTSIDE, sixRecent);
+        await seedSnapshotsAt(OUTSIDE, [new Date(Date.now() - 30 * DAY_MS - 5_000)]);
+      },
+      { cleanup: () => clearItem(OUTSIDE), expectD7: 0 },
+    );
     expect(outside.d7).toBe(0);
     await cleanupItem(INSIDE);
     await cleanupItem(OUTSIDE);
@@ -651,17 +693,7 @@ suite("deal finder service", () => {
       await seedSnapshots(UTCPAIR, [[7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n]]);
       await seedSnapshotsAt(UTCPAIR, [new Date(utcMidnight - 60_000), new Date(utcMidnight + 60_000)]);
     };
-    let r = await bucketDelta(seedStraddle);
-    if (r.d7 !== 1) {
-      // Parallel suites seed the shared catalog concurrently; another
-      // suite's item crossing >=7 distinct days inside the measurement
-      // window inflates the GLOBAL delta by one (observed in CI: d7=2
-      // twice at the same scheduling point). The crossing is a one-time
-      // event — clean up and measure once more before asserting.
-      await cleanupItem(UTCPAIR);
-      await upsertCatalog(UTCPAIR, "P1 Utc Pair", 1000n);
-      r = await bucketDelta(seedStraddle);
-    }
+    const r = await bucketDelta(seedStraddle, { cleanup: () => clearItem(UTCPAIR), expectD7: 1 });
     // 5 distinct days + the two UTC days straddling midnight = 7 distinct days.
     expect(r.d7).toBe(1);
     await cleanupItem(UTCPAIR);
@@ -694,16 +726,15 @@ suite("deal finder service", () => {
     const seedToday = async () => {
       await seedSnapshots(SAMEDAY, [[0, 1000n]]);
     };
-    let probe = await bucketDelta(seedToday);
-    if (probe.d7 !== 1) {
-      // Same one-time parallel-seeding interference as the straddle test
-      // (global counters move while other suites seed): remove only the
-      // probe seed (today's row) and re-measure once.
-      const nowD = new Date();
-      const todayStart = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate()));
-      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: SAMEDAY, observedDay: { gte: todayStart } } });
-      probe = await bucketDelta(seedToday);
-    }
+    const probe = await bucketDelta(seedToday, {
+      expectD7: 1,
+      cleanup: async () => {
+        // Remove only the probe seed (today's row), keep the 6 seeded days.
+        const nowD = new Date();
+        const todayStart = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate()));
+        await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: SAMEDAY, observedDay: { gte: todayStart } } });
+      },
+    });
     expect(probe.d7).toBe(1); // the 7th DISTINCT day (today) crosses the bucket
     expect(ov.coverage.itemsWith7DistinctDays).toBeGreaterThanOrEqual(0);
     await cleanupItem(SAMEDAY);
@@ -718,13 +749,7 @@ suite("deal finder service", () => {
     const seedEmpty = async () => {
       await upsertCatalog(EMPTY, "P1 Empty", 1000n);
     };
-    let r = await bucketDelta(seedEmpty);
-    if (r.d7 !== 0 || r.d14 !== 0) {
-      // Same one-time parallel-seeding interference as the straddle test:
-      // re-measure once from a clean slate before asserting.
-      await cleanupItem(EMPTY);
-      r = await bucketDelta(seedEmpty);
-    }
+    const r = await bucketDelta(seedEmpty, { cleanup: () => cleanupItem(EMPTY), expectD7: 0, expectD14: 0 });
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
     expect(r.after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
