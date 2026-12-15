@@ -1,0 +1,273 @@
+{
+  "title": "TornScope 2.17.0 — Release Readiness Report",
+  "generatedAt": "2026-12-15T18:40:00+01:00",
+  "timezone": "Europe/Amsterdam",
+  "repository": "Cyxno/tornscope",
+  "scope": "Read-only release preparation only. No deployment, migration, production backup/restore, image pull/push for deployment, compose/config/secret changes, tags or version bumps were performed.",
+  "finalStatus": "PASS WITH FINDINGS — RELEASE READY WITH CONDITIONS",
+  "recommendation": "GO under conditions C1-C9 (C10 for full release completeness). NO-GO for app-first deployment and for manual SQL outside prisma migrate deploy.",
+  "baseline": {
+    "production": {
+      "version": "2.16.0",
+      "gitSha": "9eee32b3e798ada3591775a88c01315d674f214a",
+      "tags": ["v2.16.0", "companion-v2.16.0"],
+      "appliedMigrations": 41,
+      "latestAppliedMigration": "20261215120000_db_check_constraints",
+      "syncRunConstraint": "SyncRun_status_valid CHECK status IN ('success','failed','skipped','recovered')",
+      "syncRunRows": { "success": 233148, "failed": 181, "recovered": 9, "total": 233338 },
+      "syncRunSize": "159 MB"
+    },
+    "releaseBasis": {
+      "originMain": "ef7f79ab17f468f0526341738c4d5ba1da3ddc09",
+      "note": "ef7f79a is a docs-only commit (TORNSCOPE-PR34-MERGE-REPORT.md, +53/-0) on top of the PR #34 merge commit 6685707; no code above the last merge.",
+      "rangeVsProduction": { "filesChanged": 143, "insertions": 5938, "deletions": 1094, "commits": 39 }
+    },
+    "merges": [
+      { "pr": 31, "mergeCommit": "2c96860", "head": "b53fcd6", "files": 15, "plus": 459, "minus": 9, "theme": "GHCR deploy-auth hardening, fail-closed docker config selection" },
+      { "pr": 32, "mergeCommit": "0906b2b", "head": "e449bb1", "files": 2, "plus": 20, "minus": 10, "theme": "Flaky-test fixture isolation (test-only)" },
+      { "pr": 33, "mergeCommit": "e10b148", "head": "f7339d9", "files": 94, "plus": 2414, "minus": 949, "theme": "Quality follow-up, 12 AUD tickets (16/21/23/36/37/40/41/42/47/49/55/57)", "url": "https://github.com/Cyxno/tornscope/pull/33" },
+      { "pr": 34, "mergeCommit": "6685707d1ffef1fbe3920b0a9cfa8fc7dfb44fe0", "head": "1b0772e", "files": 33, "plus": 2683, "minus": 144, "theme": "Reliability P2: F-01 Torn diagnostics, F-02 handled/technical BullMQ, F-03 honest sync outcome + migration 42, F-04 backup integrity", "url": "https://github.com/Cyxno/tornscope/pull/34" }
+    ],
+    "ancestryVerified": {
+      "9eee32b_in_main": true,
+      "pr33Head_f7339d9_in_main": true,
+      "pr34Head_1b0772e_in_main": true
+    },
+    "ci": [
+      { "commit": "ef7f79a", "runs": ["49591008921 (verify/audit/docker)", "49591009305 (release)"], "result": "PASS 4/4" },
+      { "commit": "6685707", "run": "49588969892", "result": "PASS" },
+      { "commit": "1b0772e (PR #34 head)", "run": "49587233062", "result": "PASS" },
+      { "commit": "f7339d9 (PR #33 head)", "run": "49522536651", "result": "PASS" }
+    ],
+    "versionsOnMain": "All 9 manifests still 2.16.0; no v2.17.0 tag exists (by design, out of scope for this audit).",
+    "openDependabotPrs": { "count": 16, "range": "#15-#30", "note": "Dependency/CI major bumps only; none merged in this range; deliberately excluded from 2.17.0." }
+  },
+  "productionSnapshots": {
+    "before": "2026-12-15T18:32:59+01:00",
+    "after": "2026-12-15T18:36:55+01:00",
+    "unchanged": true,
+    "containers": [
+      { "name": "tornscope-api-1", "id": "b7916b773b3425f8ce8306ddbea0f0ce61b70eec431f0a862e4090a99334ea5d", "imageId": "sha256:9877e807c66f3bb68659e3a3468d3ed87e106b17f467043e330c451fd1c9ee40", "image": "ghcr.io/cyxno/tornscope-api:2.16.0", "startedAt": "2026-12-14T22:46:50.545064996Z", "restartCount": 0, "health": "healthy" },
+      { "name": "tornscope-worker-1", "id": "b6e48a18a1212201624dbe10982e9e8beceae21f5756b309527a0cc6c7b9df04", "imageId": "sha256:89093593ae5e94a49f5f2b3a348d4afbc6d47b646b4f31dd25422faa0d86b212", "image": "ghcr.io/cyxno/tornscope-worker:2.16.0", "startedAt": "2026-12-14T22:47:28.918271151Z", "restartCount": 0, "health": "healthy" },
+      { "name": "tornscope-web-1", "id": "4afec26adb9c03f4998e1d8a877dc570ed90c5f2a609eb2f7c490b53e22f1398", "imageId": "sha256:6a002adc5648545a837b0e03d2c2812c88a654a444c0ab17c07eb2399efa5c43", "image": "ghcr.io/cyxno/tornscope-web:2.16.0", "startedAt": "2026-12-14T22:48:53.880361439Z", "restartCount": 0, "health": "healthy" },
+      { "name": "tornscope-redis-1", "id": "09f0eabc2ba3cfe5c59b3054733f14b4e3a628ab2b7410c24a75b1869dcf3821", "imageId": "sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0", "startedAt": "2026-12-14T22:46:39.963655004Z", "restartCount": 0, "health": "healthy" },
+      { "name": "tornscope-postgres-1", "id": "dcf26c96afa7016c8bede6eb0539f5b8e2da2063bd73ebc16cd15e25a1a52a34", "imageId": "sha256:1041b4d17c2e92c48f1a882907c9a8adc558a9662addf35f351b22e4f629d3ab", "startedAt": "2026-12-13T13:52:32.215762902Z", "restartCount": 0, "health": "healthy" }
+    ],
+    "health": { "version": "2.16.0", "gitSha": "9eee32b3e798ada3591775a88c01315d674f214a" },
+    "ready": { "status": "ready", "database": "ok", "redis": "ok", "worker": "ok" },
+    "appliedMigrationsAfter": 41
+  },
+  "changeInventory": {
+    "code": "73 src files; kern: torn-api client/errors diagnostics, worker runner/failed-jobs/concurrency/notifications-split, analytics, api services (AUD-16).",
+    "database": "11 files; ONLY migration 42. Schema diff = doc comment only. Plus tsconfig/lint/test fixes and one removed unused query.",
+    "configuration": "16 files; 6 tsconfigs stricter, 3 Dockerfiles digest-pinned base + pruned stage, compose postgres/redis digest pins, CI workflow, vitest jsdom harness, jsdom devDep. NO new/removed app env vars (env examples and env.ts files have empty diff).",
+    "worker": "23 files; PR33 concurrency pool + notifications cycle-break; PR34 F-02/F-03 wiring (handled vs technical, sync outcome).",
+    "apiContract": "No route files changed. Additive optional fields only: SyncRunMetrics.partials24h, SystemHealth.finalFailedHandledJobs/finalFailedTechnicalJobs. F-01 diagnostics are log/DB-internal. No breaking change.",
+    "backupScript": "scripts/backup-prod.sh new (358 lines; PR33 v1, PR34 meta+--verify hardening) + scripts/tests/test-backup-prod.sh (258 lines).",
+    "companionFrontend": "29 files; companion userscript and route unchanged; only companion format.ts (+test/tsconfig) and AUD-16 api gate. Web: formatPercentFixed migration on 9 surfaces + F-02 split view + ItemPicker DOM test.",
+    "deployGhcrScripts": "9 files, almost entirely PR #31 (ghcr-docker-env.sh + tests, deploy/preflight/rehearse sourcing)."
+  },
+  "migration42": {
+    "path": "packages/database/prisma/migrations/20261215130000_syncrun_partial_status/migration.sql",
+    "number": 42,
+    "previous": "20261215120000_db_check_constraints (41, already applied on production)",
+    "sql": "ALTER TABLE \"SyncRun\" DROP CONSTRAINT \"SyncRun_status_valid\"; ALTER TABLE \"SyncRun\" ADD CONSTRAINT \"SyncRun_status_valid\" CHECK (\"status\" IN ('success','failed','skipped','recovered','partial'));",
+    "expandOnly": "PASS - same constraint name, strict superset of migration 41 values, no column/table/index/DML/backfill.",
+    "existingRecords": "PASS - existing rows are in the old 4 values which are a subset of the new 5; validating ADD cannot fail on data given the verified production head. Historical success-labelled partials are deliberately not reclassified.",
+    "idempotence": "PASS via prisma migrate deploy (ledger no-op on second run, test-covered). SQL itself has no IF EXISTS on DROP (minor): assumes 41 applied; manual replay from a hand-disturbed state would fail.",
+    "partialFailure": "PASS via Prisma: DROP+ADD in one transaction; failure rolls back fully, api/worker do not start (compose migrate gate). FAIL if run manually with autocommit - explicitly forbidden.",
+    "upgradePath": "PASS from 41 (live-verified). From <41, migrate deploy applies 41 then 42. Manual 42 on pre-41 DB fails.",
+    "rollback": "App-only (DB stays at 42). Narrowing the CHECK fails once any 'partial' row exists - never attempt. Old app writes subset values fine; old readers ignore 'partial' in incidents/metrics (no crash, degraded semantics until roll-forward).",
+    "appFirst": "NO-GO - new worker writing 'partial' against the old 4-value CHECK is rejected.",
+    "safeBeforeNewApp": "PASS only migrate-first: preflight + verified backup + rehearsal, low-traffic window, migrate one-shot only, verify 42 finished + constraint contains partial + convalidated, then start new app. Minor: header understates lock type; effective lock is ACCESS EXCLUSIVE for the DROP+ADD transaction (validation scan over 233k rows/159 MB measured in rehearsal, C4).",
+    "tests": "packages/database/tests/migration-safety.test.ts: static pin (widen ONLY this CHECK) + live accept 'partial'/reject unknown, idempotent second deploy, convalidated checks. Executed in CI (PASS); not re-run in this read-only audit."
+  },
+  "backup": {
+    "script": "scripts/backup-prod.sh",
+    "designVerdict": "PASS",
+    "operationalOnProduction": "FAIL - script is not installed/run on the host; no backup.meta or SHA256SUMS anywhere; newest backup is manual pre-2.16.0-20261214-234520 (dump 23.7MB mode 600, .env.bak, compose copy) with NO checksum.",
+    "sha256": "Generated after dump into SHA256SUMS (bare filename); also stored as dump_sha256 in backup.meta.",
+    "meta": "8 key=value lines (format_version, created_at UTC, dump_name, dump_size_bytes, dump_sha256, compose_file basename, env_file basename, postgres_db). Never sourced; parsed via awk.",
+    "verifyMode": "Checks meta regexes, artifact exists/not symlink/non-empty/size==meta, gzip -t, sha256==meta, .env+compose copies present/not symlink, SHA256SUMS bare-name entries and sha256sum -c. Does NOT verify SQL parseability/pg_restore --list.",
+    "permissions": "mkdir -m 700 before writing dump/.env, chmod 600 backup.meta; dump/SHA256SUMS umask-dependent inside the 700 dir.",
+    "errorHandling": "set -euo pipefail; no temp+rename; partial artifact left for inspection; existing dest aborts; post-create verify failure blocks retention; --verify '' refused.",
+    "retention": "Keep newest 14 AND not older than 30 days (both must hold to delete); only direct children matching pre-YYYYMMDD-HHMMSS exactly; historical pre-<version> dirs and loose dumps never touched.",
+    "dumpFormat": "Plain SQL pg_dump | gzip (restore via gunzip -c | psql, not pg_restore).",
+    "docs": "docs/BACKUP.md covers script, verify semantics, scope exclusions, retention, cron example, restore flow; explicitly states corruption-detection is not tamper-evidence. Gaps: no RPO/RTO, no explicit copy-back step for bundled .env/compose in restore flow, no kopia procedure.",
+    "tests": "scripts/tests/test-backup-prod.sh: 19 checks incl. tamper matrix. Documented local PASS; NOT in CI (no backup-test or shellcheck step in ci.yml; ShellCheck evidence is host-Docker local: 0 findings in new files, 24 pre-existing legacy).",
+    "kopia": {
+      "container": "Kopia (kopia/kopia); /mnt/cache/appdata -> /source/appdata RO, /boot/config -> /source/boot-config RO",
+      "repository": "LOCAL on same host: /mnt/user/back-ups/Kopia/homeserver (offsite NOT proven)",
+      "evidence": "Server log shows daily snapshots 14+15 Dec 02:00 UTC of the full appdata tree with errors:0, including tornscope/postgres/**, tornscope/redis/appendonlydir, tornscope/compose (26 files) and every tornscope/backups/pre-* dir incl. pre-2.16.0-20261214-234520.",
+      "blocked": "Repository integrity/policy/snapshot-list require the repository password (not used, per read-only mandate). Live PG datafiles are hot-copied (no freeze/dump): app-consistent restore unproven."
+    },
+    "scopeMatrix": [
+      { "component": "PostgreSQL", "backupPresent": "PASS", "integrityVerified": "NOT TESTED", "restoreTested": "NOT TESTED", "note": "Manual dumps through pre-2.16.0 + Kopia snapshot; new script never run (no meta/sha on host). 2.16.0-cycle rehearsal restore was PASS historically." },
+      { "component": "Redis", "backupPresent": "PASS", "integrityVerified": "NOT TESTED", "restoreTested": "NOT TESTED", "note": "Via Kopia appendonlydir only; script deliberately excludes Redis (transient + re-enqueue)." },
+      { "component": "Applicatiebestanden", "backupPresent": "PASS", "integrityVerified": "BLOCKED", "restoreTested": "BLOCKED", "note": "Via Kopia full appdata-tree snapshot (log evidence)." },
+      { "component": "Configuratie", "backupPresent": "PASS", "integrityVerified": "NOT TESTED", "restoreTested": "NOT TESTED", "note": "Compose copy in each historical pre-dir + Kopia compose dir; no hashes on historical copies." },
+      { "component": "Secrets", "backupPresent": "PASS", "integrityVerified": "NOT TESTED", "restoreTested": "NOT TESTED", "note": ".env/.env.bak mode 600 in most pre-dirs (pre-2.14.1/pre-2.14.2 missing one) + Kopia compose dir-level. .env itself never read in this audit." },
+      { "component": "Docker-images", "backupPresent": "FAIL", "integrityVerified": "NOT TESTED", "restoreTested": "NOT TESTED", "note": "Deliberately excluded everywhere; rebuildable from compose + GHCR." },
+      { "component": "Overige volumes", "backupPresent": "PASS", "integrityVerified": "BLOCKED", "restoreTested": "BLOCKED", "note": "No named volumes; two binds (postgres/redis) sit under the Kopia-snapshotted appdata tree." }
+    ]
+  },
+  "ghcrDeployment": {
+    "helper": {
+      "path": "scripts/lib/ghcr-docker-env.sh",
+      "verdict": "PASS",
+      "behavior": "On the production host always overwrites DOCKER_CONFIG to /mnt/cache/appdata/.secrets/ghcr-docker; TS_GHCR_DOCKER_CONFIG override must exist+be readable else fail-closed. No fallback to /root/.docker in production/override branches. Checks existence/readability only, not credential validity.",
+      "hostCopySha256": "a79ca2ea6d4e499ca7d5a4c945e059406aa8e6d0ed591c63d4388721fc00880c",
+      "hostCopyMatchesRepo": true,
+      "test": "scripts/tests/test-ghcr-docker-env.sh (6 cases incl. preseeded-DOCKER_CONFIG regressions F1/F4), executed in CI verify."
+    },
+    "deployProdScript": "Source-build path (docker compose build via unraid compose): preflight-postgres-path guard, GIT_SHA build-arg, up -d (migrate one-shot implicit), ready poll 60x5s + x-tornscope-build identity check. NO backup step, NO digest pinning/pull, NO dry-run.",
+    "releasePreflight": "PASS (production/registry read-only): git state, version/tag immutability, required docs, migration inventory, compose config validation, lint/typecheck/svelte-check (+full tests/build unless --quick). Locally writes generated files only.",
+    "rehearse": "scripts/rehearse-prod-upgrade.sh: throwaway PG16, restore prod dump (pg_restore --exit-on-error against existing dump formats), row counts, migrate deploy + idempotence second run. Mechanism PASS; no dated 2.17.0 rehearsal evidence in repo -> C4.",
+    "workflows": {
+      "ci": "verify (lint/types/tests/coverage floors/compose config/helper+paths tests) + audit (pnpm audit --prod high) + docker (build-only, boot smoke to /api/ready, no push).",
+      "publishImages": "On tag v*: builds+pushes tornscope-{web,api,worker} multi-arch to GHCR with exact version + full-SHA tags, OCI labels, GIT_SHA build-arg, digest in run summary; floating latest/X.Y/X only if all three exist. No attestations (documented choice).",
+      "createGithubRelease": "Idempotent release creation when v<version> tag + docs/RELEASE-NOTES-<version>.md exist; graceful no-op on plain push without tag.",
+      "publishCompanion": "Separate manual dispatch with expected bundle SHA-256 integrity gates (C10)."
+    },
+    "productionDivergence": {
+      "finding": "Production runs GHCR images from /mnt/cache/appdata/tornscope/compose/docker-compose.yml; there is NO repo checkout on the host under /mnt/cache/appdata/tornscope/. deploy-prod.sh (source-build) therefore cannot be run as-is from the current host topology.",
+      "decisionRequired": "C1: (A) GHCR path - recommended, matches running production and rollback unit; or (B) host checkout + deploy-prod.sh source-build.",
+      "digestPinning": "FAIL (AUD-27): production compose pins NO digests - api/migrate via ${TORNSCOPE_VERSION:-latest} (effectively 2.16.0), worker/web hardcoded :2.16.0; postgres/redis tag-only on host (repo pins digests). Exact tags limit re-pin risk; C5 pins index digests at rollout."
+    },
+    "imagesToBuild": ["ghcr.io/cyxno/tornscope-api:2.17.0 (+:<full-sha>)", "ghcr.io/cyxno/tornscope-worker:2.17.0 (+:<full-sha>)", "ghcr.io/cyxno/tornscope-web:2.17.0 (+:<full-sha>)"],
+    "imageDigests2170": "TBD - do not exist until the tag build (C2); read from publish-images run summary / RepoDigests after pull. No registry pull/auth attempted in this audit.",
+    "rollbackDigests2160": [
+      "ghcr.io/cyxno/tornscope-api@sha256:a85966a27f7741753a428cf1b9c89a4ac9a92e5dfb55b4720f069f818334b4f3",
+      "ghcr.io/cyxno/tornscope-worker@sha256:d54319c74e30411dcc079565f2ab808b82532085c8bc936db6b422558f04ef70",
+      "ghcr.io/cyxno/tornscope-web@sha256:95704f956e4b22d03c5340aa563aa32ba73448ff21d9a4cff0858c9b79976be1"
+    ]
+  },
+  "testMatrix": [
+    { "id": "T01", "area": "Torn API 403 diagnostics", "behavior": "Bounded never-throw body read; diagnostics{category,status,statusText,contentType,bodyExcerpt<=512,bodyTruncated,requestId,at}; 403-JSON -> torn_error+legacy mapping, 403 HTML/text -> http_403.", "tests": "packages/torn-api/tests/client.test.ts (32 its; F-01: 19)", "status": "PASS (mock-fetch+CI); live Torn 403 NOT TESTED" },
+    { "id": "T02", "area": "Torn API non-JSON", "behavior": "Parse failure keeps body; legacy branches preserved (permanent <500 / transient >=500; 200 empty/invalid -> invalid_json/empty_body).", "tests": "client.test.ts its 2-8b, 11, 12, 18", "status": "PASS" },
+    { "id": "T03", "area": "Torn API redaction", "behavior": "Own key, Bearer, key=/token=/secret=/password=/authorization=/api_key= in k=v/quoted/JSON forms, emails; Torn message redacted before persisting to errorMessage; key never in URL.", "tests": "client.test.ts its 9, 16, 17", "status": "PASS" },
+    { "id": "T04", "area": "Torn API retries", "behavior": "Client retries first, only when retryable (429 code5, transient 8/17, >=500, network/timeout), exp backoff 1500*2^n, max 5 attempts; BullMQ is a separate second layer.", "tests": "client.test.ts its 5, 8, 8b, 15", "status": "PASS" },
+    { "id": "T05", "area": "Worker handled vs technical", "behavior": "Handled {ok:false} completes in BullMQ (no retry); technical throw retries then final-failure with failureClass technical.", "tests": "apps/worker/tests/queue-wiring.test.ts (10 its), packages/shared/tests/queues-setup.test.ts", "status": "PASS" },
+    { "id": "T06", "area": "Worker retry semantics", "behavior": "Only technical retries: attempts 2, fixed 60s via shared factory on every producer add(); handled replay = per-resource retry (runbook).", "tests": "queue-wiring + queues-setup (jobId round-trip, uniform job options)", "status": "PASS" },
+    { "id": "T07", "area": "Worker failed-job reporting", "behavior": "Structured log + Redis snapshot split counters (legacy snapshot: split stays unknown), API systemHealth optional split fields, web renders split only when provided. No DB table, no auto-replay.", "tests": "queue-wiring, failed-jobs-integration (Redis+PG, 1 it), system-view.test.ts", "status": "PASS in CI; local Redis gap documented" },
+    { "id": "T08", "area": "Sync outcome classification", "behavior": "classifySyncRunOutcome: 0 fails -> success; some attempted failed -> partial; all attempted failed -> failed; fails>0 with unknown/0 processed -> defensive partial.", "tests": "packages/shared/tests/sync-incidents.test.ts, apps/worker/tests/sync-partial-outcome.test.ts (3 its, DB-gated)", "status": "PASS" },
+    { "id": "T09", "area": "Sync SyncState/cursor behaviour", "behavior": "Partial: degraded-idle, lastSuccessAt frozen, errorCount++, short retry ladder; resource cursor advances ONLY on clean success; records from successful categories kept; per-category cursors + overlap re-walk.", "tests": "sync-partial-outcome (incl. recovery it), sync-reliability, apps/api/tests/sync-phase-f03.test.ts (5 its)", "status": "PASS" },
+    { "id": "T10", "area": "Sync recovery", "behavior": "Partial is handled (ok:true, not a final failure); next clean run resets error state; incidents/metrics consume partial + partials24h.", "tests": "sync-partial-outcome recovery it, sync-incidents", "status": "PASS" },
+    { "id": "T11", "area": "Migration 42", "behavior": "See migration42 section.", "tests": "packages/database/tests/migration-safety.test.ts", "status": "PASS in CI; production-copy rehearsal NOT TESTED -> C4" },
+    { "id": "T12", "area": "Backups", "behavior": "SHA-256 + meta + self-verify + --verify; tamper matrix.", "tests": "scripts/tests/test-backup-prod.sh (19 checks)", "status": "PASS documented locally; NOT TESTED in CI / on production -> C3" },
+    { "id": "T13", "area": "PR33 TypeScript strictness", "behavior": "noUnusedLocals on 5 tsconfigs, noUncheckedIndexedAccess on web; lint 0/0; no new unsafe-assertion escapes.", "tests": "CI verify lint/typecheck/svelte-check", "status": "PASS" },
+    { "id": "T14", "area": "PR33 runtime image optimisation", "behavior": "Digest-pinned base; new pruned stage (prod-only deps, tests/maps stripped; migrator intentionally from build stage for Prisma CLI).", "tests": "CI docker job build + boot smoke to /api/ready", "status": "PASS (CI)" },
+    { "id": "T15", "area": "PR33 credential dedupe", "behavior": "StoredCredential defined once in packages/shared; api+worker import it; shared Torn limiter for notifications.", "tests": "typecheck + suites", "status": "PASS" },
+    { "id": "T16", "area": "PR33 percent formatting (AUD-49)", "behavior": "formatPercentFixed decimal half-up instead of binary toFixed (1.005% -> 1.01%); fixed width per surface; sign/% placement unchanged.", "tests": "apps/web/tests/format-percent.test.ts, apps/companion/tests/format.test.ts", "status": "PASS" },
+    { "id": "T17", "area": "PR33 DB/performance (AUD-47 etc.)", "behavior": "Catalogue price sanity (>10x/<0.1x -> null, COALESCE keeps old price, raw snapshot verbatim, regime jump recovers next cycle); bounded concurrency pool; no new indexes in PR33.", "tests": "price-snapshots.test.ts, concurrency.test.ts", "status": "PASS" },
+    { "id": "T18", "area": "PR31 GHCR helper", "behavior": "See ghcrDeployment.helper.", "tests": "scripts/tests/test-ghcr-docker-env.sh (6 cases) in CI", "status": "PASS" },
+    { "id": "T19", "area": "Companion live", "behavior": "Userscript unchanged in this range.", "tests": "Companion Chromium harness 98/98 in CI", "status": "PASS (harness); live Tampermonkey NOT TESTED" }
+  ],
+  "existingEvidence": {
+    "qualityBaselineAtE10b148PrePR34": "Hermetic 2471 passed/459 skipped; PG16+Redis 2930/2930; coverage 76.53% lines; lint 0/0; companion harness 98/98.",
+    "pr34": "Hermetic 2498 passed/462 skipped/0 failed; with local PG16 2957 passed (3 timeouts solely from missing local Redis, green in CI); backup suite 19/19; migration live clean+idempotent.",
+    "notRerunInThisAudit": "All test execution evidence is existing CI/report evidence; this read-only audit executed no test suites."
+  },
+  "deploymentPlan": [
+    "C1+C2 first: decide deployment path (recommend A: GHCR + digest pinning); version bumps (9 manifests), changelog, docs/RELEASE-NOTES-2.17.0.md, tags v2.17.0 + companion-v2.17.0 on the bump commit.",
+    "1. Preflight: release-preflight.sh full + read-only production preflight (_prisma_migrations=41 finished, constraint=old 4 + validated, SyncRun statuses subset of old 4, /api/health 2.16.0/9eee32b, /ready ok). Any deviation = STOP.",
+    "2. Backup: install backup-prod.sh (+helper) on host, run fresh backup (700-dir, meta+SHA256SUMS+.env+compose); --verify green; store dump_sha256 off-host. No green verify = STOP (no migration).",
+    "3. Rehearsal: rehearse-prod-upgrade.sh --from-prod against the fresh dump: identical row counts, migration 42 applied, second deploy no-op, CHECK-validation lock duration measured acceptable.",
+    "4. GHCR publication (release side): tag triggers publish-images (3 images); read index digests from run summary. Companion publication separately (C10).",
+    "5. Image pull on host: with helper DOCKER_CONFIG (/mnt/cache/appdata/.secrets/ghcr-docker): docker manifest inspect the three 2.17.0 tags (status codes only), then pull. 403/unknown = STOP, touch no containers.",
+    "6. Compose preparation: TORNSCOPE_VERSION=2.17.0 (api/migrate) + worker/web tags 2.17.0 + override file pinning the three index digests (AUD-27 fix); back up old compose/.env per existing .bak convention. Leave postgres/redis untouched.",
+    "7. Migration 42: low-traffic window; only postgres + migrate one-shot up (prisma migrate deploy via migrate service). Verify _prisma_migrations contains 42 finished, constraint contains 'partial', convalidated=true. Exit!=0 or 42 missing = STOP, do not start app (DB transactionally back at 41).",
+    "8. Container replacement: recreate api/worker/web on pinned digests (migrate gate holds api/worker until one-shot succeeds).",
+    "9. Healthchecks+identity: /api/ready database/redis/worker ok; web baseline behaviour; x-tornscope-build == full release SHA on api and web. Mismatch = STOP/rollback.",
+    "10. Worker validation: heartbeat fresh via /ready, no error storm in worker logs, scheduler tick running; Torn errors show diagnostics (category=http_403 etc.) instead of bare messages.",
+    "11. Functional smoke: Sync Status renders incl. metrics; System Health shows failure split when present; one natural/manual sync without direct regression (a 'partial' row itself is NOT a stop; 'partial' from the same category every run IS an investigation trigger); backup --verify on the fresh artifact green again.",
+    "12. Observation: minimum 15-30 minutes active monitoring (worker logs, /ready, queue/failure counters, DB errors).",
+    "13. Go/no-go: GO if 7-12 stay green and no new final-failure spike/error pattern. NO-GO/rollback per rollbackPlan on: ready not green within ~5 min, build-identity mismatch, stale worker heartbeat, technical-failure spike, or Torn diagnostics showing a new release-caused error pattern."
+  ],
+  "rollbackPlan": {
+    "principle": "App-only rollback. The database migration is never rolled back.",
+    "steps": [
+      "Pin the 2.16.0 RepoDigests (rollbackDigests2160) or :2.16.0 tags in prod compose, TORNSCOPE_VERSION=2.16.0; recreate api/worker/web.",
+      "Treat the migrate one-shot deliberately: DB is at 42, the 2.16.0 migrate catalogue knows only 41. Do NOT run migrate deploy blindly as a downgrade hammer; verify in rehearsal (C4) that the 2.16.0 one-shot is a no-op against a 42 DB. If not, start api/worker without the one-shot (DB already migrated forward; old app writes subset values only).",
+      "Leave the database at 42: the widened CHECK is harmless to 2.16.0. Old incidents/metrics ignore 'partial' rows until roll-forward (temporary reporting skew, no corruption). 'partial' rows age out via 90-day retention.",
+      "Never: narrow the CHECK via SQL (fails once a partial row exists; outside a transaction leaves a constraint-less table), edit migration files, or restore the pre-deploy DB backup as a first reaction (last resort only for proven DB corruption; loses all post-backup data and requires _prisma_migrations consistency).",
+      "Verify after rollback: /api/health 2.16.0/9eee32b, /ready ok, worker heartbeat fresh, x-tornscope-build == 9eee32b..., sync resumes normal runs. Then root-cause before any new attempt; recovery path is roll-forward to a fixed 2.17.x, not a DB downgrade."
+    ],
+    "stopCriteria": [
+      "migrate exit != 0 -> app does not start (compose gate); diagnose on the rehearsal copy, then re-run migrate deploy (resumes from last completed migration).",
+      "Never split DROP/ADD manually.",
+      "ready not green within ~5 min, build-identity mismatch, stale heartbeat, technical-failure spike -> rollback app images."
+    ]
+  },
+  "release": {
+    "proposedVersion": "2.17.0",
+    "justification": "Semver minor for backward-compatible functionality (precedent: 2.15.2 -> 2.16.0 minor for the remediation release). A patch (2.16.1) would understate new semantics: honest sync outcomes, 'partial' status, Torn diagnostics, backup integrity, GHCR/auth hardening. All 9 manifests bump together; annotated tags v2.17.0 + companion-v2.17.0 on the bump commit; docs/RELEASE-NOTES-2.17.0.md required by create-github-release workflow.",
+    "breakingChanges": "None. No route/shape removal, no env-var changes, expand-only migration, additive optional API fields only.",
+    "migrations": ["42: 20261215130000_syncrun_partial_status (expand-only CHECK widening; applies migrate-first at deploy; production currently at 41)"],
+    "operationalAttention": [
+      "No new environment variables required.",
+      "Migrate-first in a low-traffic window; never manual SQL outside Prisma.",
+      "Fresh verified backup + rehearsal before migration (C3/C4).",
+      "Pin GHCR index digests in prod compose override at rollout (C5).",
+      "Companion userscript unchanged; companion release publication is a separate manual dispatch (C10)."
+    ],
+    "draftReleaseNotes": [
+      "Worker/sync honesty: partially successful syncs are now reported as 'partial' instead of 'success'; the resource cursor advances only on a fully clean run; the next run recovers failed categories automatically.",
+      "Queue transparency: final job failures split into handled (business outcome, no retry) and technical (real processor errors, BullMQ retry); visible in System Health.",
+      "Torn diagnostics: Torn API HTTP errors (incl. 403) are diagnosable from logs with category/status/content-type and a redacted body excerpt - no API keys or sensitive data in logs/database.",
+      "Backups with integrity proof: every production backup gets SHA-256 + metadata and can be checked for corruption with --verify.",
+      "Deployment/GHCR: fail-closed Docker config selection on the production host (no silent fallback), stricter TypeScript/lint, slimmer runtime images, decimal-correct percent rendering.",
+      "Migration: one additive migration (42) widening the SyncRun status CHECK with 'partial'; existing data untouched.",
+      "Operational: no new environment variables; no user action required (companion userscript unchanged)."
+    ]
+  },
+  "risks": [
+    { "id": "R1", "risk": "Backup script is nowhere operational; historical dumps have no checksum; no host schedule.", "mitigation": "C3 (fresh verified backup before migration) + C9 (install + schedule decision)." },
+    { "id": "R2", "risk": "Kopia repository is local on the same host; hot copy of live PG datafiles; integrity/policy BLOCKED without repository password.", "mitigation": "Secondary layer only; C3/C4 provide the primary verified dump and restore drill." },
+    { "id": "R3", "risk": "No real restore drill in this cycle (2.16.0-cycle rehearsal restore was PASS).", "mitigation": "C4 scratch restore + boot before promotion." },
+    { "id": "R4", "risk": "Backup shell test + ShellCheck are not in CI.", "mitigation": "Local/host-Docker evidence exists; consider CI step as follow-up (C9), not a release blocker." },
+    { "id": "R5", "risk": "deploy-prod.sh (source-build) diverges from the actual GHCR production topology; no host checkout exists.", "mitigation": "C1 explicit path decision (recommend A) before rollout." },
+    { "id": "R6", "risk": "Production compose pins no digests (app + postgres/redis tag-only).", "mitigation": "Exact tags limit risk; C5 pins index digests via override at rollout." },
+    { "id": "R7", "risk": "Migration 42 lock duration unmeasured at production scale; DROP without IF EXISTS invites manual repair edits.", "mitigation": "C4 measures duration on a production copy; manual SQL splitting explicitly forbidden." },
+    { "id": "R8", "risk": "App-only rollback makes 'partial' rows invisible to old incidents/metrics until roll-forward.", "mitigation": "Known, temporary, no data loss; documented in rollback plan." },
+    { "id": "R9", "risk": "Root cause of the original Torn 403 incident remains undeterminable from available evidence.", "mitigation": "F-01 diagnostics make recurrence diagnosable without secret exposure; monitor during observation (C8)." },
+    { "id": "R10", "risk": "16 open Dependabot major PRs (#15-#30) deliberately out of scope.", "mitigation": "Separate trajectories; do not fold into 2.17.0." },
+    { "id": "R11", "risk": "Known parallel-load coverage flakes can recur in CI reruns (documented, pass isolated).", "mitigation": "Reproduce -> isolate -> fix; never weaken assertions." },
+    { "id": "R12", "risk": "Live companion (Tampermonkey/real Torn pages) NOT TESTED.", "mitigation": "Userscript unchanged; harness 98/98. Low risk." },
+    { "id": "R13", "risk": "2.17.0 images/digests do not exist yet.", "mitigation": "By construction only after tagging (C2); digest pinning happens at C5." }
+  ],
+  "gates": [
+    { "gate": "G01", "requirement": "Git-baseline compleet", "status": "PASS", "evidence": "origin/main ef7f79a ancestry-verified, CI green (49591008921/49591009305), tags, Dependabot #15-#30 inventoried, production SHA/version live-verified." },
+    { "gate": "G02", "requirement": "PR #33 en #34 inhoudelijk aanwezig", "status": "PASS", "evidence": "Heads f7339d9 and 1b0772e are ancestors of origin/main; full range inventory incl. PR#31/#32 correction." },
+    { "gate": "G03", "requirement": "Migratie 42 veilig beoordeeld", "status": "PASS", "evidence": "Expand-only widening; production live-verified at 41 (constraint=old 4); migrate-first GO; app-first/manual SQL NO-GO." },
+    { "gate": "G04", "requirement": "Upgradevolgorde vastgesteld", "status": "PASS", "evidence": "Backup -> verify -> rehearsal -> migration (migrate-only, low-traffic) -> app rollout -> healthchecks -> worker validation -> smoke (deploymentPlan)." },
+    { "gate": "G05", "requirement": "Backupintegriteit gevalideerd", "status": "NOT TESTED", "evidence": "Script design + 19-check tamper matrix documented PASS locally, but no real production artifact has been verified (no meta/SHA256SUMS on host) and the suite is not in CI. Closed by C3/C4 in the deploy window." },
+    { "gate": "G06", "requirement": "Backupscope gedocumenteerd", "status": "PASS", "evidence": "Scope matrix built from historical dumps + Kopia server-log evidence (daily appdata snapshots, errors:0) + repo script scope." },
+    { "gate": "G07", "requirement": "Restore-readiness beoordeeld", "status": "NOT TESTED", "evidence": "Readiness assessed (docs present, gaps named: no RPO/RTO, copy-back step implicit, no kopia procedure, plain-SQL format). The restore drill itself remains unexecuted this cycle. Closed by C4." },
+    { "gate": "G08", "requirement": "GHCR-authenticatie gevalideerd", "status": "PASS", "evidence": "Fail-closed helper (no /root/.docker fallback), 6-case test green in CI, host copy byte-identical (a79ca2ea...). Live manifest pull check is deploy step C5." },
+    { "gate": "G09", "requirement": "Deploymentprocedure beoordeeld", "status": "PASS", "evidence": "GHCR path A defined end-to-end (tag -> publish -> digest pin -> pull -> migrate-first -> verify); deploy-prod.sh source-build divergence documented. Operator decision = C1." },
+    { "gate": "G10", "requirement": "Functionele testmatrix compleet", "status": "PASS", "evidence": "T01-T19 covering Torn API, worker/BullMQ, sync, backups, and PR33 items on code + existing tests/CI evidence." },
+    { "gate": "G11", "requirement": "Rollbackplan compleet", "status": "PASS", "evidence": "App-only rollback with recorded 2.16.0 index digests; DB stays at 42; explicit never-do list and stop criteria." },
+    { "gate": "G12", "requirement": "Releaseversie onderbouwd", "status": "PASS", "evidence": "2.17.0 minor: backward-compatible functionality, no breaking changes, expand-only migration; tagging conventions verified." },
+    { "gate": "G13", "requirement": "Openstaande risico's gedocumenteerd", "status": "PASS", "evidence": "R1-R13 with mitigations mapped to conditions C1-C10." },
+    { "gate": "G14", "requirement": "Productie ongewijzigd", "status": "PASS", "evidence": "Read-only snapshots before (18:32) and after (18:36): container IDs, image IDs, start times, restart counts (0), version/SHA, health/ready, worker-ok and 41 applied migrations all identical." },
+    { "gate": "G15", "requirement": "Rapportage compleet", "status": "PASS", "evidence": "docs/releases/2.17.0-RELEASE-READINESS.md + .json in the release worktree at origin/main, plus a copy in /home/node/." }
+  ],
+  "conditions": [
+    { "id": "C1", "condition": "Decide the deployment path explicitly - recommended A (GHCR + digest pinning); do not default to deploy-prod.sh source-build.", "closes": ["G09", "R5"] },
+    { "id": "C2", "condition": "Version bumps (9 manifests to 2.17.0), changelog entry, docs/RELEASE-NOTES-2.17.0.md, annotated tags v2.17.0 + companion-v2.17.0 on the bump commit; run publish-images.", "closes": ["R13"] },
+    { "id": "C3", "condition": "Fresh production backup via backup-prod.sh on the host + --verify green; store dump_sha256 off-host (tamper-evidence outside the backup dir).", "closes": ["G05", "R1"] },
+    { "id": "C4", "condition": "Rehearsal on a production copy (rehearse-prod-upgrade.sh --from-prod): migration 42, lock timing, identical row counts, idempotent second deploy; plus a scratch restore drill (restore + boot).", "closes": ["G05", "G07", "R3", "R7"] },
+    { "id": "C5", "condition": "GHCR pull validation on the host with the helper config (no /root/.docker fallback); pin the three 2.17.0 index digests in a prod-compose override; TORNSCOPE_VERSION=2.17.0.", "closes": ["G08", "R6"] },
+    { "id": "C6", "condition": "Migration 42 exclusively via the migrate one-shot in a low-traffic window; verify 42 finished + constraint contains 'partial' + convalidated; never split DROP/ADD manually.", "closes": ["G03", "G04", "R7"] },
+    { "id": "C7", "condition": "Roll out api/worker/web 2.17.0; /api/ready ok + x-tornscope-build == release SHA; worker heartbeat fresh.", "closes": ["deploymentPlan steps 8-10"] },
+    { "id": "C8", "condition": "Functional smoke (deploymentPlan step 11) + 15-30 min observation with go/no-go on the step-13 criteria.", "closes": ["R9"] },
+    { "id": "C9", "condition": "Make the backup script operational (host installation + schedule decision); consider adding backup shell test/ShellCheck to CI (follow-up, not a release blocker).", "closes": ["R1", "R4"] },
+    { "id": "C10", "condition": "Companion publication: build the bundle at the tag, determine its SHA-256, dispatch publish-companion-release (manual integrity-gated process).", "closes": ["release completeness"] }
+  ],
+  "deliverables": [
+    "docs/releases/2.17.0-RELEASE-READINESS.md",
+    "docs/releases/2.17.0-RELEASE-READINESS.json",
+    "Copies in /home/node/"
+  ]
+}
