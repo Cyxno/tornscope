@@ -33,7 +33,9 @@ and is dry-run safe:
 
 ```bash
 scripts/backup-prod.sh --dry-run   # print every command, change nothing
-scripts/backup-prod.sh             # real backup + retention sweep
+scripts/backup-prod.sh             # real backup + self-verification + retention sweep
+scripts/backup-prod.sh --verify /mnt/user/appdata/tornscope/backups/pre-<stamp>
+                                   # read-only integrity check (exit 0 = intact, 1 = problem)
 ```
 
 A real run creates `/mnt/user/appdata/tornscope/backups/pre-<YYYYMMDD-HHMMSS>/`
@@ -43,8 +45,35 @@ containing:
 | --- | --- |
 | `tornscope-<stamp>.sql.gz` | `pg_dump` of the production postgres container (`docker compose exec postgres`), gzipped |
 | `SHA256SUMS` | `sha256sum` of the dump — verify before trusting a restore |
+| `backup.meta` | non-secret integrity metadata (`format_version`, `created_at`, `dump_name`, `dump_size_bytes`, `dump_sha256`, compose/env basenames, `postgres_db`) that `--verify` checks the artifact against; mode `600` |
 | copy of the compose file (`cp -p`) | the exact stack definition the dump was taken from |
 | `.env` copy (`cp -p`) | the matching `API_KEY_ENCRYPTION_KEY` (see above); the directory is `chmod 700` |
+
+After writing the artifact, checksums and metadata, the script
+**verifies its own backup** (artifact present and non-empty, size and
+SHA-256 against both `SHA256SUMS` and `backup.meta`, gzip integrity).
+A backup that fails verification is reported as failed (exit 1, files
+left for inspection) and retention does not run on its behalf — a
+corrupt dump is never silently counted as a good backup.
+
+`--verify <dir>` runs the same checks read-only against an existing
+backup directory (direct child of `BACKUP_ROOT` only; no Docker,
+compose file or `.env` needed). Backups created before this metadata
+existed (manual pre-deploy dumps) verify as **FAIL with a "missing
+metadata" reason** — that is detection working, not a script bug: for
+those, fall back to a manual `sha256sum` recorded at creation time (or
+take a fresh scripted backup).
+
+**Scope — what is deliberately NOT in this backup:** Redis data/AOF
+(BullMQ queues are transient; due syncs are re-enqueued by the
+scheduler after a Redis loss, and no collected history lives only in
+Redis), container filesystems and images (rebuildable from the compose
+file and registry), and any other host appdata. Host-level tooling
+(e.g. Unraid Kopia) is outside this script: do not rely on it for
+TornScope database backups unless its policy is verified to cover
+`BACKUP_ROOT`. The script installs no schedule by itself — scheduling
+(cron/User Scripts) remains an operator decision; `--verify` gives any
+future schedule a machine-checkable gate.
 
 Defaults match the production deployment (`docker-compose.unraid.yml`,
 project `tornscope`, database/user `tornscope`); override via environment
@@ -69,8 +98,9 @@ Schedule it, e.g. weekly via cron (adjust paths to your checkout):
 
 Then restore from a backup directory exactly as in the manual flow
 below: `gunzip -c <dir>/tornscope-<stamp>.sql.gz | docker compose exec -T postgres psql -U tornscope -d tornscope`,
-after verifying `sha256sum -c SHA256SUMS` inside that directory and
-using the bundled `.env`/compose copies.
+after verifying the backup (`scripts/backup-prod.sh --verify <dir>`,
+or `sha256sum -c SHA256SUMS` inside that directory for older backups)
+and using the bundled `.env`/compose copies.
 
 ## Resource limits (recommendation only — not enabled by default)
 
