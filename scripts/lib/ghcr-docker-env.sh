@@ -13,8 +13,11 @@
 # Behavior:
 #   * TS_GHCR_DOCKER_CONFIG set (tests/dev): that path MUST contain a
 #     readable config.json, else fail. This is the controlled override.
-#   * Production host (/mnt/cache/appdata/.secrets exists): the persistent
-#     path above MUST exist and be readable, else fail early. No fallback.
+#   * Production host (secrets root exists; default
+#     /mnt/cache/appdata/.secrets, overridable via TS_GHCR_SECRETS_ROOT
+#     for tests): <root>/ghcr-docker MUST exist and be readable, else
+#     fail early. No fallback — an inherited wrong DOCKER_CONFIG is
+#     always overwritten in this branch.
 #   * Anywhere else (dev laptop, CI): no-op; Docker's own config selection
 #     is left alone (CI uses GITHUB_TOKEN package access, not host files).
 #
@@ -22,13 +25,14 @@
 # checks existence/readability and exports DOCKER_CONFIG for child
 # processes. See docs/operations/GHCR-AUTHENTICATION.md.
 ts_select_ghcr_docker_config() {
-  local candidate="${TS_GHCR_DOCKER_CONFIG:-/mnt/cache/appdata/.secrets/ghcr-docker}"
+  local secrets_root="${TS_GHCR_SECRETS_ROOT:-/mnt/cache/appdata/.secrets}"
+  local candidate="${TS_GHCR_DOCKER_CONFIG:-$secrets_root/ghcr-docker}"
   if [[ -n "${TS_GHCR_DOCKER_CONFIG:-}" ]]; then
     if [[ ! -d "$candidate" || ! -f "$candidate/config.json" || ! -r "$candidate/config.json" ]]; then
       printf 'ts-ghcr-docker-env: TS_GHCR_DOCKER_CONFIG=%s has no readable config.json — aborting (no fallback to ~/.docker).\n' "$candidate" >&2
       return 1
     fi
-  elif [[ -d /mnt/cache/appdata/.secrets ]]; then
+  elif [[ -d "$secrets_root" ]]; then
     if [[ ! -f "$candidate/config.json" || ! -r "$candidate/config.json" ]]; then
       printf 'ts-ghcr-docker-env: production GHCR config missing/unreadable at %s/config.json — aborting (no fallback to ~/.docker).\n' "$candidate" >&2
       return 1

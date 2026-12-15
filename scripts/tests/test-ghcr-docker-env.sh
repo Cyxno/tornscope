@@ -66,6 +66,49 @@ else
   bad "deploy-prod.sh early-fail integration (rc=$rc)"; cat "$TMP/prod.out" >&2
 fi
 
+# 4. Regression (review F1): a preseeded WRONG DOCKER_CONFIG (the cron /
+#    default-config scenario) must not bypass selection — the override wins.
+: > "$MOCK_LOG"
+DOCKER_CONFIG=/root/.docker TS_GHCR_DOCKER_CONFIG="$TMP/fake-docker-config" PATH="$TMP/bin:$PATH" \
+  bash -c 'source scripts/lib/ghcr-docker-env.sh; ts_select_ghcr_docker_config || exit 1; docker compose version' \
+  >"$TMP/pos2.out" 2>&1
+rc=$?
+if [[ $rc -eq 0 ]] && grep -q "MOCK-DOCKER DOCKER_CONFIG=$TMP/fake-docker-config" "$MOCK_LOG" \
+   && ! grep -q "DOCKER_CONFIG=/root/.docker" "$MOCK_LOG"; then
+  note "preseeded wrong DOCKER_CONFIG is overwritten by the selected config"
+else
+  bad "preseeded DOCKER_CONFIG bypass (rc=$rc)"; cat "$TMP/pos2.out" >&2
+fi
+
+# 5. Production branch (review F4): with a secrets root present, the helper
+#    selects <root>/ghcr-docker and overwrites a preseeded wrong value.
+mkdir -p "$TMP/secrets/ghcr-docker"
+printf '{"auths":{}}\n' > "$TMP/secrets/ghcr-docker/config.json"
+: > "$MOCK_LOG"
+DOCKER_CONFIG=/root/.docker TS_GHCR_SECRETS_ROOT="$TMP/secrets" PATH="$TMP/bin:$PATH" \
+  bash -c 'source scripts/lib/ghcr-docker-env.sh; ts_select_ghcr_docker_config || exit 1; docker compose version' \
+  >"$TMP/pos3.out" 2>&1
+rc=$?
+if [[ $rc -eq 0 ]] && grep -q "MOCK-DOCKER DOCKER_CONFIG=$TMP/secrets/ghcr-docker" "$MOCK_LOG"; then
+  note "production branch selects <secrets-root>/ghcr-docker over preseeded value"
+else
+  bad "production branch selection (rc=$rc)"; cat "$TMP/pos3.out" >&2
+fi
+
+# 6. Production branch negative: secrets root exists but config is missing
+#    -> fail closed before any docker invocation.
+mkdir -p "$TMP/secrets-empty"
+: > "$MOCK_LOG"
+TS_GHCR_SECRETS_ROOT="$TMP/secrets-empty" PATH="$TMP/bin:$PATH" \
+  bash -c 'source scripts/lib/ghcr-docker-env.sh; ts_select_ghcr_docker_config || exit 1; docker compose version' \
+  >"$TMP/neg2.out" 2>&1
+rc=$?
+if [[ $rc -ne 0 ]] && [[ ! -s "$MOCK_LOG" ]] && grep -q "production GHCR config missing" "$TMP/neg2.out"; then
+  note "production branch fails closed when config is missing (no fallback)"
+else
+  bad "production branch negative case (rc=$rc)"; cat "$TMP/neg2.out" >&2
+fi
+
 if [[ $failures -ne 0 ]]; then
   echo "test-ghcr-docker-env: $failures FAILURES" >&2
   exit 1
