@@ -45,7 +45,7 @@
 - Eén structured warn-log (`torn api error response`) per falende response — nu ook in de torn_error-branch; runner voegt torn-velden toe aan `job_failed`/`job_denied`-logs.
 - **Kind/retryable per branch ongewijzigd** (door reviewer branch-voor-branch geverifieerd): JSON+Torn-code → `tornKindForCode`; parseable-zonder-code !ok → permanent <500/transient ≥500; onparseerbaar !ok → transient, retryable ≥500; ok+ongeldig → permanent. Malformed shapes (throwende `headers.get`, non-string error-tekst) degraderen i.p.v. rauwe throws.
 
-**Tests (18 its in `packages/torn-api/tests/client.test.ts`):** 403-JSON (code-mapping + excerpt), 403-HTML, 403-text, 429, 500-retry-telling (3 calls), lege body, invalid JSON, timeout, connection-failure, secret-matrix in excerpt+logs+message, 200 KB-body begrensd, 401, parseable-no-code legacy-branch, >100 KB/3000-rows success-pagina (B1-regressie), rejecting `text()`@403, rejecting `json()`@500 (retry-telling), torn_error warn-log exact één, non-string error + throwende headers. Suite: **54 tests groen**.
+**Tests (19 its in `packages/torn-api/tests/client.test.ts`):** 403-JSON (code-mapping + excerpt), 403-HTML, 403-text, 429, 500-retry-telling (3 calls), lege body, invalid JSON, timeout, connection-failure, secret-matrix in excerpt+logs+message, 200 KB-body begrensd, 401, parseable-no-code legacy-branch, >100 KB/3000-rows success-pagina (B1-regressie), rejecting `text()`@403, rejecting `json()`@500 (retry-telling), torn_error warn-log exact één, non-string error + throwende headers. Suite: **55 tests groen**.
 
 ## 4. F-02 — BullMQ failed-job-semantiek (R-A2)
 

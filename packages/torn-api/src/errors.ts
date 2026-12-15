@@ -56,7 +56,11 @@ export interface TornErrorDiagnostics {
   contentType: string | null;
   /** Redacted, length-bounded body excerpt (null when there was no body). */
   bodyExcerpt: string | null;
-  /** True when the raw body exceeded the read cap and was truncated. */
+  /**
+   * True when the diagnosed excerpt is a prefix of the body: either the
+   * raw body exceeded the read cap, or it exceeded the excerpt work bound
+   * (4×512 chars pre-slice) even though the full body was read and parsed.
+   */
   bodyTruncated: boolean;
   /** Per-request correlation id (one per HTTP attempt). */
   requestId: string;
