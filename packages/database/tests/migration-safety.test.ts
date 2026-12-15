@@ -205,6 +205,21 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).toContain("NO qty");
   });
 
+  it("F-03: syncrun-partial migration widens ONLY the SyncRun status CHECK (expand-only)", () => {
+    const name = "20261215130000_syncrun_partial_status";
+    expect(all).toContain(name);
+    const sql = migrationSql(name).replace(/\s+/g, " ");
+    expect(sql).toContain('DROP CONSTRAINT "SyncRun_status_valid"');
+    expect(sql).toContain(
+      `ADD CONSTRAINT "SyncRun_status_valid" CHECK ("status" IN ('success', 'failed', 'skipped', 'recovered', 'partial'))`
+    );
+    // Exactly one constraint is replaced — no other DDL hides in the file.
+    expect(sql.match(/ADD CONSTRAINT/g) ?? []).toHaveLength(1);
+    expect(sql.match(/DROP CONSTRAINT/g) ?? []).toHaveLength(1);
+    expect(sql).not.toMatch(/\b(CREATE|DROP)\s+(TABLE|INDEX|COLUMN)\b/i);
+    expect(sql).not.toMatch(/\bADD\s+COLUMN\b/i);
+  });
+
   /* ---------------------------------------------------------------------- */
   /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
   /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */
@@ -394,6 +409,14 @@ describe("migration upgrade safety (roadmap #5)", () => {
           await expect(
             db.tradingTransaction.create({ data: { userId, type: "bogus", quantity: 1, occurredAt: now } })
           ).rejects.toThrow(/TradingTransaction_type_valid|check constraint/i);
+
+          // F-03: "partial" is a legal SyncRun terminal status; junk is not.
+          await expect(db.syncRun.create({ data: { userId, resource: "money_logs", status: "partial" } })).resolves.toMatchObject({
+            status: "partial",
+          });
+          await expect(db.syncRun.create({ data: { userId, resource: "money_logs", status: "mostly-fine" } })).rejects.toThrow(
+            /SyncRun_status_valid|check constraint/i
+          );
         } finally {
           await db.user.deleteMany({ where: { id: { in: [userId] } } });
         }

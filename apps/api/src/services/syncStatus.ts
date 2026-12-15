@@ -380,13 +380,17 @@ export function deriveResourcePhase(s: SyncStateRow, categories: CategoryStateLi
     return s.lastSuccessAt === null ? "backfilling" : "running";
   }
   if (s.status === "failed") return "failed";
+  // F-03: per-category truth beats the resource-level summary — including
+  // on a first-ever run (lastSuccessAt still null): if any category failed
+  // (or is access-denied) the resource is PARTIAL (or failed when every
+  // category failed), never a clean "queued"/"caught_up". Successful
+  // categories keep their progress and are never rolled back.
+  if (WALK_RESOURCES.has(s.resource) && categories.length > 0) {
+    const failed = categories.filter((c) => c.status === "failed" || c.status === "access_denied").length;
+    if (failed > 0) return failed === categories.length ? "failed" : "partial";
+  }
   if (s.lastSuccessAt === null) return "queued";
   if (!WALK_RESOURCES.has(s.resource)) return "caught_up";
-  // Per-category truth beats the resource-level summary: if any category
-  // failed (or is access-denied) the resource is only PARTIAL — successful
-  // categories keep their progress and are never rolled back.
-  const failed = categories.filter((c) => c.status === "failed" || c.status === "access_denied").length;
-  if (categories.length > 0 && failed > 0) return failed === categories.length ? "failed" : "partial";
   if (s.stopReason === null) return "backfilling"; // pre-coverage state; wait for next walk
   if (s.stopReason === "history_boundary_reached" || s.stopReason === "source_exhausted") return "caught_up";
   // max_pages / cursor_stalled / api_error — history incomplete.

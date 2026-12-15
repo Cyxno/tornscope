@@ -355,6 +355,9 @@ model SyncCategoryState {
 }
 
 /// Append-only history of sync attempts (drives the Sync Status page).
+/// status vocabulary (DB CHECK, migration 41 + 42): success | partial |
+/// failed | skipped | recovered. "partial" = run completed with some
+/// due categories failed (F-03; see classifySyncRunOutcome in shared).
 model SyncRun {
   id               String    @id @default(cuid())
   userId           String

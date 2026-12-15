@@ -285,9 +285,36 @@ export function deriveSyncOperationalState(facts: SyncOperationalFacts, now: num
 /* Incident derivation (from existing SyncRun history)                         */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Terminal outcome of one sync run (F-03), recorded on the SyncRun row:
+ * - success: every due category/step completed;
+ * - partial: the run completed but ≥1 due category failed while ≥1
+ *   succeeded (records from successful categories are kept; the resource
+ *   cursor did not advance);
+ * - failed: every due category failed, or a non-category step threw.
+ * "skipped" (capability-denied/no-key) and "recovered" (orphan re-enqueue)
+ * rows are bookkeeping, not outcomes.
+ */
+export type SyncRunOutcome = "success" | "partial" | "failed";
+
+/**
+ * Classify a category-walk handler result into a run outcome (F-03).
+ * `categoriesProcessed` counts ATTEMPTED due categories (success + failed);
+ * budget-skipped categories are neither. Handlers that never walk
+ * categories leave both counts undefined — no category failure occurred.
+ */
+export function classifySyncRunOutcome(
+  failedCategories: number | undefined,
+  categoriesProcessed: number | undefined
+): SyncRunOutcome {
+  if (failedCategories === undefined || failedCategories <= 0) return "success";
+  if (categoriesProcessed === undefined) return "partial";
+  return failedCategories >= categoriesProcessed ? "failed" : "partial";
+}
+
 /** Minimal SyncRun facts needed for incident derivation (unix seconds). */
 export interface SyncRunFact {
-  /** success | failed | skipped | recovered */
+  /** success | partial | failed | skipped | recovered */
   status: string;
   startedAt: number;
   finishedAt: number | null;
@@ -351,7 +378,11 @@ export function deriveResourceIncidents(runs: SyncRunFact[], now: number, window
       flushFailures();
       continue;
     }
-    if (run.status === "failed") {
+    if (run.status === "failed" || run.status === "partial") {
+      // F-03: a partial run (some categories failed) is an affected run —
+      // it opens/continues a failure episode instead of closing it like
+      // the old success-labelled rows did. Its stats.errorKind
+      // (category_failure) becomes the episode reason via flushFailures.
       failures.push({ ...run, recoveredAfter: false });
       continue;
     }
@@ -393,9 +424,14 @@ export function deriveResourceIncidents(runs: SyncRunFact[], now: number, window
 /* -------------------------------------------------------------------------- */
 
 export interface SyncRunMetrics {
-  /** Successful / terminal runs in the window (null when no runs). */
+  /** Successful / terminal runs in the window (null when no runs).
+   *  Terminal = success + partial + failed (F-03): partials count against
+   *  the rate instead of being silently excluded. */
   successRate24h: number | null;
+  /** Fully-failed runs in the window. */
   failures24h: number;
+  /** Partially-failed runs (some categories failed) in the window (F-03). */
+  partials24h: number;
   /** Mean run duration in ms (null when unknown). */
   avgDurationMs24h: number | null;
   /** Orphan runs the scheduler recovered in the window. */
@@ -406,7 +442,7 @@ export interface SyncRunMetrics {
 export function summarizeSyncMetrics(runs: SyncRunFact[], now: number, windowSeconds = SYNC_HEALTH_POLICY.INCIDENT_WINDOW_SECONDS): SyncRunMetrics {
   const windowStart = now - windowSeconds;
   const recent = runs.filter((r) => r.startedAt >= windowStart);
-  const terminal = recent.filter((r) => r.status === "success" || r.status === "failed");
+  const terminal = recent.filter((r) => r.status === "success" || r.status === "failed" || r.status === "partial");
   const durations = recent
     .filter((r) => r.status !== "recovered")
     .map((r) => (r.finishedAt !== null ? (r.finishedAt - r.startedAt) * 1000 : null))
@@ -414,6 +450,7 @@ export function summarizeSyncMetrics(runs: SyncRunFact[], now: number, windowSec
   return {
     successRate24h: terminal.length > 0 ? terminal.filter((r) => r.status === "success").length / terminal.length : null,
     failures24h: recent.filter((r) => r.status === "failed").length,
+    partials24h: recent.filter((r) => r.status === "partial").length,
     avgDurationMs24h: durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,
     recoveries24h: recent.filter((r) => r.status === "recovered").length,
   };

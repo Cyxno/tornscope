@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveResourceIncidents, summarizeSyncMetrics, type SyncRunFact } from "../src/sync-health.js";
+import { classifySyncRunOutcome, deriveResourceIncidents, summarizeSyncMetrics, type SyncRunFact } from "../src/sync-health.js";
 
 /**
  * Incident history + metrics derivation (v0.2 roadmap item #3), from
@@ -132,5 +132,75 @@ describe("run metrics summary", () => {
     const metrics = summarizeSyncMetrics([], NOW);
     expect(metrics.successRate24h).toBeNull();
     expect(metrics.failures24h).toBe(0);
+    expect(metrics.partials24h).toBe(0);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* F-03: partial outcomes                                                     */
+/* -------------------------------------------------------------------------- */
+
+describe("classifySyncRunOutcome (F-03)", () => {
+  it("no category failures is a clean success (incl. non-walk handlers)", () => {
+    expect(classifySyncRunOutcome(undefined, undefined)).toBe("success");
+    expect(classifySyncRunOutcome(0, 0)).toBe("success");
+    expect(classifySyncRunOutcome(0, 12)).toBe("success");
+    expect(classifySyncRunOutcome(undefined, 12)).toBe("success");
+  });
+
+  it("some attempted categories failed => partial; every attempted category failed => failed", () => {
+    expect(classifySyncRunOutcome(1, 12)).toBe("partial");
+    expect(classifySyncRunOutcome(11, 12)).toBe("partial");
+    expect(classifySyncRunOutcome(12, 12)).toBe("failed");
+    expect(classifySyncRunOutcome(3, 3)).toBe("failed");
+    // Unknown attempted count: failures exist but successes cannot be
+    // ruled out — partial is the honest verdict.
+    expect(classifySyncRunOutcome(2, undefined)).toBe("partial");
+  });
+});
+
+describe("partial runs in incidents + metrics (F-03)", () => {
+  it("a partial run opens an episode (category_failure) that a later success recovers", () => {
+    const incidents = deriveResourceIncidents(
+      [
+        run("success", NOW - 3 * 3600),
+        run("partial", NOW - 20 * MIN, NOW - 19 * MIN, "category_failure"),
+        run("success", NOW - 18 * MIN),
+      ],
+      NOW
+    );
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]!.kind).toBe("sync_failures");
+    expect(incidents[0]!.reason).toBe("category_failure");
+    expect(incidents[0]!.autoRecovered).toBe(true);
+    expect(incidents[0]!.failureCount).toBe(1);
+  });
+
+  it("a partial run does NOT close an open failure streak (old success-labelled rows did)", () => {
+    const incidents = deriveResourceIncidents(
+      [
+        run("failed", NOW - 60 * MIN, NOW - 59 * MIN, "upstream_error"),
+        run("partial", NOW - 50 * MIN, NOW - 49 * MIN, "category_failure"),
+        run("failed", NOW - 40 * MIN, NOW - 39 * MIN, "upstream_error"),
+      ],
+      NOW
+    );
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]!.failureCount).toBe(3);
+    expect(incidents[0]!.autoRecovered).toBe(false);
+  });
+
+  it("metrics count partials in the terminal denominator and separately", () => {
+    const metrics = summarizeSyncMetrics(
+      [
+        run("success", NOW - 3600, NOW - 3600 + 5),
+        run("partial", NOW - 1800, NOW - 1800 + 2, "category_failure"),
+        run("failed", NOW - 600, NOW - 600 + 9, "timeout"),
+      ],
+      NOW
+    );
+    expect(metrics.successRate24h).toBeCloseTo(1 / 3);
+    expect(metrics.failures24h).toBe(1);
+    expect(metrics.partials24h).toBe(1);
   });
 });
