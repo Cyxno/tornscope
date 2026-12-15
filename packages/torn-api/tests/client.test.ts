@@ -344,16 +344,16 @@ describe("TornApiClient HTTP diagnostics (F-01)", () => {
 
   it("9. Sensitive body content is redacted in diagnostics and logs (no secret material)", async () => {
     const warn = vi.fn();
-    const leaky = `denied for ApiKey TESTKEY123 bearer abcdefghij key=zzz999 secret=hunter2 user jane@example.com {"token":"tok-12345"}`;
+    const leaky = `denied for ApiKey TESTKEY123 bearer abcdefghij key=zzz999 secret=hunter2 user jane@example.com {"token":"tok-12345"} {'api_key': 'shhh-2222'} key = "shhh-3333" password is shhh-6666`;
     const fetchImpl = vi.fn(async () => textResponse(leaky, { status: 403 }));
     const err = await captureError(diagClient(fetchImpl, { warn }));
     const excerpt = err.diagnostics!.bodyExcerpt ?? "";
-    for (const secret of ["TESTKEY123", "abcdefghij", "zzz999", "hunter2", "jane@example.com", "tok-12345"]) {
+    for (const secret of ["TESTKEY123", "abcdefghij", "zzz999", "hunter2", "jane@example.com", "tok-12345", "shhh-2222", "shhh-3333", "shhh-6666"]) {
       expect(excerpt).not.toContain(secret);
     }
     expect(excerpt).toContain("«redacted»");
     const logged = warn.mock.calls.map((c: unknown[]) => JSON.stringify(c)).join("\n");
-    for (const secret of ["TESTKEY123", "abcdefghij", "hunter2", "tok-12345"]) {
+    for (const secret of ["TESTKEY123", "abcdefghij", "zzz999", "hunter2", "jane@example.com", "tok-12345", "shhh-2222", "shhh-3333", "shhh-6666"]) {
       expect(logged).not.toContain(secret);
     }
     // Error message itself never carries body content.
@@ -383,5 +383,81 @@ describe("TornApiClient HTTP diagnostics (F-01)", () => {
     expect(err.retryable).toBe(false);
     expect(err.diagnostics!.category).toBe("http_403");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  /* Review fix round (B1/M1/M2/m1) */
+
+  it("13. B1: >8KB success JSON page parses fully (parse cap decoupled from diagnostics cap)", async () => {
+    const rows = Array.from({ length: 3000 }, (_, i) => ({ id: i, data: { note: `row-${i}-padding` } }));
+    const body = JSON.stringify({ log: rows });
+    expect(body.length).toBeGreaterThan(100_000);
+    const fetchImpl = vi.fn(async () => textResponse(body, { status: 200, contentType: "application/json" }));
+    const client = diagClient(fetchImpl);
+    const result = (await client.get("/user/log")) as { log: Array<{ id: number }> };
+    expect(result.log).toHaveLength(3000);
+    expect(result.log[2999]!.id).toBe(2999);
+  });
+
+  it("14. M1: rejecting text() at 403 maps to classified TornApiError (no raw escape)", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 403,
+          statusText: "Forbidden",
+          headers: { get: () => "text/html" },
+          text: async () => {
+            throw new Error("stream aborted mid-body");
+          },
+        }) as unknown as Response
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(false);
+    expect(err.diagnostics).toMatchObject({ category: "http_403", status: 403 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("15. M1: rejecting json() double at 500 retries then throws transient TornApiError", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 500,
+          statusText: "Internal Server Error",
+          headers: { get: () => null },
+          json: async () => {
+            throw new SyntaxError("Unexpected token");
+          },
+        }) as unknown as Response
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(true);
+    expect(err.diagnostics!.category).toBe("http_5xx");
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // 1 + maxRetries 2 — retry semantics preserved
+  });
+
+  it("16. M2: Torn error message text is redacted before it can persist", async () => {
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: "denied ApiKey TESTKEY123 bearer abc123secret" } }), {
+        status: 403,
+        contentType: "application/json",
+      })
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.message).not.toContain("TESTKEY123");
+    expect(err.message).not.toContain("abc123secret");
+    expect(err.diagnostics!.bodyExcerpt ?? "").not.toContain("TESTKEY123");
+  });
+
+  it("17. m1: torn_error branch emits exactly one structured warn log", async () => {
+    const warn = vi.fn();
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: "Access level too low" } }), { status: 403, contentType: "application/json" })
+    );
+    await captureError(diagClient(fetchImpl, { warn }));
+    const errorWarns = warn.mock.calls.filter((c: unknown[]) => JSON.stringify(c[0]).includes('"category":"torn_error"'));
+    expect(errorWarns).toHaveLength(1);
   });
 });

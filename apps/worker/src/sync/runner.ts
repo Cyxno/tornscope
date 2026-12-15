@@ -461,7 +461,18 @@ export async function runResourceSync(
         recordsCollected: 0,
         errorMessage: message,
       });
-      logger.warn({ userId, resource, stage: "job_denied" }, "sync skipped: runtime capability denied by Torn");
+      logger.warn(
+        {
+          userId,
+          resource,
+          stage: "job_denied",
+          tornCategory: err.diagnostics?.category ?? null,
+          tornStatus: err.diagnostics?.status ?? null,
+          tornBodyExcerpt: err.diagnostics?.bodyExcerpt ?? null,
+          tornRequestId: err.diagnostics?.requestId ?? null,
+        },
+        "sync skipped: runtime capability denied by Torn"
+      );
       return { ok: false, skipped: true, status: "skipped", error: message };
     }
     const message =

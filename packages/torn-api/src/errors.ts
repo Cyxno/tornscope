@@ -87,19 +87,26 @@ export function redactBodyExcerpt(
   opts: { maxChars?: number; secret?: string | null } = {}
 ): { excerpt: string | null; truncated: boolean } {
   const maxChars = opts.maxChars ?? MAX_BODY_EXCERPT_CHARS;
-  let text = raw;
+  // Bound the WORK first: the excerpt keeps only the head, so redaction
+  // runs on a bounded prefix — a 200 KB body must never make a regex scan
+  // quadratic (email pattern) or otherwise stall the request path.
+  const workLimit = Math.max(maxChars * 4, maxChars);
+  let text = raw.length > workLimit ? raw.slice(0, workLimit) : raw;
+  const preTruncated = raw.length > workLimit;
   if (opts.secret && opts.secret.length >= 4) text = text.split(opts.secret).join(REDACTED);
   text = text
     .replace(/apikey\s+\S+/gi, `ApiKey ${REDACTED}`)
     .replace(/bearer\s+\S+/gi, `Bearer ${REDACTED}`)
-    .replace(/((?:api[_-]?key|apikey|key|token|secret|password|passwd|authorization)\s*[:=]\s*)[^\s"',}&]+/gi, `$1${REDACTED}`)
     .replace(/("(?:api[_-]?key|apikey|key|token|secret|password|authorization)"\s*:\s*")[^"]*(")/gi, `$1${REDACTED}$2`)
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, REDACTED)
+    .replace(/(['"]?(?:api[_-]?key|apikey|key|token|secret|password|passwd|authorization)['"]?\s*[:=]\s*)['"][^'"]*['"]/gi, `$1${REDACTED}`)
+    .replace(/((?:api[_-]?key|apikey|key|token|secret|password|passwd|authorization)\s*[:=]\s*)[^\s"',}&]+/gi, `$1${REDACTED}`)
+    .replace(/\b(password|passwd|api[_-]?key|apikey|token|secret)\s+is\s+\S+/gi, `$1 is ${REDACTED}`)
+    .replace(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,64}\.[A-Za-z]{2,}/g, REDACTED)
     .replace(/\s+/g, " ")
     .trim();
-  if (text.length === 0) return { excerpt: null, truncated: false };
+  if (text.length === 0) return { excerpt: null, truncated: preTruncated };
   if (text.length > maxChars) return { excerpt: text.slice(0, maxChars), truncated: true };
-  return { excerpt: text, truncated: false };
+  return { excerpt: text, truncated: preTruncated };
 }
 
 export class TornApiError extends Error {

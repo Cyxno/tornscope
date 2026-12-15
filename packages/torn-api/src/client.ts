@@ -345,7 +345,12 @@ export class TornApiClient {
         ? ((response.headers as Headers).get("content-type") ?? null)
         : null;
     const statusText = (response as { statusText?: unknown }).statusText;
-    const { text: rawText, truncated: bodyTruncatedRaw, jsonValue, hasJsonValue } = await readBoundedBody(response);
+    // Parse budget is status-dependent and GENEROUS: Torn success pages are
+    // paginated JSON that legitimately reach hundreds of KB, so the parse
+    // cap must never flip a good 2xx into "invalid json". The diagnostics
+    // excerpt is bounded separately (≤512 chars after redaction).
+    const maxBodyBytes = response.ok ? MAX_TORN_BODY_PARSE_BYTES_OK : MAX_TORN_BODY_PARSE_BYTES_ERROR;
+    const { text: rawText, truncated: bodyTruncatedRaw, jsonValue, hasJsonValue, readError } = await readBoundedBody(response, maxBodyBytes);
     const redacted = rawText !== null ? redactBodyExcerpt(rawText, { secret: this.apiKey }) : { excerpt: null, truncated: false };
     const bodyTruncated = bodyTruncatedRaw || redacted.truncated;
     const makeDiagnostics = (category: TornErrorCategory): TornErrorDiagnostics => ({
@@ -369,7 +374,7 @@ export class TornApiClient {
           contentType: diagnostics.contentType,
           bodyExcerpt: diagnostics.bodyExcerpt,
           bodyTruncated: diagnostics.bodyTruncated,
-          durationMs,
+          durationMs: Date.now() - startedAt,
         },
         "torn api error response"
       );
@@ -377,32 +382,42 @@ export class TornApiClient {
 
     let parsedBody: unknown;
     let parseOk = false;
-    if (hasJsonValue) {
-      parsedBody = jsonValue;
-      parseOk = true;
-    } else if (rawText !== null) {
-      try {
-        parsedBody = JSON.parse(rawText) as unknown;
+    if (!readError) {
+      if (hasJsonValue) {
+        parsedBody = jsonValue;
         parseOk = true;
-      } catch {
-        parseOk = false;
+      } else if (rawText !== null) {
+        try {
+          parsedBody = JSON.parse(rawText) as unknown;
+          parseOk = true;
+        } catch {
+          parseOk = false;
+        }
       }
     }
+    // readError (mid-body abort, rejecting text()/json()): flows into the
+    // same !ok / invalid-json branches below with whatever partial text was
+    // captured for the excerpt — never as a raw unwrapped throw (M1 fix).
     const bodyObj =
       parsedBody !== null && typeof parsedBody === "object" ? (parsedBody as RawTornResponse) : null;
 
     if (bodyObj?.error) {
       const { kind } = tornKindForCode(bodyObj.error.code);
-      throw new TornApiError(`torn api error ${bodyObj.error.code}: ${bodyObj.error.error}`, {
+      const diagnostics = makeDiagnostics("torn_error");
+      logErrorResponse(diagnostics);
+      // The server's error text is embedded in messages that persist to
+      // sync_state/sync_run — redact it exactly like the excerpt (M2 fix).
+      const safeText = redactBodyExcerpt(bodyObj.error.error, { secret: this.apiKey }).excerpt ?? "";
+      throw new TornApiError(`torn api error ${bodyObj.error.code}: ${safeText}`, {
         kind,
         tornCode: bodyObj.error.code,
         status: response.status,
-        diagnostics: makeDiagnostics("torn_error"),
+        diagnostics,
       });
     }
 
     if (!response.ok) {
-      const emptyBody = !hasJsonValue && (rawText === null || rawText.trim() === "");
+      const emptyBody = !readError && !hasJsonValue && (rawText === null || rawText.trim() === "");
       const diagnostics = makeDiagnostics(emptyBody ? "empty_body" : tornHttpErrorCategory(response.status));
       logErrorResponse(diagnostics);
       // Preserved legacy branch semantics: unparseable error bodies were
@@ -477,30 +492,50 @@ export class TornApiClient {
 }
 
 /**
- * Hard cap on response-body bytes retained for parsing/diagnostics (F-01):
- * Torn payloads are small JSON pages; anything beyond this is truncated for
- * diagnostics purposes (success payloads this large would fail schema
- * validation downstream anyway, and error bodies never need more).
+ * Body-read caps (F-01, corrected after review B1): the PARSE cap is a
+ * memory bound only — generous for 2xx (paginated Torn pages legitimately
+ * reach hundreds of KB) and smaller for error responses. The DIAGNOSTICS
+ * excerpt is bounded separately (≤512 chars in redactBodyExcerpt), so a
+ * large error body never produces unbounded logs, and a large success
+ * body never flips to "invalid json".
  */
-export const MAX_TORN_BODY_READ_BYTES = 8192;
+export const MAX_TORN_BODY_PARSE_BYTES_OK = 4 * 1024 * 1024;
+export const MAX_TORN_BODY_PARSE_BYTES_ERROR = 256 * 1024;
 
 interface BoundedBody {
   /** Bounded body text when the response exposes text()/streaming; else null. */
   text: string | null;
-  /** True when the body exceeded MAX_TORN_BODY_READ_BYTES and was cut. */
+  /** True when the body exceeded the parse cap and was cut. */
   truncated: boolean;
   /** Parsed value when only .json() was available (legacy test doubles). */
   jsonValue?: unknown;
   hasJsonValue: boolean;
+  /** True when reading the body itself failed (abort mid-body, rejecting
+   *  text()/json()) — the caller maps this onto its legacy parse-failure
+   *  branches instead of receiving a raw throw (M1 fix). */
+  readError: boolean;
+}
+
+function decodeChunks(chunks: Uint8Array[]): string {
+  const merged = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 /**
- * Read a response body with a hard size cap: prefer streaming reads (stops
+ * Read a response body up to `maxBytes`: prefer streaming reads (stops
  * consuming at the cap), fall back to text(), and finally to .json() for
- * fetch doubles that only implement json(). Never throws on shape grounds —
- * parse failures are the caller's diagnostics concern.
+ * fetch doubles that only implement json(). NEVER throws: read failures
+ * are reported as `readError` (with whatever partial text was captured)
+ * so the caller can classify them with the same semantics as a parse
+ * failure. Once streaming has started, a failure returns the partial
+ * capture — text() is never retried on a disturbed body.
  */
-export async function readBoundedBody(response: Response): Promise<BoundedBody> {
+export async function readBoundedBody(response: Response, maxBytes: number): Promise<BoundedBody> {
   const candidate = response as unknown as {
     text?: unknown;
     json?: unknown;
@@ -510,52 +545,61 @@ export async function readBoundedBody(response: Response): Promise<BoundedBody> 
   if (typeof candidate.text === "function") {
     const readerFactory = candidate.body?.getReader;
     if (typeof readerFactory === "function") {
+      let reader: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } | null = null;
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      let truncated = false;
       try {
-        const reader = (readerFactory as () => {
+        reader = (readerFactory as () => {
           read(): Promise<{ done: boolean; value?: Uint8Array }>;
           cancel(): Promise<void>;
         }).call(candidate.body);
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        let truncated = false;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.length === 0) continue;
-          total += value.length;
-          if (total > MAX_TORN_BODY_READ_BYTES) {
-            truncated = true;
-            const keep = value.length - (total - MAX_TORN_BODY_READ_BYTES);
-            if (keep > 0) chunks.push(value.subarray(0, keep));
-            await reader.cancel().catch(() => undefined);
-            break;
-          }
-          chunks.push(value);
-        }
-        const merged = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
-        let offset = 0;
-        for (const chunk of chunks) {
-          merged.set(chunk, offset);
-          offset += chunk.length;
-        }
-        return { text: new TextDecoder().decode(merged), truncated, hasJsonValue: false };
       } catch {
-        // fall through to text()
+        reader = null; // reader unavailable before start — text() fallback below is safe
+      }
+      if (reader) {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.length === 0) continue;
+            total += value.length;
+            if (total > maxBytes) {
+              truncated = true;
+              const keep = value.length - (total - maxBytes);
+              if (keep > 0) chunks.push(value.subarray(0, keep));
+              await reader.cancel().catch(() => undefined);
+              break;
+            }
+            chunks.push(value);
+          }
+          return { text: decodeChunks(chunks), truncated, hasJsonValue: false, readError: false };
+        } catch {
+          return { text: decodeChunks(chunks), truncated, hasJsonValue: false, readError: true };
+        }
       }
     }
-    const text = await (candidate.text as () => Promise<string>).call(response);
-    if (text.length > MAX_TORN_BODY_READ_BYTES) {
-      return { text: text.slice(0, MAX_TORN_BODY_READ_BYTES), truncated: true, hasJsonValue: false };
+    try {
+      const text = await (candidate.text as () => Promise<string>).call(response);
+      if (text.length > maxBytes) {
+        return { text: text.slice(0, maxBytes), truncated: true, hasJsonValue: false, readError: false };
+      }
+      return { text, truncated: false, hasJsonValue: false, readError: false };
+    } catch {
+      return { text: null, truncated: false, hasJsonValue: false, readError: true };
     }
-    return { text, truncated: false, hasJsonValue: false };
   }
 
   if (typeof candidate.json === "function") {
-    const jsonValue = await (candidate.json as () => Promise<unknown>).call(response);
-    return { text: null, truncated: false, jsonValue, hasJsonValue: true };
+    try {
+      const jsonValue = await (candidate.json as () => Promise<unknown>).call(response);
+      return { text: null, truncated: false, jsonValue, hasJsonValue: true, readError: false };
+    } catch {
+      return { text: null, truncated: false, hasJsonValue: false, readError: true };
+    }
   }
 
-  return { text: null, truncated: false, hasJsonValue: false };
+  return { text: null, truncated: false, hasJsonValue: false, readError: true };
 }
 
 /** Split an absolute Torn pagination link into path + params (key stripped). */
