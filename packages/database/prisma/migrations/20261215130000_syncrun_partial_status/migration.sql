@@ -16,10 +16,11 @@
 -- changes: no column/table/index is created, altered or removed, and no
 -- row is rewritten (existing rows keep their recorded status).
 --
--- EXPAND ONLY, same contract as migration 41: adding/validating the
--- widened CHECK scans SyncRun once under a SHARE lock; the application
--- writes "partial" only after this migration has run (the migrate
--- service gates worker/API startup).
+-- EXPAND ONLY, same contract as migration 41: replacing the CHECK
+-- re-validates SyncRun once under a SHARE ROW EXCLUSIVE lock (the
+-- validating scan, as with migration 41's ADD CONSTRAINT statements);
+-- the application writes "partial" only after this migration has run
+-- (the migrate service gates worker/API startup).
 --
 -- Rollback: application-only. The widened constraint is harmless to
 -- older code (it only ever reads the vocabulary), and removing the

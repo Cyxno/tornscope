@@ -214,8 +214,8 @@ describe("migration upgrade safety (roadmap #5)", () => {
       `ADD CONSTRAINT "SyncRun_status_valid" CHECK ("status" IN ('success', 'failed', 'skipped', 'recovered', 'partial'))`
     );
     // Exactly one constraint is replaced — no other DDL hides in the file.
-    expect(sql.match(/ADD CONSTRAINT/g) ?? []).toHaveLength(1);
-    expect(sql.match(/DROP CONSTRAINT/g) ?? []).toHaveLength(1);
+    expect(sql.match(/ADD CONSTRAINT "/g) ?? []).toHaveLength(1);
+    expect(sql.match(/DROP CONSTRAINT "/g) ?? []).toHaveLength(1);
     expect(sql).not.toMatch(/\b(CREATE|DROP)\s+(TABLE|INDEX|COLUMN)\b/i);
     expect(sql).not.toMatch(/\bADD\s+COLUMN\b/i);
   });

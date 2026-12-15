@@ -114,6 +114,12 @@ suite("sync outcome roll-up (F-03)", () => {
     // A partial run must not present the resource as freshly successful.
     expect(state!.lastSuccessAt).toBeNull();
     expect(state!.errorMessage).toContain("Partial sync");
+    // m7: the runner enforces cursor non-advancement itself — the mocked
+    // handler returned a NEW cursor, which must be ignored on partial.
+    expect(state!.lastTimestamp).toBeNull();
+    // Progress from successful categories is committed (records landed).
+    expect(state!.recordsCollected).toBe(7);
+    expect(state!.nextRunAt).not.toBeNull();
 
     const run = await latestRun(userId);
     expect(run).toMatchObject({ status: "partial", recordsCollected: 7 });

@@ -924,6 +924,10 @@ async function syncLogsByCategories(args: SyncHandlerArgs, resource: SyncResourc
       // One failed category must not prevent the others from completing —
       // record it in its own state and move on.
       const denied = err instanceof TornApiError && err.kind === "access_denied";
+      // Pages this category already inserted before failing ARE recorded
+      // (progress heartbeats already committed them) — result.records must
+      // count them or run history under-reports what landed (m5).
+      records += categoryRecords;
       failedCategories += 1;
       const consecutiveEmptyRuns = (state?.consecutiveEmptyRuns ?? 0) + 1;
       const retrySchedule = nextCategorySchedule({

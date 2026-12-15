@@ -153,9 +153,10 @@ describe("classifySyncRunOutcome (F-03)", () => {
     expect(classifySyncRunOutcome(11, 12)).toBe("partial");
     expect(classifySyncRunOutcome(12, 12)).toBe("failed");
     expect(classifySyncRunOutcome(3, 3)).toBe("failed");
-    // Unknown attempted count: failures exist but successes cannot be
-    // ruled out — partial is the honest verdict.
+    // Unknown/zero attempted count: failures exist but successes cannot
+    // be ruled out — partial, never failed-on-zero-evidence (m6).
     expect(classifySyncRunOutcome(2, undefined)).toBe("partial");
+    expect(classifySyncRunOutcome(2, 0)).toBe("partial");
   });
 });
 

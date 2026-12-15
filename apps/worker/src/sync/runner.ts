@@ -289,11 +289,14 @@ export async function runResourceSync(
     if (outcomeStatus !== "success") {
       stopRunHeartbeat();
       const failedCount = result.failedCategories ?? 0;
-      const attemptedCount = result.categoriesProcessed ?? failedCount;
+      const attemptedCount = result.categoriesProcessed ?? 0;
+      const attemptedKnown = attemptedCount > 0;
       const message =
-        outcomeStatus === "partial"
-          ? `Partial sync: ${failedCount} of ${attemptedCount} attempted categories failed; successful categories were recorded, the resource cursor was not advanced, and failed categories retry on their own schedule.`
-          : `Sync failed: all ${attemptedCount} attempted categories failed; no category data was recorded this run.`;
+        outcomeStatus === "failed"
+          ? `Sync failed: all ${attemptedCount} attempted categories failed; no category completed successfully this run.`
+          : attemptedKnown
+            ? `Partial sync: ${failedCount} of ${attemptedCount} attempted categories failed; successful categories were recorded, the resource cursor was not advanced, and failed categories retry on their own schedule.`
+            : `Partial sync: ${failedCount} categor${failedCount === 1 ? "y" : "ies"} failed (attempted count unavailable); successful categories were recorded and the resource cursor was not advanced.`;
       await completeResource(ctx.db, userId, resource, {
         // Partial completes degraded-idle (not terminal-failed): records
         // from successful categories are real progress, but the run must
@@ -305,11 +308,17 @@ export async function runResourceSync(
         errorMessage: message,
         errorKind: "category_failure",
         recordsCollected: 0, // already committed through progress heartbeats
-        lastTimestamp: result.lastTimestamp ?? undefined,
+        // Cursor invariant enforced HERE (m7), not delegated to the
+        // handler contract: a non-success outcome never advances the
+        // resource cursor past the claim-time value.
+        lastTimestamp: claim.state.lastTimestamp ?? undefined,
         stopReason: result.stopReason,
         sourceEarliestAt: result.sourceEarliestAt,
         lastWalkPages: result.pagesWalked,
-        nextRunAt: new Date(Date.now() + (outcomeStatus === "partial" ? frequency : Math.min(frequency, 600)) * 1000),
+        // m4: partials retry on the same short ladder as failures — the
+        // scheduler gates purely on nextRunAt, so a full-frequency wait
+        // would strand failed categories longer than a total failure.
+        nextRunAt: new Date(Date.now() + Math.min(frequency, 600) * 1000),
         now: new Date(),
       });
       await recordSyncRun(ctx.db, userId, resource, {
@@ -367,7 +376,7 @@ export async function runResourceSync(
           kind: "category_failure",
           reason: "category_failure",
         },
-        "sync failed: all due categories failed"
+        "sync failed: all attempted categories failed"
       );
       return { ok: false, status: "failed", records: result.records, error: message };
     }

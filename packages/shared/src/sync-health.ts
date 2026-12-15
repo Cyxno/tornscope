@@ -308,7 +308,11 @@ export function classifySyncRunOutcome(
   categoriesProcessed: number | undefined
 ): SyncRunOutcome {
   if (failedCategories === undefined || failedCategories <= 0) return "success";
-  if (categoriesProcessed === undefined) return "partial";
+  // Attempted count unknown/zero with failures present cannot arise from
+  // the current handler (processed increments before the per-category
+  // try), but "failed" must never be claimed on zero evidence — partial
+  // is the safe verdict (m6).
+  if (categoriesProcessed === undefined || categoriesProcessed <= 0) return "partial";
   return failedCategories >= categoriesProcessed ? "failed" : "partial";
 }
 
