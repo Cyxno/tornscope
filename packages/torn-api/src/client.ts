@@ -1,6 +1,15 @@
+import { randomUUID } from "node:crypto";
 import type { ZodType } from "zod";
 import { RateLimiter, sleep } from "./rate-limiter.js";
-import { TornApiError, TornNetworkError, tornKindForCode } from "./errors.js";
+import {
+  TornApiError,
+  TornNetworkError,
+  redactBodyExcerpt,
+  tornHttpErrorCategory,
+  tornKindForCode,
+  type TornErrorCategory,
+  type TornErrorDiagnostics,
+} from "./errors.js";
 
 export interface TornClientLogger {
   debug?: (obj: object, msg?: string) => void;
@@ -288,6 +297,7 @@ export class TornApiClient {
   private async requestOnce(path: string, params: TornRequestParams): Promise<TornPage<unknown>> {
     const url = this.buildUrl(path, params);
     const startedAt = Date.now();
+    const requestId = randomUUID();
     this.metrics.requests += 1;
     let response: Response;
     try {
@@ -308,45 +318,125 @@ export class TornApiClient {
       }
       // The timeout flag survives on the error so failure handling can tell
       // "Torn too slow" apart from "no route/network down".
-      throw new TornNetworkError(`torn api request failed: ${sanitizePath(path)}`, err, { timedOut });
+      const diagnostics: TornErrorDiagnostics = {
+        category: timedOut ? "timeout" : "network_error",
+        status: null,
+        statusText: null,
+        contentType: null,
+        bodyExcerpt: null,
+        bodyTruncated: false,
+        requestId,
+        at: new Date().toISOString(),
+      };
+      throw new TornNetworkError(`torn api request failed: ${sanitizePath(path)}`, err, { timedOut, diagnostics });
     }
 
     const durationMs = Date.now() - startedAt;
     this.metrics.totalDurationMs += durationMs;
-    this.opts.logger.debug?.({ path: sanitizePath(path), status: response.status, durationMs }, "torn api request");
+    this.opts.logger.debug?.({ path: sanitizePath(path), status: response.status, durationMs, requestId }, "torn api request");
 
-    let body: RawTornResponse;
-    try {
-      body = (await response.json()) as RawTornResponse;
-    } catch {
-      if (!response.ok) {
-        throw new TornApiError(`torn api returned http ${response.status}`, {
-          kind: "transient",
-          status: response.status,
-          retryable: response.status >= 500,
-        });
+    // F-01: read the body ONCE as bounded text so non-JSON error responses
+    // (HTML/text/empty) keep their diagnostics instead of being discarded by
+    // a failed .json() parse. Kind/retryable mapping below is preserved
+    // branch-for-branch from the previous implementation; diagnostics are
+    // additive (error.diagnostics + one structured warn log per failure).
+    const contentType =
+      typeof (response as { headers?: { get?: unknown } }).headers?.get === "function"
+        ? ((response.headers as Headers).get("content-type") ?? null)
+        : null;
+    const statusText = (response as { statusText?: unknown }).statusText;
+    const { text: rawText, truncated: bodyTruncatedRaw, jsonValue, hasJsonValue } = await readBoundedBody(response);
+    const redacted = rawText !== null ? redactBodyExcerpt(rawText, { secret: this.apiKey }) : { excerpt: null, truncated: false };
+    const bodyTruncated = bodyTruncatedRaw || redacted.truncated;
+    const makeDiagnostics = (category: TornErrorCategory): TornErrorDiagnostics => ({
+      category,
+      status: response.status,
+      statusText: typeof statusText === "string" && statusText !== "" ? statusText : null,
+      contentType,
+      bodyExcerpt: redacted.excerpt,
+      bodyTruncated,
+      requestId,
+      at: new Date().toISOString(),
+    });
+    const logErrorResponse = (diagnostics: TornErrorDiagnostics): void => {
+      this.opts.logger.warn?.(
+        {
+          path: sanitizePath(path),
+          requestId: diagnostics.requestId,
+          category: diagnostics.category,
+          status: diagnostics.status,
+          statusText: diagnostics.statusText,
+          contentType: diagnostics.contentType,
+          bodyExcerpt: diagnostics.bodyExcerpt,
+          bodyTruncated: diagnostics.bodyTruncated,
+          durationMs,
+        },
+        "torn api error response"
+      );
+    };
+
+    let parsedBody: unknown;
+    let parseOk = false;
+    if (hasJsonValue) {
+      parsedBody = jsonValue;
+      parseOk = true;
+    } else if (rawText !== null) {
+      try {
+        parsedBody = JSON.parse(rawText) as unknown;
+        parseOk = true;
+      } catch {
+        parseOk = false;
       }
-      throw new TornApiError("torn api returned invalid json", { kind: "permanent", status: response.status });
     }
+    const bodyObj =
+      parsedBody !== null && typeof parsedBody === "object" ? (parsedBody as RawTornResponse) : null;
 
-    if (body.error) {
-      const { kind } = tornKindForCode(body.error.code);
-      throw new TornApiError(`torn api error ${body.error.code}: ${body.error.error}`, {
+    if (bodyObj?.error) {
+      const { kind } = tornKindForCode(bodyObj.error.code);
+      throw new TornApiError(`torn api error ${bodyObj.error.code}: ${bodyObj.error.error}`, {
         kind,
-        tornCode: body.error.code,
+        tornCode: bodyObj.error.code,
         status: response.status,
+        diagnostics: makeDiagnostics("torn_error"),
       });
     }
 
     if (!response.ok) {
+      const emptyBody = !hasJsonValue && (rawText === null || rawText.trim() === "");
+      const diagnostics = makeDiagnostics(emptyBody ? "empty_body" : tornHttpErrorCategory(response.status));
+      logErrorResponse(diagnostics);
+      // Preserved legacy branch semantics: unparseable error bodies were
+      // kind=transient (retryable only on 5xx); parseable bodies without a
+      // Torn error code were permanent below 500. Only diagnostics differ.
+      if (!parseOk) {
+        throw new TornApiError(`torn api returned http ${response.status}`, {
+          kind: "transient",
+          status: response.status,
+          retryable: response.status >= 500,
+          diagnostics,
+        });
+      }
       throw new TornApiError(`torn api returned http ${response.status}`, {
         kind: response.status >= 500 ? "transient" : "permanent",
         status: response.status,
         retryable: response.status >= 500,
+        diagnostics,
       });
     }
 
-    return { data: body, metadata: body._metadata };
+    if (!parseOk) {
+      const emptyBody = rawText !== null && rawText.trim() === "";
+      const category: TornErrorCategory = emptyBody
+        ? "empty_body"
+        : contentType !== null && !/json|text|xml|javascript/i.test(contentType)
+          ? "unexpected_content_type"
+          : "invalid_json";
+      const diagnostics = makeDiagnostics(category);
+      logErrorResponse(diagnostics);
+      throw new TornApiError("torn api returned invalid json", { kind: "permanent", status: response.status, diagnostics });
+    }
+
+    return { data: parsedBody, metadata: bodyObj?._metadata };
   }
 
   private buildUrl(path: string, params: TornRequestParams): string {
@@ -384,6 +474,88 @@ export class TornApiClient {
     }
     return parsed;
   }
+}
+
+/**
+ * Hard cap on response-body bytes retained for parsing/diagnostics (F-01):
+ * Torn payloads are small JSON pages; anything beyond this is truncated for
+ * diagnostics purposes (success payloads this large would fail schema
+ * validation downstream anyway, and error bodies never need more).
+ */
+export const MAX_TORN_BODY_READ_BYTES = 8192;
+
+interface BoundedBody {
+  /** Bounded body text when the response exposes text()/streaming; else null. */
+  text: string | null;
+  /** True when the body exceeded MAX_TORN_BODY_READ_BYTES and was cut. */
+  truncated: boolean;
+  /** Parsed value when only .json() was available (legacy test doubles). */
+  jsonValue?: unknown;
+  hasJsonValue: boolean;
+}
+
+/**
+ * Read a response body with a hard size cap: prefer streaming reads (stops
+ * consuming at the cap), fall back to text(), and finally to .json() for
+ * fetch doubles that only implement json(). Never throws on shape grounds —
+ * parse failures are the caller's diagnostics concern.
+ */
+export async function readBoundedBody(response: Response): Promise<BoundedBody> {
+  const candidate = response as unknown as {
+    text?: unknown;
+    json?: unknown;
+    body?: { getReader?: unknown } | null;
+  };
+
+  if (typeof candidate.text === "function") {
+    const readerFactory = candidate.body?.getReader;
+    if (typeof readerFactory === "function") {
+      try {
+        const reader = (readerFactory as () => {
+          read(): Promise<{ done: boolean; value?: Uint8Array }>;
+          cancel(): Promise<void>;
+        }).call(candidate.body);
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        let truncated = false;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.length === 0) continue;
+          total += value.length;
+          if (total > MAX_TORN_BODY_READ_BYTES) {
+            truncated = true;
+            const keep = value.length - (total - MAX_TORN_BODY_READ_BYTES);
+            if (keep > 0) chunks.push(value.subarray(0, keep));
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
+          chunks.push(value);
+        }
+        const merged = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return { text: new TextDecoder().decode(merged), truncated, hasJsonValue: false };
+      } catch {
+        // fall through to text()
+      }
+    }
+    const text = await (candidate.text as () => Promise<string>).call(response);
+    if (text.length > MAX_TORN_BODY_READ_BYTES) {
+      return { text: text.slice(0, MAX_TORN_BODY_READ_BYTES), truncated: true, hasJsonValue: false };
+    }
+    return { text, truncated: false, hasJsonValue: false };
+  }
+
+  if (typeof candidate.json === "function") {
+    const jsonValue = await (candidate.json as () => Promise<unknown>).call(response);
+    return { text: null, truncated: false, jsonValue, hasJsonValue: true };
+  }
+
+  return { text: null, truncated: false, hasJsonValue: false };
 }
 
 /** Split an absolute Torn pagination link into path + params (key stripped). */

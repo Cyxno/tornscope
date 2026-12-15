@@ -382,7 +382,32 @@ export async function runResourceSync(
     });
 
     const level = err instanceof TornApiError && err.kind === "key_invalid" ? "error" : "warn";
-    logger[level]({ userId, resource, err: message, kind: err instanceof TornApiError ? err.kind : "unknown", reason, stage: "job_failed" }, "sync failed");
+    // F-01: surface the bounded HTTP diagnostics (category/status/content-type/
+    // redacted excerpt) beside the reason code so an upstream rejection class
+    // is identifiable from worker logs alone. Excerpt is pre-redacted/bounded
+    // by the torn-api client; the message above is unchanged.
+    const diagnostics = err instanceof TornApiError ? err.diagnostics : null;
+    logger[level](
+      {
+        userId,
+        resource,
+        err: message,
+        kind: err instanceof TornApiError ? err.kind : "unknown",
+        reason,
+        stage: "job_failed",
+        ...(diagnostics
+          ? {
+              tornCategory: diagnostics.category,
+              tornStatus: diagnostics.status,
+              tornContentType: diagnostics.contentType,
+              tornBodyExcerpt: diagnostics.bodyExcerpt,
+              tornBodyTruncated: diagnostics.bodyTruncated,
+              tornRequestId: diagnostics.requestId,
+            }
+          : {}),
+      },
+      "sync failed"
+    );
     return { ok: false, error: message, deadlineExceeded: err instanceof SyncDeadlineError };
   }
 }
