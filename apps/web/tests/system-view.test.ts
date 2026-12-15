@@ -267,12 +267,21 @@ describe("AUD-25 withheld/final-failure rendering", () => {
 
   it("owner-visible final failures render count + age, or count alone without a timestamp", () => {
     expect(finalFailureLine(queue({ finalFailedJobs: 3, lastFinalFailureAt: NOW - 120 }), NOW)).toBe(
-      "3 permanently failed · last 2m ago",
+      "3 final failures recorded · last 2m ago",
     );
-    expect(finalFailureLine(queue({ finalFailedJobs: 2, lastFinalFailureAt: null }), NOW)).toBe("2 permanently failed");
+    expect(finalFailureLine(queue({ finalFailedJobs: 2, lastFinalFailureAt: null }), NOW)).toBe("2 final failures recorded");
     expect(finalFailureLine(queue({ finalFailedJobs: 0, lastFinalFailureAt: NOW - 3600 }), NOW)).toBe(
-      "Last permanently failed 1h ago",
+      "Last final failure recorded 1h ago",
     );
+  });
+
+  it("F-02: split counts render when the API provides them, omitted otherwise", () => {
+    expect(
+      finalFailureLine(
+        queue({ finalFailedJobs: 5, lastFinalFailureAt: NOW - 60, finalFailedHandledJobs: 4, finalFailedTechnicalJobs: 1 }),
+        NOW,
+      ),
+    ).toBe("5 final failures recorded (4 handled, 1 technical) · last 1m ago");
   });
 
   it("worker row shows the last tick duration only when the heartbeat carries it", () => {

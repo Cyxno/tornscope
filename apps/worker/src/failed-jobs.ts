@@ -1,27 +1,31 @@
-import type { FailedJobsSnapshot } from "@tornscope/shared";
+import type { FailedJobsSnapshot, FinalFailureClass } from "@tornscope/shared";
 import { EMPTY_FAILED_JOBS_SNAPSHOT } from "@tornscope/shared";
 import { logger } from "./env.js";
 
 /**
- * Final-failure handling for BullMQ jobs (AUD-05/I-2).
+ * Final-failure handling for sync jobs (AUD-05/I-2, semantics corrected in
+ * the P2 reliability release, F-02).
  *
- * Before this module, NOTHING listened to job failures: a job that exhausted
- * its attempts landed in the BullMQ failed set (retention cap 500) with no
- * log emphasis, no counter and no operator signal — the only recovery path
- * was noticing a failed resource in the UI and retrying per-resource.
+ * Two failure classes reach this module and must never be conflated in
+ * logs or metrics:
  *
- * Design (smallest safe): attach ONE handler to each worker's `failed`
- * event. BullMQ fires `failed` on EVERY failed attempt, so the handler
- * distinguishes retries (`attemptsMade < attempts` → debug log only) from
- * FINAL failures (attempts exhausted → structured error log + cumulative
- * counter persisted to Redis, where the API system-health service surfaces
- * `sync.queue.finalFailedJobs`/`lastFinalFailureAt`).
+ * 1. HANDLED business failures: the processor catches the sync outcome
+ *    (`ok:false`) and RETURNS it — the BullMQ job COMPLETES (no retry, by
+ *    design: the outcome is already recorded in sync_state/sync_run). The
+ *    processor calls this handler directly with the synthetic
+ *    attemptsMade==attempts shape so the failure is counted. These jobs
+ *    are NOT in the BullMQ failed set; replay is the per-resource retry
+ *    from Sync Status (WS9 runbook AUD-56).
+ * 2. TECHNICAL BullMQ failures: the processor THREW (hard deadline path)
+ *    and BullMQ exhausted its attempts — the job lands in the BullMQ
+ *    failed set (retention per shared removeOnFail policy) and the
+ *    worker's `failed` event routes here.
  *
- * The failed set itself (removeOnFail count 500 in the shared factory
- * defaults) remains the dead-letter retention; replay is the documented
- * operator procedure (WS9 runbook AUD-56): per-resource retry from Sync
- * Status, or requeue from the failed set. This module deliberately does not
- * auto-replay — a permanently failing job must stay visible, not loop.
+ * Either way the handler distinguishes retries (`attemptsMade < attempts`
+ * → debug log only) from FINAL failures (→ structured error log +
+ * cumulative counters persisted to Redis, split by class, where the API
+ * system-health service surfaces them). This module deliberately does not
+ * auto-replay — a repeatedly failing sync must stay visible, not loop.
  */
 
 export interface FailedJobLike {
@@ -44,8 +48,18 @@ export interface FailedJobHandlerDeps {
   now?: () => number;
 }
 
+export interface FailedJobCallOpts {
+  /**
+   * Queue-level fate of this failure (F-02): "handled" for processor-
+   * returned business failures (job completed in BullMQ), "technical" for
+   * processor-thrown failures seen via the `failed` event. Defaults to
+   * "technical" (the failed-event shape) when omitted.
+   */
+  failureClass?: FinalFailureClass;
+}
+
 export interface FailedJobHandler {
-  (job: FailedJobLike, err: unknown): Promise<FailedJobsSnapshot>;
+  (job: FailedJobLike, err: unknown, opts?: FailedJobCallOpts): Promise<FailedJobsSnapshot>;
   snapshot(): FailedJobsSnapshot;
   /** Adopt a previously persisted snapshot at boot (review F7: without
    *  this the counter resets to 0 on every restart and the first new
@@ -61,10 +75,10 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
   // complete out of order and let an older snapshot win in Redis.
   let persistChain: Promise<void> = Promise.resolve();
 
-  const handler = (async (job: FailedJobLike, err: unknown): Promise<FailedJobsSnapshot> => {
+  const handler = (async (job: FailedJobLike, err: unknown, callOpts?: FailedJobCallOpts): Promise<FailedJobsSnapshot> => {
     const message = err instanceof Error ? err.message : String(err ?? "unknown error");
     if (!isFinalFailure(job)) {
-      // BullMQ retries this job after backoff — visible in logs, not a DLQ event.
+      // BullMQ retries this job after backoff — visible in logs, not a final failure.
       logger.debug(
         { jobId: job.id, queue: job.queueName, userId: job.data?.userId, resource: job.data?.resource, attemptsMade: job.attemptsMade, attempts: job.opts?.attempts ?? 1, error: message, stage: "job_failed_retrying" },
         "job failed; BullMQ will retry"
@@ -72,14 +86,21 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
       return current;
     }
 
+    const failureClass: FinalFailureClass = callOpts?.failureClass ?? "technical";
     current = {
       count: current.count + 1,
       lastFailedAt: Math.floor(now() / 1000),
       lastError: message.slice(0, 300),
+      // Split buckets count failures since the split landed (F-02); a null
+      // (legacy) bucket starts at 0 for the class first recorded after it.
+      handledCount: (current.handledCount ?? 0) + (failureClass === "handled" ? 1 : 0),
+      technicalCount: (current.technicalCount ?? 0) + (failureClass === "technical" ? 1 : 0),
     };
-    // Structured operator-visible DLQ signal. The job data identifiers are
-    // already logged throughout the sync pipeline; the Redis snapshot and
-    // health DTO stay aggregate-only (no userIds).
+    // Structured operator-visible final-failure signal. The job data
+    // identifiers are already logged throughout the sync pipeline; the
+    // Redis snapshot and health DTO stay aggregate-only (no userIds).
+    // Wording mirrors the actual BullMQ fate per class (F-02) — handled
+    // failures completed in BullMQ and are NOT in the failed set.
     logger.error(
       {
         jobId: job.id,
@@ -87,11 +108,16 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
         userId: job.data?.userId,
         resource: job.data?.resource,
         attemptsMade: job.attemptsMade,
+        failureClass,
         finalFailedCount: current.count,
+        handledCount: current.handledCount,
+        technicalCount: current.technicalCount,
         error: current.lastError,
         stage: "job_failed_final",
       },
-      "job failed permanently (attempts exhausted); retained in BullMQ failed set for replay"
+      failureClass === "handled"
+        ? "sync failure recorded as final handled failure (job completed in BullMQ; outcome in sync_state/sync_run — not held in the BullMQ failed set)"
+        : "job failed finally in BullMQ (attempts exhausted); outcome in sync_state/sync_run, job held per failed-set retention policy"
     );
     const snapshotToPersist = { ...current };
     persistChain = persistChain
@@ -107,7 +133,21 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
 
   handler.snapshot = (): FailedJobsSnapshot => ({ ...current });
   handler.hydrate = (snapshot: FailedJobsSnapshot): void => {
-    if (snapshot.count > current.count) current = { ...snapshot };
+    if (snapshot.count <= current.count) return;
+    // Monotonic merge (F-02): adopt the larger total, keep per-class maxima
+    // so a legacy snapshot (null buckets) never erases recorded splits.
+    current = {
+      ...snapshot,
+      count: snapshot.count,
+      handledCount:
+        snapshot.handledCount === null && current.handledCount === null
+          ? null
+          : Math.max(snapshot.handledCount ?? 0, current.handledCount ?? 0),
+      technicalCount:
+        snapshot.technicalCount === null && current.technicalCount === null
+          ? null
+          : Math.max(snapshot.technicalCount ?? 0, current.technicalCount ?? 0),
+    };
   };
   return handler;
 }

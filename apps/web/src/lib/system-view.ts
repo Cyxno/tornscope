@@ -195,12 +195,12 @@ export interface SyncSummary {
   /** One quiet line over the queue counts ("1 running · 2 waiting"). */
   queueLine: string;
   /**
-   * AUD-25: permanently-failed (attempts-exhausted) jobs as one line, or
-   * null when there is nothing to say. The server owner-gates these
-   * global counts: the contract's queueVisible flag (AUD-25) marks
-   * withheld placeholders explicitly; older APIs omit both flag and
-   * fields — either way they must render as *absent*, never as
-   * "0 permanently failed · last —" null-cascade.
+   * AUD-25 + F-02: recorded final sync failures (handled + technical
+   * classes) as one line, or null when there is nothing to say. The server
+   * owner-gates these global counts: the contract's queueVisible flag
+   * (AUD-25) marks withheld placeholders explicitly; older APIs omit both
+   * flag and fields — either way they must render as *absent*, never as
+   * "0 final failures recorded · last —" null-cascade.
    */
   finalFailureLine: string | null;
   /** "2m ago" age of the oldest outstanding job; null when the queue is clear. */
@@ -217,10 +217,19 @@ export function finalFailureLine(queue: SystemHealthResponse["sync"]["queue"], n
   if (queue.queueVisible === false) return null;
   const count = queue.finalFailedJobs ?? 0;
   const at = queue.lastFinalFailureAt ?? null;
+  // F-02: these are recorded final sync failures (handled business failures
+  // complete in BullMQ; only technical ones sit in its failed set) — the
+  // split is shown when the API provides it, never implied otherwise.
+  const split =
+    queue.finalFailedHandledJobs !== undefined && queue.finalFailedTechnicalJobs !== undefined
+      ? ` (${queue.finalFailedHandledJobs} handled, ${queue.finalFailedTechnicalJobs} technical)`
+      : "";
   if (count > 0) {
-    return at !== null ? `${count} permanently failed · last ${formatAge(Math.max(0, nowSec - at))}` : `${count} permanently failed`;
+    return at !== null
+      ? `${count} final failures recorded${split} · last ${formatAge(Math.max(0, nowSec - at))}`
+      : `${count} final failures recorded${split}`;
   }
-  if (at !== null) return `Last permanently failed ${formatAge(Math.max(0, nowSec - at))}`;
+  if (at !== null) return `Last final failure recorded ${formatAge(Math.max(0, nowSec - at))}`;
   return null;
 }
 

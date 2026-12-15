@@ -32,11 +32,17 @@ export const SystemHealthResponseSchema = z.object({
       delayed: z.number(),
       failed: z.number(),
       oldestOutstandingAt: z.number().nullable(),
-      // AUD-05 (additive): worker-recorded FINAL BullMQ failures (attempts
-      // exhausted) — cumulative counter + last occurrence (epoch sec).
-      // Distinct from `failed` above, which is the current failed-set size.
+      // AUD-05 (additive): worker-recorded FINAL sync failures — cumulative
+      // counter + last occurrence (epoch sec). Distinct from `failed`
+      // above, which is the current BullMQ failed-set size (technical
+      // failures only; handled business failures complete in BullMQ).
       finalFailedJobs: z.number().optional(),
       lastFinalFailureAt: z.number().nullable().optional(),
+      // F-02 (additive): the final-failure total split by queue fate —
+      // handled business failures (job completed in BullMQ) vs technical
+      // BullMQ failures (attempts exhausted). Absent on legacy snapshots.
+      finalFailedHandledJobs: z.number().optional(),
+      finalFailedTechnicalJobs: z.number().optional(),
       // AUD-25 restant (WS9): whether the global counts above are VISIBLE to
       // this caller (owner, non-demo) or withheld zero placeholders for a
       // guest/demo profile. Additive/optional so older payloads stay valid;
