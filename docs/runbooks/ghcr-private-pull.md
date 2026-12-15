@@ -20,17 +20,24 @@ packages are public. Compose selects the registry via
 1. Create (or use) a GitHub Personal Access Token with **`read:packages`**
    scope only (fine-grained PAT: "Packages: Read-only"). Never commit it;
    it belongs in the Docker client's credential store on the host.
-2. Log in on the Docker host:
+2. Log in on the Docker host — always into the **persistent secrets-backed
+   config** (never the default `~/.docker`, whose restricted credential
+   causes manifest 403s; see [../operations/GHCR-AUTHENTICATION.md](../operations/GHCR-AUTHENTICATION.md)):
    ```bash
-   echo "$GHCR_PAT" | docker login ghcr.io -u Cyxno --password-stdin
+   echo "$GHCR_PAT" | DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker \
+     docker login ghcr.io -u Cyxno --password-stdin
    ```
    For headless/non-interactive hosts prefer a credential helper
-   (`~/.docker/config.json` `credStore`) over plaintext `auths`.
+   (`credStore` in that same config file) over plaintext `auths`.
+   Deploy scripts select this config themselves via
+   `scripts/lib/ghcr-docker-env.sh`; manual compose work must export
+   `DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker` first.
 3. Verify:
    ```bash
-   docker manifest inspect ghcr.io/cyxno/tornscope-api:<TORNSCOPE_VERSION> >/dev/null \
+   DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker \
+     docker manifest inspect ghcr.io/cyxno/tornscope-api:<TORNSCOPE_VERSION> >/dev/null \
      && echo pullable
-   docker compose pull
+   DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker docker compose pull
    ```
 4. Pin the exact version in `.env` (`TORNSCOPE_VERSION=2.15.2` or newer
    released) — floating `latest`/`2.15.x` tags only move once all three

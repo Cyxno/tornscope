@@ -27,6 +27,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# GHCR auth selection — persistent host Docker config, never silent ~/.docker
+# fallback (docs/operations/GHCR-AUTHENTICATION.md).
+source scripts/lib/ghcr-docker-env.sh
+ts_select_ghcr_docker_config || exit 1
+
 COMPOSE_FILE="${1:-${COMPOSE_FILE:-docker-compose.unraid.yml}}"
 EXPECTED_SOURCE="${TEST_BIND_SOURCE:-/mnt/cache/appdata/tornscope/postgres}"
 DATA_VOLUME="${TEST_DATA_VOLUME:-tornscope_postgres-data}"

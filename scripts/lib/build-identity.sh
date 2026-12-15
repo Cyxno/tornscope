@@ -19,7 +19,7 @@ verify_build_identity() {
   if [[ -z "$observed" ]]; then
     echo "deploy-prod: ERROR: no x-tornscope-build header on ${READY_URL:-the API} —" >&2
     echo "  the running API does not identify its build. Refusing to report success." >&2
-    echo "  Remediation: docker compose -f ${COMPOSE_FILE:-docker-compose.unraid.yml} build --no-cache api web worker && redeploy." >&2
+    echo "  Remediation: DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker docker compose -f ${COMPOSE_FILE:-docker-compose.unraid.yml} build --no-cache api web worker && redeploy." >&2
     return 1
   fi
 
@@ -32,7 +32,7 @@ verify_build_identity() {
     echo "  expected (deployed commit): ${expected_full} (short: ${expected_short})"
     echo "  observed (running build):   ${observed}"
     echo "  The running container was built from a different commit — a stale image"
-    echo "  is being reused. Remediation: docker compose -f ${COMPOSE_FILE:-docker-compose.unraid.yml} build api web worker"
+    echo "  is being reused. Remediation: DOCKER_CONFIG=/mnt/cache/appdata/.secrets/ghcr-docker docker compose -f ${COMPOSE_FILE:-docker-compose.unraid.yml} build api web worker"
     echo "  (or deploy with a clean image cache), then re-run this deploy."
   } >&2
   return 1

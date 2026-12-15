@@ -224,8 +224,32 @@ suite("progression & energy intelligence", () => {
     expect(utcHas === null || typeof utcHas === "number").toBe(true);
     if (nowSec - dayStartUtc >= 2 * 3600) {
       expect(utcHas).toBe(100_000); // 450k closing − 350k pre-day baseline
-      if (nowSec - dayStartUtc < 7 * 3600) {
-        expect(laHas).toBeNull(); // LA is still on the previous day
+      // LA "today" starts at LA midnight (07:00 UTC PDT / 08:00 PST). The
+      // LA gain is null only when both snapshots precede that boundary;
+      // the previous hardcoded "<7h" guard wrongly asserted null during
+      // 00:00–08:00 UTC (in PST the snapshots fall inside LA "today").
+      const laOffsetSec = ((): number => {
+        const parts = new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/Los_Angeles",
+          hourCycle: "h23",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).formatToParts(new Date(nowSec * 1000));
+        const o: Record<string, string> = {};
+        for (const p of parts) o[p.type] = p.value;
+        return Math.round(
+          (Date.UTC(Number(o.year), Number(o.month) - 1, Number(o.day), Number(o.hour) % 24, Number(o.minute), Number(o.second)) -
+            nowSec * 1000) /
+            1000,
+        );
+      })();
+      const laDayStartUtcSec = Math.floor((nowSec + laOffsetSec) / 86_400) * 86_400 - laOffsetSec;
+      if (dayStartUtc + 2 * 3600 < laDayStartUtcSec) {
+        expect(laHas).toBeNull(); // both snapshots are before LA "today"
       }
     }
     expect(summaryUtc.progression).not.toBeNull();

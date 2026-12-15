@@ -21,6 +21,11 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
+# GHCR auth selection — persistent host Docker config, never silent ~/.docker
+# fallback (docs/operations/GHCR-AUTHENTICATION.md).
+source scripts/lib/ghcr-docker-env.sh
+ts_select_ghcr_docker_config || exit 1
+
 DUMP_ARG="${1:-}"
 REHEARSAL_PORT="${REHEARSAL_PORT:-5433}"
 REHEARSAL_PG=tornscope-rehearsal-postgres
