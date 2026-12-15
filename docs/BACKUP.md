@@ -62,7 +62,12 @@ compose file or `.env` needed). Backups created before this metadata
 existed (manual pre-deploy dumps) verify as **FAIL with a "missing
 metadata" reason** — that is detection working, not a script bug: for
 those, fall back to a manual `sha256sum` recorded at creation time (or
-take a fresh scripted backup).
+take a fresh scripted backup). Verification detects corruption and
+incompleteness; it is **not tamper-evidence** — `backup.meta` and
+`SHA256SUMS` are unauthenticated, so anyone able to rewrite the
+artifact plus both files can craft a passing set. Protect
+`BACKUP_ROOT` permissions accordingly (the script creates `700`
+directories).
 
 **Scope — what is deliberately NOT in this backup:** Redis data/AOF
 (BullMQ queues are transient; due syncs are re-enqueued by the

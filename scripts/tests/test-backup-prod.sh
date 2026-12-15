@@ -194,6 +194,63 @@ else
   bad "dry-run metadata/verify plan (rc=$rc)"; cat "$TMP/dry2.out" >&2
 fi
 
+# ---- 8. F-04 review (m8): identity/companion/symlink/path guards ---------
+DUMP_NAME="$(basename "$(echo "$newest_real"/*.sql.gz)")"
+
+# 8a. Missing .env copy -> FAIL (dump alone cannot restore credentials).
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm "$TAMPER_ROOT/pre-tampered/.env"
+tamper_case "missing .env companion" "$TAMPER_ROOT"
+
+# 8b. Crafted dump_name=.env with matching hashes -> FAIL (artifact identity).
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
+ENV_SHA="$(sha256sum "$TAMPER_ROOT/pre-tampered/.env" | awk '{print $1}')"
+ENV_SIZE="$(stat -c %s "$TAMPER_ROOT/pre-tampered/.env")"
+sed -i -E "s/^dump_name=.*/dump_name=.env/; s/^dump_size_bytes=.*/dump_size_bytes=$ENV_SIZE/; s/^dump_sha256=.*/dump_sha256=$ENV_SHA/" "$TAMPER_ROOT/pre-tampered/backup.meta"
+printf '%s  .env\n' "$ENV_SHA" > "$TAMPER_ROOT/pre-tampered/SHA256SUMS"
+tamper_case "crafted dump_name=.env" "$TAMPER_ROOT"
+
+# 8c. Symlinked artifact -> FAIL (never follow out of the backup dir).
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm "$TAMPER_ROOT/pre-tampered/$DUMP_NAME"
+ln -s "$newest_real/$DUMP_NAME" "$TAMPER_ROOT/pre-tampered/$DUMP_NAME"
+tamper_case "symlinked artifact" "$TAMPER_ROOT"
+
+# 8d. SHA256SUMS with an absolute-path entry -> FAIL even though -c would pass.
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
+sed -i -E "s|  .*|  $TAMPER_ROOT/pre-tampered/$DUMP_NAME|" "$TAMPER_ROOT/pre-tampered/SHA256SUMS"
+tamper_case "SHA256SUMS absolute-path entry" "$TAMPER_ROOT"
+
+# ---- 9. F-04 review (m9): --verify "" must never start a real backup ----
+: > "$MOCK_LOG"
+before_count="$(find "$REAL_ROOT" -maxdepth 1 -type d -name 'pre-*' | wc -l | tr -d ' ')"
+out="$(BACKUP_ROOT="$REAL_ROOT" PATH="$TMP/bin:$PATH" bash scripts/backup-prod.sh --verify "" 2>&1)"; rc=$?
+after_count="$(find "$REAL_ROOT" -maxdepth 1 -type d -name 'pre-*' | wc -l | tr -d ' ')"
+if [[ $rc -ne 0 ]] && grep -q 'non-empty backup directory' <<<"$out" && [[ ! -s "$MOCK_LOG" && "$before_count" == "$after_count" ]]; then
+  note "--verify \"\" rejected; no backup started, docker untouched"
+else
+  bad "--verify \"\" guard (rc=$rc dirs $before_count->$after_count)"; echo "$out" >&2
+fi
+
+# ---- 10. F-04 review (n3): post-create verification failure blocks retention ----
+mkdir -p "$TMP/bin2"
+REAL_SHA256SUM="$(command -v sha256sum)"
+cat > "$TMP/bin2/sha256sum" <<MOCK
+#!/usr/bin/env bash
+for a in "\$@"; do [[ \$a == "-c" ]] && exit 1; done
+exec $REAL_SHA256SUM "\$@"
+MOCK
+chmod +x "$TMP/bin2/sha256sum"
+BLOCK_ROOT="$TMP/block-backups"; mkdir -p "$BLOCK_ROOT/pre-20260101-000000"
+touch -d '40 days ago' "$BLOCK_ROOT/pre-20260101-000000"
+RETAIN_COUNT=1 RETAIN_DAYS=30 BACKUP_ROOT="$BLOCK_ROOT" COMPOSE_FILE="$TMP/docker-compose.unraid.yml" ENV_FILE="$TMP/.env" \
+  PATH="$TMP/bin2:$TMP/bin:$PATH" bash scripts/backup-prod.sh >"$TMP/block.out" 2>&1; rc=$?
+if [[ $rc -ne 0 ]] && grep -q 'post-backup verification FAILED' "$TMP/block.out" && [[ -d "$BLOCK_ROOT/pre-20260101-000000" ]]; then
+  note "post-create verification failure aborts backup and blocks retention sweep"
+else
+  bad "post-create verification gate (rc=$rc)"; cat "$TMP/block.out" >&2
+fi
+
 if [[ $failures -ne 0 ]]; then
   echo "test-backup-prod: $failures FAILURES" >&2
   exit 1

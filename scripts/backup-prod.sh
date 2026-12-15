@@ -59,19 +59,24 @@ RETAIN_DAYS="${RETAIN_DAYS:-30}"
 
 DRY_RUN=0
 VERIFY_DIR=""
+VERIFY_SET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --verify)
       [[ $# -ge 2 ]] || die "--verify requires a backup directory argument."
+      VERIFY_SET=1
       VERIFY_DIR="$2"
       shift 2
       ;;
     *) echo "backup-prod: ERROR: unknown argument '$1' (supported: --dry-run, --verify <dir>)" >&2; exit 1 ;;
   esac
 done
+# m9: an explicitly empty --verify argument must never fall through to a
+# REAL backup — VERIFY_SET distinguishes "flag absent" from "flag empty".
+[[ "$VERIFY_SET" -eq 0 || -n "$VERIFY_DIR" ]] || die "--verify requires a non-empty backup directory argument."
 # --verify only reads; combining it with --dry-run would be a no-op mode.
-[[ -z "$VERIFY_DIR" || "$DRY_RUN" -eq 0 ]] || die "--verify cannot be combined with --dry-run (--verify is read-only by construction)."
+[[ "$VERIFY_SET" -eq 0 || "$DRY_RUN" -eq 0 ]] || die "--verify cannot be combined with --dry-run (--verify is read-only by construction)."
 
 # ---- Verification (F-04): shared by --verify and post-create checks ----
 # backup.meta is parsed WITHOUT sourcing/eval (values are validated by
@@ -98,8 +103,10 @@ verify_backup_dir() { # verify_backup_dir <dir>; returns 0 only if ALL checks pa
     dump_name="$(meta_get "$dir/backup.meta" dump_name)"
     meta_size="$(meta_get "$dir/backup.meta" dump_size_bytes)"
     meta_sha="$(meta_get "$dir/backup.meta" dump_sha256)"
-    if [[ ! "$dump_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
-      verify_bad "metadata dump_name missing or invalid: '$dump_name'"
+    # m8: artifact identity is part of the format — anything else (e.g.
+    # ".env" renamed as the dump) is not a backup this script produced.
+    if [[ ! "$dump_name" =~ ^tornscope-[0-9]{8}-[0-9]{6}\.sql\.gz$ ]]; then
+      verify_bad "metadata dump_name missing or not a backup-prod artifact name: '$dump_name'"
       dump_name=""
     fi
     if [[ ! "$meta_size" =~ ^[0-9]+$ ]]; then
@@ -117,6 +124,10 @@ verify_backup_dir() { # verify_backup_dir <dir>; returns 0 only if ALL checks pa
     dump_path="$dir/$dump_name"
     if [[ ! -f "$dump_path" ]]; then
       verify_bad "backup artifact missing: $dump_path"
+      dump_path=""
+    elif [[ -L "$dump_path" ]]; then
+      # m8: never follow a symlinked artifact outside the backup dir.
+      verify_bad "backup artifact is a symlink (refusing to follow): $dump_path"
       dump_path=""
     else
       local actual_size
@@ -149,8 +160,29 @@ verify_backup_dir() { # verify_backup_dir <dir>; returns 0 only if ALL checks pa
     fi
   fi
 
+  # Companion files (m8): a scripted backup is only restorable with its
+  # .env (credential-decryption key) and compose copy — a directory whose
+  # dump hashes match but which lacks them is operationally incomplete.
+  if [[ -L "$dir/.env" || ! -f "$dir/.env" ]]; then
+    verify_bad "missing .env copy (required to decrypt stored credentials after restore)"
+  fi
+  if [[ -f "$dir/backup.meta" ]]; then
+    local compose_name
+    compose_name="$(meta_get "$dir/backup.meta" compose_file)"
+    if [[ ! "$compose_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      verify_bad "metadata compose_file missing or invalid: '$compose_name'"
+    elif [[ -L "$dir/$compose_name" || ! -f "$dir/$compose_name" ]]; then
+      verify_bad "missing compose copy: $compose_name"
+    fi
+  fi
+
   if [[ ! -f "$dir/SHA256SUMS" ]]; then
     verify_bad "missing SHA256SUMS checksum file"
+  elif [[ -n "$dump_name" ]] && ! awk -v f="$dump_name" 'NF { name = $2; sub(/^\*/, "", name); if (NF != 2 || name != f) bad = 1 } END { exit bad }' "$dir/SHA256SUMS"; then
+    # m8: entries must be bare "<sha256>  <dump_name>" lines — an absolute
+    # or relative path entry would turn sha256sum -c into a read oracle
+    # for files outside the backup directory.
+    verify_bad "SHA256SUMS entries are not bare '<sha256>  $dump_name' lines (path entries refused)"
   elif (cd "$dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
     verify_ok "SHA256SUMS verification ok"
   else
@@ -160,7 +192,7 @@ verify_backup_dir() { # verify_backup_dir <dir>; returns 0 only if ALL checks pa
   [[ "$verify_failures" -eq 0 ]]
 }
 
-if [[ -n "$VERIFY_DIR" ]]; then
+if [[ "$VERIFY_SET" -eq 1 ]]; then
   # Read-only mode: the target must be a direct child of BACKUP_ROOT
   # (the same boundary retention uses), so --verify can never be aimed
   # at arbitrary host paths. No docker, GHCR config or compose/env
