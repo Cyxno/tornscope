@@ -16,6 +16,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# GHCR auth selection — persistent host Docker config, never silent ~/.docker
+# fallback (docs/operations/GHCR-AUTHENTICATION.md).
+source scripts/lib/ghcr-docker-env.sh
+ts_select_ghcr_docker_config || exit 1
+
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.unraid.yml}"
 READY_URL="${READY_URL:-http://127.0.0.1:3100/api/ready}"
 WEB_URL="${WEB_URL:-http://127.0.0.1:5173/}"

@@ -13,6 +13,12 @@ no Cloudflare) → TornScope web (SvelteKit, same-origin /api proxy) → API
 (internal, outbound to Torn + push providers)
 ```
 
+> **GHCR auth on the production host:** deploy scripts explicitly select
+> the persistent Docker config at `/mnt/cache/appdata/.secrets/ghcr-docker`
+> via `scripts/lib/ghcr-docker-env.sh` — never Docker's default
+> `~/.docker` credential (restricted PAT → manifest 403). See
+> [GHCR Authentication](operations/GHCR-AUTHENTICATION.md).
+
 ## Rules that matter
 
 1. **Never publish the API port.** Compose binds it to `127.0.0.1`. The web

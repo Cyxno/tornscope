@@ -130,6 +130,8 @@ jobs:
         run: docker compose -f docker-compose.dev.yml config --quiet
       - name: Postgres storage-path policy (preflight regression)
         run: bash scripts/tests/test-preflight-postgres-path.sh
+      - name: GHCR docker config selection (helper + fail-closed)
+        run: bash scripts/tests/test-ghcr-docker-env.sh
 
   # AUD-23 (F-3): dependency audit gate — production advisories at high+
   # fail CI (`pnpm audit --prod --audit-level=high`), so a vulnerable
