@@ -1,0 +1,29 @@
+{
+  "recordedAt": "2026-12-15",
+  "mainSha": "e10b14841ff392e798bcd940015bf8798823904d",
+  "applicationVersion": "2.16.0",
+  "production": { "version": "2.16.0", "gitSha": "9eee32b3e798ada3591775a88c01315d674f214a", "healthy": true, "restartCounts": 0 },
+  "ci": { "mainRun": 49524624609, "verify": "PASS", "audit": "PASS", "docker": "PASS" },
+  "tests": {
+    "hermetic": { "passed": 2471, "skipped": 459, "files": 238 },
+    "postgresRedis": { "passed": 2930, "failed": 0 },
+    "companionHarness": "98/98"
+  },
+  "quality": {
+    "lintErrors": 0,
+    "lintWarnings": 0,
+    "typecheckErrors": 0,
+    "svelteErrors": 0,
+    "svelteWarnings": 0,
+    "coverage": { "linesPct": 76.53, "branchesPct": 83.82, "functionsPct": 77.39, "floors": { "lines": 70, "branches": 78, "functions": 70 } },
+    "auditProd": "clean",
+    "shellcheck": "0 findings in new files; 24 pre-existing legacy findings"
+  },
+  "performance": {
+    "roster300MembersMs": { "before": 820, "after": 44 },
+    "ingestPage100x3Ms": { "before": 577, "after": 23 },
+    "logWalk45kS": { "before": 70.1, "after": 5.5 }
+  },
+  "tickets2_16_0": { "total": 58, "pass": 58, "partial": 0, "failOrBlocked": 0 },
+  "followupTickets": { "total": 12, "pass": 12 }
+}
