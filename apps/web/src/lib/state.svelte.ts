@@ -125,7 +125,7 @@ export function rememberRouteRange(route: string, preset: DateRangePreset): void
 
 export function routeRange(route: string): DateRangePreset | null {
   const preset = routeRanges[route];
-  return DATE_PRESETS.some((p) => p.value === preset) ? preset : null;
+  return preset !== undefined && DATE_PRESETS.some((p) => p.value === preset) ? preset : null;
 }
 
 export function setPreset(preset: DateRangePreset): void {

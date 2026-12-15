@@ -1,4 +1,4 @@
-import { TornApiError, normalizeDonatorStatus, type TornEndpoints, type TornRequestParams, type BackwardStopReason, type TornUserAttack, type TornUserMoney } from "@tornscope/torn-api";
+import { TornApiError, normalizeDonatorStatus, type TornEndpoints, type TornRequestParams, type BackwardStopReason, type TornUserMoney } from "@tornscope/torn-api";
 import { normalizeTornTimestamp, type KeyCapabilities, type SyncResource } from "@tornscope/shared";
 import {
   encryptionFromEnv,
@@ -40,7 +40,7 @@ import {
 } from "@tornscope/database";
 import { parseArmoryNews } from "@tornscope/database";
 import { isCategoryDue, nextCategorySchedule, SCHEDULE_THRESHOLDS } from "./schedule.js";
-import { parseCatalogMarketPrice, recordCatalogPriceSnapshots } from "./priceSnapshots.js";
+import { applyCatalogPriceSanity, isCatalogPriceOutlier, parseCatalogMarketPrice, recordCatalogPriceSnapshots, utcDayStart } from "./priceSnapshots.js";
 import { getWorkerContext } from "../context.js";
 import { throwIfAborted } from "./deadline.js";
 import { logger } from "../env.js";
@@ -135,7 +135,56 @@ export const syncTornCatalog: SyncHandler = async ({ torn, signal }) => {
     // null (preserve stored price) instead of wiping it or throwing.
     marketPrice: parseCatalogMarketPrice(item.value?.market_price),
   }));
-  await upsertCatalogEntries(ctx.db, entries);
+  // AUD-47 (2.17.0): write-side price sanity for the CATALOG only — a
+  // reading >10× / <0.1× the stored catalog price is treated as unknown
+  // (null → COALESCE preserves the stored price) unless a previous
+  // day's raw snapshot already corroborates the new regime. Snapshot
+  // recording below still receives the RAW entries, unchanged.
+  const storedRows =
+    entries.length === 0
+      ? []
+      : await ctx.db.tornItemCatalog.findMany({
+          where: { itemId: { in: entries.map((e) => e.itemId) } },
+          select: { itemId: true, marketPrice: true },
+        });
+  const storedPrices = new Map<number, bigint>(
+    storedRows.filter((r) => r.marketPrice != null && r.marketPrice > 0n).map((r) => [r.itemId, r.marketPrice as bigint])
+  );
+  const outlierIds = [
+    ...new Set(entries.filter((e) => isCatalogPriceOutlier(e.marketPrice, storedPrices.get(e.itemId))).map((e) => e.itemId)),
+  ];
+  let corroboratingPrices = new Map<number, bigint>();
+  if (outlierIds.length > 0) {
+    // Latest PRE-TODAY snapshot per outlier item (groupBy-max + one
+    // matching findMany — never per-item queries).
+    const groups = await ctx.db.tornItemPriceSnapshot.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: outlierIds }, observedAt: { lt: utcDayStart(new Date()) } },
+      _max: { observedAt: true },
+    });
+    const maxByItem = new Map<number, Date>(groups.flatMap((g) => (g._max.observedAt ? [[g.itemId, g._max.observedAt]] : [])));
+    if (maxByItem.size > 0) {
+      const times = [...new Set([...maxByItem.values()].map((d) => d.getTime()))];
+      const rows = await ctx.db.tornItemPriceSnapshot.findMany({
+        where: { itemId: { in: [...maxByItem.keys()] }, observedAt: { in: times.map((t) => new Date(t)) } },
+        select: { itemId: true, price: true, observedAt: true },
+      });
+      corroboratingPrices = new Map(
+        rows
+          .filter((r) => maxByItem.get(r.itemId)?.getTime() === r.observedAt.getTime())
+          .map((r) => [r.itemId, r.price])
+      );
+    }
+  }
+  const catalogEntries = applyCatalogPriceSanity(entries, storedPrices, corroboratingPrices);
+  const heldCount = catalogEntries.filter((e, i) => e.marketPrice === null && entries[i]!.marketPrice !== null).length;
+  if (heldCount > 0) {
+    logger.warn(
+      { held: heldCount, itemIds: catalogEntries.filter((e, i) => e.marketPrice === null && entries[i]!.marketPrice !== null).map((e) => e.itemId).slice(0, 20) },
+      "catalog price sanity: outlier readings held as unknown for the catalog (raw snapshots unaffected)"
+    );
+  }
+  await upsertCatalogEntries(ctx.db, catalogEntries);
   records += catalog.length;
 
   // Market Intelligence (2.14.1): record today's price observations from
@@ -999,7 +1048,6 @@ export interface NormalizedAttack {
  * gain-loss swing; raw both-direction values stay in metadata.
  */
 export function normalizeAttack(a: { id: number; started: number; ended?: number; attacker?: { id?: number; name?: string } | null; defender?: { id?: number; name?: string } | null; result: string; respect_gain?: number | null; respect_loss?: number | null; modifiers?: Record<string, unknown> | null }, myId: number): NormalizedAttack {
-  const attackerId = typeof a.attacker?.id === "number" ? a.attacker.id : null;
   const defenderId = typeof a.defender?.id === "number" ? a.defender.id : null;
   const incoming = defenderId === myId;
   const opponent = (incoming ? a.attacker : a.defender) ?? null;

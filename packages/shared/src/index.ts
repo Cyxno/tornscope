@@ -47,3 +47,4 @@ export * from "./alerts.js";
 export * from "./discord.js";
 export * from "./redis.js";
 export * from "./env-clamp.js";
+export * from "./credentials.js";

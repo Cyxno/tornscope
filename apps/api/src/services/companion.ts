@@ -265,22 +265,6 @@ async function loadItemContexts(db: Db, userId: string, itemIds: readonly number
   const positions = new Map<number, PositionFacts>(
     positionRows.map((r) => [r.itemId, { quantity: r.quantity, totalCostBasis: r.totalCostBasis, costBasisKnown: r.costBasisKnown }])
   );
-  const targetsByItem = new Map<number, CompanionPriceTargetView[]>();
-  for (const t of targetRows) {
-    const current = catalog.get(t.itemId)?.marketPrice;
-    const view: CompanionPriceTargetView = {
-      direction: t.direction === "above" ? "above" : "below",
-      thresholdPrice: Number(t.thresholdPrice),
-      satisfiedNow:
-        current == null || current <= 0n
-          ? null
-          : evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), Number(current)),
-    };
-    const list = targetsByItem.get(t.itemId) ?? [];
-    list.push(view);
-    targetsByItem.set(t.itemId, list);
-  }
-
   const since30 = new Date((nowSec - 30 * 86_400) * 1000);
   const [snapRows, lastGroups] = await Promise.all([
     db.tornItemPriceSnapshot.findMany({
@@ -300,6 +284,28 @@ async function loadItemContexts(db: Db, userId: string, itemIds: readonly number
     const list = pointsByItem.get(row.itemId) ?? [];
     list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
     pointsByItem.set(row.itemId, list);
+  }
+
+  // AUD-16 (2.17.0): catalog-based caller — target satisfaction now uses
+  // the explicit last-observation freshness (null = zero snapshots ⇒
+  // not fresh ⇒ satisfiedNow null), never the legacy ungated path.
+  const targetsByItem = new Map<number, CompanionPriceTargetView[]>();
+  for (const t of targetRows) {
+    const current = catalog.get(t.itemId)?.marketPrice;
+    const view: CompanionPriceTargetView = {
+      direction: t.direction === "above" ? "above" : "below",
+      thresholdPrice: Number(t.thresholdPrice),
+      satisfiedNow:
+        current == null || current <= 0n
+          ? null
+          : evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), Number(current), {
+              nowSec,
+              priceObservedAtSec: sec(lastByItem.get(t.itemId) ?? null),
+            }),
+    };
+    const list = targetsByItem.get(t.itemId) ?? [];
+    list.push(view);
+    targetsByItem.set(t.itemId, list);
   }
 
   const contexts = new Map<number, CompanionItemContextView>();

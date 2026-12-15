@@ -3,6 +3,8 @@ import type { CatalogEntry } from "@tornscope/database";
 import {
   PRICE_SNAPSHOT_QUALITY_OBSERVED,
   PRICE_SNAPSHOT_SOURCE,
+  applyCatalogPriceSanity,
+  isCatalogPriceOutlier,
   parseCatalogMarketPrice,
   recordCatalogPriceSnapshots,
   selectPriceSnapshotRows,
@@ -175,6 +177,61 @@ describe("recordCatalogPriceSnapshots", () => {
     const result = await recordCatalogPriceSnapshots(db, [], AT);
     expect(result).toEqual({ inserted: 0, skippedAlreadyObservedToday: 0, skippedNoPositivePrice: 0 });
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("AUD-47 write-side catalog price sanity (2.17.0)", () => {
+  it("outlier band is strict >10x / <0.1x against the STORED catalog price only", () => {
+    expect(isCatalogPriceOutlier(10_000n, 1_000n)).toBe(false); // exactly 10x writes
+    expect(isCatalogPriceOutlier(10_001n, 1_000n)).toBe(true);
+    expect(isCatalogPriceOutlier(100n, 1_000n)).toBe(false); // exactly 0.1x writes
+    expect(isCatalogPriceOutlier(99n, 1_000n)).toBe(true);
+    expect(isCatalogPriceOutlier(1_500n, 1_000n)).toBe(false); // normal move
+    expect(isCatalogPriceOutlier(null, 1_000n)).toBe(false);
+    expect(isCatalogPriceOutlier(5n, null)).toBe(false); // no stored price
+    expect(isCatalogPriceOutlier(5n, undefined)).toBe(false); // first price ever
+    expect(isCatalogPriceOutlier(5n, 0n)).toBe(false); // stored 0 = no usable price
+  });
+
+  it("glitch jump: catalog entry becomes unknown (stored price preserved by COALESCE) but the RAW snapshot evidence is unchanged", async () => {
+    const raw = [entry(1, 100_000n), entry(2, 1_200n), entry(3, 50n)];
+    const stored = new Map([
+      [1, 1_000n],
+      [2, 1_000n],
+    ]);
+    const sanitized = applyCatalogPriceSanity(raw, stored);
+    // Item 1: 100x glitch held as unknown for the catalog. Item 2: normal
+    // move writes through. Item 3: first price (no stored) writes through.
+    expect(sanitized.map((e) => e.marketPrice)).toEqual([null, 1_200n, 50n]);
+    // Snapshot evidence records the RAW payload, glitch included.
+    const { db, rows } = fakeDb();
+    const result = await recordCatalogPriceSnapshots(db, raw, AT);
+    expect(result.inserted).toBe(3);
+    expect(rows.find((r) => r.itemId === 1)?.price).toBe(100_000n);
+    // And the raw input was not mutated by the sanity pass.
+    expect(raw[0]!.marketPrice).toBe(100_000n);
+  });
+
+  it("legitimate regime jump recovers ONE sync late, corroborated by the previous raw snapshot", () => {
+    const raw = [entry(1, 100_000n)];
+    const stored = new Map([[1, 1_000n]]);
+    // First jump sync: no corroborating snapshot yet → held.
+    expect(applyCatalogPriceSanity(raw, stored)[0]!.marketPrice).toBeNull();
+    // Next sync: yesterday's snapshot recorded the raw jump price, which
+    // corroborates the new regime (within the same 10x band) → writes.
+    const corroborating = new Map([[1, 99_000n]]);
+    expect(applyCatalogPriceSanity(raw, stored, corroborating)[0]!.marketPrice).toBe(100_000n);
+    // A snapshot that does NOT corroborate (still near the old price)
+    // does not release the hold.
+    const stale = new Map([[1, 1_100n]]);
+    expect(applyCatalogPriceSanity(raw, stored, stale)[0]!.marketPrice).toBeNull();
+  });
+
+  it("downward glitch (<0.1x stored) is likewise held for the catalog only", () => {
+    const raw = [entry(1, 5n)];
+    const stored = new Map([[1, 1_000n]]);
+    expect(applyCatalogPriceSanity(raw, stored)[0]!.marketPrice).toBeNull();
+    expect(raw[0]!.marketPrice).toBe(5n);
   });
 });
 

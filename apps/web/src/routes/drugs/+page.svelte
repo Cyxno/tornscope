@@ -4,6 +4,7 @@
   import type { DrugsSummaryResponse } from "@tornscope/shared";
   import { TORN_DRUG_NAMES, formatMoneyCompact } from "@tornscope/shared";
   import { formatRelative } from "$lib/reltime";
+  import { formatPercentFixed } from "$lib/format-percent";
   import { endpoints, ApiClientError } from "$lib/api";
   import { dateRange } from "$lib/state.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
@@ -456,7 +457,7 @@
                   <td class="tnum text-right text-fg-muted">{row.longestStreak ?? 0}</td>
                   <td class="tnum text-right text-fg-muted">{row.lastUseAt !== null && row.lastUseAt !== undefined ? formatRelative(row.lastUseAt) : "—"}</td>
                   <td class="hidden md:table-cell tnum text-right text-fg-muted">{row.lastOverdoseAt !== null && row.lastOverdoseAt !== undefined ? formatRelative(row.lastOverdoseAt) : "never"}</td>
-                  <td class="tnum text-right text-fg-muted">{(row.shareOfTotal * 100).toFixed(0)}%</td>
+                  <td class="tnum text-right text-fg-muted">{formatPercentFixed(row.shareOfTotal * 100, 0)}%</td>
                   <td class="tnum text-right text-fg-muted">{row.estimatedCost !== null ? formatMoneyCompact(row.estimatedCost) : "—"}</td>
                 </tr>
               {/each}

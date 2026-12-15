@@ -1,5 +1,5 @@
 import type { Provenance } from "@tornscope/shared";
-import { TRAVEL_ITEM_CATEGORIES, type TravelItemCategory } from "@tornscope/shared";
+import { type TravelItemCategory } from "@tornscope/shared";
 
 /**
  * Travel profitability calculations.

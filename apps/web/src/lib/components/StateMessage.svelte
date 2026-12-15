@@ -97,7 +97,7 @@
           ? 'border-negative/30 text-negative'
           : 'border-border text-fg-faint'}"
     >
-      <Icon name={icon[state]} size={15} />
+      <Icon name={icon[state] ?? "overview"} size={15} />
     </span>
     <p class="text-sm font-semibold text-fg">{title ?? defaults[state].title}</p>
     {#if hint || state === "empty" || state === "permission" || state === "stale"}

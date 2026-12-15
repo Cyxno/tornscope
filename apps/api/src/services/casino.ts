@@ -70,7 +70,6 @@ export async function getCasinoSummary(userId: string, rangeInput: DateRangeInpu
 
   const totals = aggregateCasinoEconomics(rows);
   const perGame = aggregateCasinoPerGame(rows);
-  const metaByType = new Map(gameMeta.map((g) => [g.activityType, g]));
 
   const games = gameMeta
     .map((g) => {

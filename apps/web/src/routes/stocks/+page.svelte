@@ -4,6 +4,7 @@
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatMoneyCompact, formatNumberCompact } from "@tornscope/shared";
   import { formatRelative } from "$lib/reltime";
+  import { formatPercentFixed } from "$lib/format-percent";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import Panel from "$lib/components/Panel.svelte";
   import SegmentedControl from "$lib/components/SegmentedControl.svelte";
@@ -323,7 +324,7 @@
                           </div>
                           <div>
                             <dt class="text-fg-faint" title={YIELD_HELP}>Est. yield</dt>
-                            <dd class="tnum text-fg">{row.estimatedYieldPct !== null ? `${row.estimatedYieldPct.toFixed(1)}%` : "—"}</dd>
+                            <dd class="tnum text-fg">{row.estimatedYieldPct !== null ? `${formatPercentFixed(row.estimatedYieldPct, 1)}%` : "—"}</dd>
                           </div>
                           <div>
                             <dt class="text-fg-faint" title={PAYBACK_HELP}>Est. payback</dt>

@@ -217,15 +217,25 @@ export const TRADING_PRICE_FRESHNESS_MAX_AGE_SEC = 48 * 3600;
 
 export interface TradingPriceFreshness {
   nowSec?: number;
-  /** Latest real price observation (unix s); null/omitted = no observation
-   *  is known for this item (legacy path: freshness cannot be judged). */
+  /** Latest real price observation (unix s). Semantics (AUD-16, 2.17.0):
+   *  - freshness argument omitted entirely (undefined) = legacy caller
+   *    with no observation info — freshness cannot be judged, ungated.
+   *  - freshness object SUPPLIED with priceObservedAtSec === null (or
+   *    omitted inside the object) = the caller LOOKED and this item has
+   *    zero observations — explicitly NOT fresh (strict zero-snapshot
+   *    gating). Catalog-based callers must always supply the object. */
   priceObservedAtSec?: number | null;
 }
 
 function isPriceFresh(freshness: TradingPriceFreshness | undefined): boolean {
-  const observedAt = freshness?.priceObservedAtSec;
-  if (observedAt == null) return true;
-  const nowSec = freshness?.nowSec ?? Math.floor(Date.now() / 1000);
+  // Legacy path: no freshness information was supplied at all.
+  if (freshness === undefined) return true;
+  const observedAt = freshness.priceObservedAtSec;
+  // AUD-16 (2.17.0): an explicit freshness object with no observation
+  // (null/omitted priceObservedAtSec) means zero snapshots were found —
+  // the catalog price is unobserved and must never drive a valuation.
+  if (observedAt == null) return false;
+  const nowSec = freshness.nowSec ?? Math.floor(Date.now() / 1000);
   if (observedAt > nowSec + TRADING_FUTURE_TOLERANCE_SEC) return false;
   return nowSec - observedAt <= TRADING_PRICE_FRESHNESS_MAX_AGE_SEC;
 }
@@ -242,6 +252,9 @@ function isPriceFresh(freshness: TradingPriceFreshness | undefined): boolean {
  * null market figures — no negative market values, no ghost coverage.
  * AUD-16: when a real last-observation time is supplied and it is stale
  * (>48h, or impossibly future-dated), the price does not value anything.
+ * AUD-16 (2.17.0): a SUPPLIED freshness object with an explicit null
+ * observation (zero snapshots) is likewise not fresh; only a wholly
+ * omitted freshness argument (legacy callers) stays ungated.
  * AUD-15: products beyond the safe-integer range become null, never a
  * rounded dollar figure.
  */

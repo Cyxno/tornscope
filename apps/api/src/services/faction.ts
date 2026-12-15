@@ -12,21 +12,17 @@ import {
   type FactionChainRow,
   type FactionOcRow,
   type FactionOcParticipant,
-  type FactionWarMemberRow,
-  KpiValue,
 } from "@tornscope/shared";
 import {
   buildFactionTrend,
   deriveMemberStats,
   matchPayout,
-  matchOcPayout,
   warCombatEvents,
   summarizeWars,
   warResult,
   type WarLike,
   type PayoutCandidateInput,
   type WarCombatEventLike,
-  type PayoutMatch,
 } from "@tornscope/analytics";
 import { bigintToNumber, getPrismaClient, loadItemNameMap, loadItemTypeMap, loadMarketPrices } from "@tornscope/database";
 import { loadAvailabilityContext, sectionAvailability } from "./availability.js";
@@ -256,7 +252,6 @@ export async function getFactionOverview(userId: string, rangeInput: DateRangeIn
 
 /** Ranked war history with per-war personal stats (derived from attacks). */
 export async function getFactionRankedWars(userId: string, rangeInput: DateRangeInput): Promise<FactionRankedWarsResponse> {
-  const db = getPrismaClient();
   const range = resolveDateRange(rangeInput);
   const [wars, combatEvents, payouts] = await Promise.all([
     loadWars(userId),
@@ -428,7 +423,9 @@ function rewardKind(type: string | null | undefined, name: string): "drug" | "we
 
 export async function getFactionOcs(userId: string, rangeInput: DateRangeInput): Promise<FactionOcsResponse> {
   const db = getPrismaClient();
-  const range = resolveDateRange(rangeInput);
+  // AUD-57: rangeInput validated by resolveDateRange exactly as before; the
+  // resolved range itself is not used by this stored-only payload.
+  resolveDateRange(rangeInput);
   const account = await db.tornAccount.findUnique({ where: { userId }, select: { tornId: true } });
   const resolved = account?.tornId ?? null;
   const [itemNames, itemTypes, marketPrices] = await Promise.all([loadItemNameMap(db), loadItemTypeMap(db), loadMarketPrices(db)]);

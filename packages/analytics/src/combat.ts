@@ -102,8 +102,6 @@ export function aggregateCombatStats(events: readonly CombatEventLike[], from: n
     if (myWin && !outgoing) incomingDefended += 1;
     if (myLoss && outgoing) outgoingLosses += 1;
     if (myLoss && !outgoing) incomingLost += 1;
-    const wins = myWin ? 1 : 0;
-    const losses = myLoss ? 1 : 0;
     if (e.result === MUG_RESULT) {
       if (outgoing) mugsMade += 1;
       else mugsReceived += 1;
@@ -119,7 +117,6 @@ export function aggregateCombatStats(events: readonly CombatEventLike[], from: n
     }
 
     const opponentKey = e.opponentId !== null ? `id:${e.opponentId}` : `name:${e.opponentName ?? "unknown"}`;
-    const opponentName = e.opponentName ?? "Unknown opponent";
     const row = opponents.get(opponentKey) ?? opponents.set(opponentKey, { attacks: 0, wins: 0, losses: 0, last: e.occurredAt, name: null }).get(opponentKey)!;
     row.attacks += 1;
     if (myWin) row.wins += 1;

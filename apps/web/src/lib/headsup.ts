@@ -22,7 +22,6 @@
  *   player's own recorded history.
  */
 import type { TodayResponse } from "@tornscope/shared";
-import { formatCountdownCompact } from "@tornscope/shared";
 
 export type UpcomingType = "travel_landing" | "drug_ready" | "booster_ready" | "medical_ready" | "oc_ready" | "bank_matured" | "education_complete";
 
@@ -249,7 +248,7 @@ export interface HeadsUpThresholdInput {
  * caller decides which of these are NEW (unfired event keys) and reacts —
  * dashboard banner, sound, persisted fired-set.
  */
-export function deriveHeadsUpCues(upcoming: ReadonlyArray<UpcomingAction>, thresholds: HeadsUpThresholdInput, nowSec: number): HeadsUpCue[] {
+export function deriveHeadsUpCues(upcoming: ReadonlyArray<UpcomingAction>, thresholds: HeadsUpThresholdInput, _nowSec: number): HeadsUpCue[] {
   const cues: HeadsUpCue[] = [];
   for (const u of upcoming) {
     if (u.stale) continue; // stale data never sounds actionable

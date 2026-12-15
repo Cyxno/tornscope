@@ -44,7 +44,8 @@ function clientAddressForApi(headers: Headers, socketAddress: () => string): str
         const picked = values[values.length - depth];
         if (picked) return picked;
       } else if (values.length > 0) {
-        return values[values.length - 1];
+        const last = values[values.length - 1];
+        if (last !== undefined) return last;
       }
     }
   }

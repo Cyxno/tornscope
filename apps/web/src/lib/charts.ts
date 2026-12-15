@@ -19,7 +19,7 @@ import type { ChartPalette, ResolvedTheme } from "$lib/appearance.svelte";
 
 /** Keep in sync with --ds-surface in app.css (donut hole / tooltip).
  *  Canvas-aware: each background preset carries its surface into charts. */
-const CANVAS_SURFACE: Record<string, { dark: string; light: string }> = {
+const CANVAS_SURFACE: Record<string, { dark: string; light: string }> & Record<"graphite", { dark: string; light: string }> = {
   graphite: { dark: "#221e18", light: "#fffdf6" },
   midnight: { dark: "#10131c", light: "#fbfaf6" },
   charcoal: { dark: "#191a1b", light: "#fbfaf6" },
@@ -37,7 +37,7 @@ export function surface(): string {
 
 /** Canvas-safe accent colors live in the pure, unit-testable
  *  chart-colors module (runes-free so tests can import it directly). */
-import { accentFamilyFor, accentRgbaFor, accentRgbCommaFor, tealAreaFor } from "./chart-colors";
+import { accentFamilyFor, accentRgbaFor, tealAreaFor } from "./chart-colors";
 
 function accentFamily() {
   const mode: ResolvedTheme = resolvedTheme() === "light" ? "light" : "dark";

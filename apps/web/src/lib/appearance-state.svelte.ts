@@ -89,7 +89,7 @@ export function initAppearance(): void {
 }
 
 /** Browser-chrome tint per resolved canvas (keep in sync with app.css). */
-const CANVAS_CHROME: Record<string, { dark: string; light: string }> = {
+const CANVAS_CHROME: Record<string, { dark: string; light: string }> & Record<"graphite", { dark: string; light: string }> = {
   graphite: { dark: "#16130f", light: "#f1ebdd" },
   midnight: { dark: "#07090f", light: "#f4f3ee" },
   charcoal: { dark: "#0f0f10", light: "#f4f3ee" },

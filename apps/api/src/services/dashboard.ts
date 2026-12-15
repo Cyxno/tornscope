@@ -9,7 +9,6 @@ import {
   type DashboardResponse,
   type DateRangeInput,
   type KpiAvailability,
-  type SyncResource,
 } from "@tornscope/shared";
 import {
   aggregateCombatStats,

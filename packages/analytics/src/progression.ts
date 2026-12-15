@@ -849,7 +849,7 @@ export function sessionMedians(sessions: readonly TrainingSession[]): { energy: 
 }
 
 /** Training frequency context (days trained, sessions) over the series. */
-export function trainingFrequency(sessions: readonly TrainingSession[], now: number): { sessions: number; daysTrained: number; avgEnergyPerTrainingDay: number | null } {
+export function trainingFrequency(sessions: readonly TrainingSession[], _now: number): { sessions: number; daysTrained: number; avgEnergyPerTrainingDay: number | null } {
   const dayKeys = new Set(sessions.map((s) => Math.floor(s.startedAt / 86_400)));
   const energies = sessions.filter((s) => s.energySpent !== null).map((s) => s.energySpent!);
   return {

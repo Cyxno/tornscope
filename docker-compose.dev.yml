@@ -29,7 +29,7 @@ name: tornscope-dev
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-tornscope_dev}
@@ -48,7 +48,7 @@ services:
       - "net.unraid.docker.icon=https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/postgresql.png"
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     # AUD-07 (M-3): AOF-everysec on a bind-mounted data dir (parity with prod).
     command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]

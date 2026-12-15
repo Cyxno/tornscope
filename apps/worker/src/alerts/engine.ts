@@ -37,7 +37,6 @@ import {
   extractBattlestats,
   goalCurrentValue,
   goalMetricRegistry,
-  liquidWealth,
   selectOpportunityAlerts,
   summarizeDealObservations,
   type GoalFacts,
@@ -46,6 +45,7 @@ import { GOAL_MILESTONE_FRACTIONS } from "@tornscope/analytics";
 import { getPrismaClient } from "@tornscope/database";
 import { RESOURCE_LABELS, type LiveTimerState } from "@tornscope/shared";
 import { env, logger } from "../env.js";
+import { mapWithConcurrency, resolveBoundedConcurrency } from "../concurrency.js";
 import { fetchLiveTimers } from "../notifications/engine.js";
 import { dispatchDueAlertDeliveries } from "./dispatch.js";
 
@@ -78,6 +78,12 @@ import { dispatchDueAlertDeliveries } from "./dispatch.js";
  */
 
 const MIN_EVALUATE_SECONDS = 60;
+/** AUD-21 (2.17.0): bounded per-user concurrency (scheduler pattern:
+ *  default 8, clamped 1..32; ALERTS_USER_CONCURRENCY overrides, then
+ *  SCHEDULER_USER_CONCURRENCY). */
+const ALERTS_USER_CONCURRENCY = resolveBoundedConcurrency(
+  process.env.ALERTS_USER_CONCURRENCY ?? process.env.SCHEDULER_USER_CONCURRENCY
+);
 /** Live re-fetch cadence when no tracked timer is near its end. */
 const IDLE_RECHECK_SECONDS = 300;
 /** Extended-downtime bound for OC transition detection (spec 3.1 / 7.1). */
@@ -133,17 +139,29 @@ export async function evaluateAlerts(opts: { liveFetch?: typeof fetchLiveTimers;
     select: { userId: true },
     distinct: ["userId"],
   });
+  // AUD-21 (2.17.0): ONE bulk user fetch (was a sequential per-user
+  // findUnique) + bounded-concurrency per-user processing. Missing
+  // users and demo profiles are skipped exactly as before (demo
+  // profiles are never evaluated and never dispatch — defense in depth
+  // alongside the fake demo channel targets); per-user try/catch
+  // isolation and the failed count are unchanged.
+  const userIds = accounts.map((a) => a.userId);
+  const userRows =
+    userIds.length === 0 ? [] : await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, isDemo: true } });
+  const isDemoByUser = new Map(userRows.map((u) => [u.id, u.isDemo]));
+  const eligibleUserIds = userIds.filter((id) => isDemoByUser.has(id) && isDemoByUser.get(id) === false);
   let failed = 0;
-  for (const { userId } of accounts) {
-    const user = await db.user.findUnique({ where: { id: userId }, select: { isDemo: true } });
-    // Demo profiles are never evaluated and never dispatch (defense in depth
-    // alongside the fake demo channel targets).
-    if (!user || user.isDemo) continue;
+  const settled = await mapWithConcurrency(eligibleUserIds, ALERTS_USER_CONCURRENCY, async (userId) => {
     try {
       await evaluateUserAlerts(userId, opts);
     } catch (err) {
       failed += 1;
       logger.warn({ userId, err: (err as Error).message }, "alert evaluation failed");
+    }
+  });
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") {
+      logger.warn({ err: (outcome.reason as Error).message }, "alert evaluation failed");
     }
   }
   await dispatchDueAlertDeliveries({ sender: opts.sender }).catch((err: Error) => {

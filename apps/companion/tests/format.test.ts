@@ -15,6 +15,12 @@ describe("display formatting (no computation)", () => {
     expect(fmtMoney(1234567)).toBe("$1,234,567");
     expect(fmtSignedMoney(-250)).toBe("-$250");
     expect(fmtPct(-20)).toBe("-20.00%");
+    // AUD-49: exact halves round decimal-half-up (binary toFixed would
+    // give 1.00% / 2.67% / -2.67%).
+    expect(fmtPct(1.005)).toBe("1.01%");
+    expect(fmtPct(2.675)).toBe("2.68%");
+    expect(fmtPct(-2.675)).toBe("-2.68%");
+    expect(fmtPct(0.005)).toBe("0.01%");
     expect(fmtAge(null, 1_000_000)).toBe("never observed");
     expect(fmtAge(1_000_000 - 7200, 1_000_000)).toBe("observed 2h ago");
   });

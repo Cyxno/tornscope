@@ -5,7 +5,7 @@ import {
   type SystemHealthResponse,
 } from "@tornscope/shared";
 import { getPrismaClient, getSyncStates } from "@tornscope/database";
-import { checkReadiness, parseWorkerHeartbeat, WORKER_HEARTBEAT_MAX_AGE_MS } from "./readiness.js";
+import { checkReadiness, parseWorkerHeartbeat } from "./readiness.js";
 import { getApiContext } from "../context.js";
 import { resolveBuildIdentity } from "@tornscope/shared";
 import { env } from "../env.js";

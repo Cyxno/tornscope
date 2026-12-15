@@ -9,7 +9,7 @@ import {
   RESOURCE_LABELS,
   syncProblemCopy,
 } from "@tornscope/shared";
-import { ingest, type IngestContext } from "./engine.js";
+import { ingest, type IngestContext } from "./ingest.js";
 
 /**
  * Stored-data notification producers. Every producer here follows the same

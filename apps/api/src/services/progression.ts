@@ -74,11 +74,6 @@ const cap = (raw: string | undefined, fallback: number): number => {
 const EVIDENCE_MAX_ROWS = cap(process.env.PROGRESSION_EVIDENCE_MAX_ROWS, 20_000);
 const LEVELS_MAX_ROWS = cap(process.env.PROGRESSION_LEVELS_MAX_ROWS, 2_000);
 const BASELINE_WINDOW_SECONDS = 30 * 86_400;
-/** Extract the exact refilled energy from a raw points-refill log payload. */
-function refillEnergyFromMetadata(metadata: unknown): number | null {
-  const amount = (metadata as { data?: { energy_increased?: unknown } } | null)?.data?.energy_increased;
-  return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? amount : null;
-}
 
 const sec = (d: Date): number => Math.floor(d.getTime() / 1000);
 
@@ -583,27 +578,6 @@ export async function getProgressionGlimpse(userId: string, from: number, to: nu
   };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Shared energy-input shaping (main service + glimpse)                        */
-/* -------------------------------------------------------------------------- */
 
-/** Minimal row shapes shared by both fetch paths. */
-interface RefillRow {
-  occurredAt: Date;
-  metadata: unknown;
-}
-interface DrugRow {
-  occurredAt: Date;
-  drugName: string | null;
-  outcome: string;
-}
-interface ConsumptionRow {
-  occurredAt: Date;
-  category: string;
-  metadata: unknown;
-}
-interface CombatRow {
-  occurredAt: Date;
-}
 
 

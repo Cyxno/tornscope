@@ -12,10 +12,9 @@
 
 /** Canvas-safe accent family per preference — keep in sync with the
  *  [data-accent] blocks in app.css (CSS holds the same values). */
-export const ACCENT_FAMILIES: Record<
-  string,
-  { dark: { main: string; strong: string; deep: string; rgb: string }; light: { main: string; strong: string; deep: string; rgb: string } }
-> = {
+export type AccentShades = { main: string; strong: string; deep: string; rgb: string };
+export type AccentFamily = { dark: AccentShades; light: AccentShades };
+export const ACCENT_FAMILIES: Record<string, AccentFamily> & Record<"teal", AccentFamily> = {
   teal: {
     dark: { main: "#2dd4bf", strong: "#14b8a6", deep: "#0d9488", rgb: "45 212 191" },
     light: { main: "#0d9488", strong: "#0f766e", deep: "#115e59", rgb: "13 148 136" },

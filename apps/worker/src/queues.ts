@@ -20,6 +20,11 @@ import {
 
 export interface SyncJobData extends SharedSyncJobData {}
 
+// AUD-40: the `ioredis` dependency in apps/worker/package.json is kept even
+// though this module only passes a URL string to BullMQ: the docker-compose
+// worker healthchecks run `node -e 'require("ioredis")'` against Redis, so
+// the package must stay resolvable in the worker image. Removing it breaks
+// the healthcheck, not the queue wiring.
 export function connectionOptions(redisUrl: string): ConnectionOptions {
   return { url: redisUrl };
 }

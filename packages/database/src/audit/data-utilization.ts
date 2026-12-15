@@ -1,7 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { bigintToNumber, getPrismaClient } from "../client.js";
+import { getPrismaClient } from "../client.js";
 
 /**
  * Storage-to-product utilization audit (2.6.0) — READ-ONLY.
@@ -27,7 +26,6 @@ import { bigintToNumber, getPrismaClient } from "../client.js";
  */
 
 const JSON_MODE = process.argv.includes("--json");
-const MATRIX = process.argv.includes("--matrix");
 
 // Resolved from the REPO root: the script's cwd is the package directory.
 const REPO_ROOT = join(import.meta.dirname ?? ".", "..", "..", "..", ".."); // src/audit -> src -> package -> packages -> repo

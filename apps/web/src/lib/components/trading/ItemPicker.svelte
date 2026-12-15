@@ -52,9 +52,10 @@
   let seq = 0;
   let searchController: AbortController | null = null;
 
-  const activeDescendant = $derived(
-    activeIndex >= 0 && results[activeIndex] ? itemOptionId(listboxId, results[activeIndex].itemId) : undefined,
-  );
+  const activeDescendant = $derived.by(() => {
+    const active = activeIndex >= 0 ? results[activeIndex] : undefined;
+    return active ? itemOptionId(listboxId, active.itemId) : undefined;
+  });
 
   async function runSearch(q: string) {
     const my = ++seq;
@@ -112,9 +113,12 @@
       activeIndex = next;
       return;
     }
-    if (e.key === "Enter" && activeIndex >= 0 && results[activeIndex]) {
-      e.preventDefault();
-      pick(results[activeIndex]);
+    if (e.key === "Enter" && activeIndex >= 0) {
+      const active = results[activeIndex];
+      if (active) {
+        e.preventDefault();
+        pick(active);
+      }
     }
   }
 

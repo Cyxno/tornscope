@@ -90,9 +90,9 @@
   const signalCounts = $derived.by(() => {
     const c: Record<string, number> = { all: decisions?.signals.length ?? 0, TREND: 0, OPPORTUNITY: 0, RISK: 0 };
     for (const s of decisions?.signals ?? []) {
-      if (s.category === "TREND") c.TREND += 1;
-      else if (s.category === "OPPORTUNITY") c.OPPORTUNITY += 1;
-      else if (s.category === "RISK" || s.category === "INEFFICIENCY" || s.category === "ANOMALY") c.RISK += 1;
+      if (s.category === "TREND") c.TREND = (c.TREND ?? 0) + 1;
+      else if (s.category === "OPPORTUNITY") c.OPPORTUNITY = (c.OPPORTUNITY ?? 0) + 1;
+      else if (s.category === "RISK" || s.category === "INEFFICIENCY" || s.category === "ANOMALY") c.RISK = (c.RISK ?? 0) + 1;
     }
     return c;
   });

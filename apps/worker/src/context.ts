@@ -1,13 +1,7 @@
 import { RateLimiter, TornApiClient, TornEndpoints, type TornClientLogger, type TornClientMetrics } from "@tornscope/torn-api";
 import { EncryptionService, encryptionFromEnv, getPrismaClient, type PrismaClientType } from "@tornscope/database";
+import { type StoredCredential } from "@tornscope/shared";
 import { env, logger } from "./env.js";
-
-/** Minimal shape needed to decrypt a stored credential. */
-export interface StoredCredential {
-  encryptedKey: string;
-  iv: string;
-  authTag: string;
-}
 
 /**
  * Worker runtime context: database, encryption, Torn API endpoints with a

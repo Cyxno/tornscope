@@ -1,7 +1,7 @@
 import { getPrismaClient, type PrismaClientType } from "@tornscope/database";
 import { getSetting, setSetting } from "@tornscope/database";
 import { logger } from "./env.js";
-import { mapWithConcurrency } from "./scheduler.js";
+import { mapWithConcurrency } from "./concurrency.js";
 
 /**
  * Deterministic maintenance: abandoned anonymous profile cleanup and

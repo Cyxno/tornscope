@@ -292,12 +292,6 @@ export interface NetworthPosition {
 export function calculateNetworthPosition(snapshots: readonly NetworthSnapshotFields[], from: number, to: number): NetworthPosition {
   const sorted = [...snapshots].sort((a, b) => a.capturedAt - b.capturedAt);
   const trackedFrom = sorted.length > 0 ? sorted[0]!.capturedAt : null;
-  const line = (pick: (s: NetworthSnapshotFields) => number | null): NetworthPositionLine => ({
-    current: null,
-    baseline: null,
-    change: null,
-  });
-  const build = (s: NetworthSnapshotFields | undefined) => (s === undefined ? null : s);
   const current = valueAtOrBefore(sorted, to);
   const baseline = valueAtOrBefore(sorted, from);
   let coverage: "full" | "partial" | "none" = "none";
@@ -309,7 +303,6 @@ export function calculateNetworthPosition(snapshots: readonly NetworthSnapshotFi
     baseline: effectiveBaseline ? pick(effectiveBaseline) : null,
     change: current && effectiveBaseline ? pick(current) - pick(effectiveBaseline) : null,
   });
-  void line;
   return {
     net: mk((s) => s.total),
     grossAssets: mk((s) => s.total + -(s.loans + s.unpaidFees)),

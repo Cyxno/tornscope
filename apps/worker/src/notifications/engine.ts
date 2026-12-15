@@ -1,41 +1,29 @@
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
-import webpush from "web-push";
-import { getPrismaClient, EncryptionService, encryptionFromEnv } from "@tornscope/database";
+import { getPrismaClient } from "@tornscope/database";
 import {
-  checkPushEndpoint,
   classifyAttentionEvent,
-  classifyPushSendOutcome,
+  composeDrugCooldown,
+  composeNotification,
+  composeTravelWarning,
   DEFAULT_TYPE_TOGGLES,
-  decideQuietHours,
   diffTimerTransitions,
-  trackTimerOccurrences,
-  notificationType,
-  normalizeTypeToggles,
-  normalizeTypeConfig,
-  providerRejectionReason,
-  pushDeliveryOptions,
-  pushOptionsForExpiry,
   normalizeTornTimestamp,
+  normalizeTypeConfig,
+  normalizeTypeToggles,
+  notificationType,
+  reconcileTravelDeadlines,
+  trackTimerOccurrences,
   alertCanonicalCounterpart,
   travelLandingPreAlert,
-  composeTravelWarning,
-  composeNotification,
-  composeDrugCooldown,
-  reconcileTravelDeadlines,
-  parseTravelSchedule,
   travelLandedEventKey,
   boundedNextWake,
+  parseTravelSchedule,
   TRAVEL_SCHEDULE_KEY,
   TRAVEL_THRESHOLDS,
-  type TravelThreshold,
   type LiveTimerState,
-  type PushDeliveryOptions,
-  type QuietHoursSettings,
-  type ResolvedTypeConfig,
+  type TravelThreshold,
 } from "@tornscope/shared";
-import { localMinutesInZone, nextWallClockOccurrence } from "@tornscope/shared";
-import { TornApiClient } from "@tornscope/torn-api";
+import { TornApiClient, type RateLimiter } from "@tornscope/torn-api";
+import { getWorkerContext } from "../context.js";
 import { env, logger } from "../env.js";
 import {
   evaluateSystemProducer,
@@ -46,6 +34,23 @@ import {
   evaluateWeeklySummaryProducer,
 } from "./producers.js";
 import { evaluateGoalsProducer, evaluateInsightProducer, evaluateOcProducer } from "./goals.js";
+import { ingest } from "./ingest.js";
+import { decryptor, flushDeferredForUser, MAX_EVENTS_PER_TICK, pushReady, retryFailedForUser } from "./delivery.js";
+import { mapWithConcurrency, resolveBoundedConcurrency } from "../concurrency.js";
+import type { IngestContext } from "./delivery.js";
+
+// AUD-37 (2.17.0) compatibility re-exports: ingest + delivery were
+// mechanically extracted to ingest.ts/delivery.ts; existing importers
+// (tests, alerts bridge) keep working through engine.ts unchanged.
+export { ingest, SOURCE_MAX_AGE_SECONDS } from "./ingest.js";
+export {
+  deliverEvent,
+  flushDeferredForUser,
+  pushEndpointDnsVerdict,
+  RETRY_BACKOFF_MINUTES,
+  retryFailedForUser,
+} from "./delivery.js";
+export type { IngestContext, IngestOutcome, NotificationDraft, PushEndpointDnsVerdict } from "./delivery.js";
 
 /**
  * Central notification engine (runs inside the existing worker process).
@@ -77,617 +82,18 @@ import { evaluateGoalsProducer, evaluateInsightProducer, evaluateOcProducer } fr
  */
 
 const MIN_EVALUATE_SECONDS = 120;
+/** AUD-21 (2.17.0): bounded per-user concurrency (scheduler pattern:
+ *  default 8, clamped 1..32; NOTIFICATIONS_USER_CONCURRENCY overrides,
+ *  then SCHEDULER_USER_CONCURRENCY). */
+const NOTIFICATIONS_USER_CONCURRENCY = resolveBoundedConcurrency(
+  process.env.NOTIFICATIONS_USER_CONCURRENCY ?? process.env.SCHEDULER_USER_CONCURRENCY
+);
 const TIMER_GRACE_SECONDS = 45;
-const MAX_EVENTS_PER_TICK = 20;
-/** Bounded retry backoff (minutes) for transient push failures. */
-export const RETRY_BACKOFF_MINUTES = [5, 25, 125];
 /** Bars snapshots older than this never drive energy notifications. */
 export const BARS_MAX_AGE_SECONDS = 15 * 60;
-/** Source events older than this are never notified, even if newly seen. */
-export const SOURCE_MAX_AGE_SECONDS = 6 * 3600;
 
-let webpushReady = false;
 let lastRunAt = 0;
-let encryption: EncryptionService | null = null;
 
-function pushReady(): boolean {
-  return process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY ? true : false;
-}
-
-/** VAPID subject fallback mirroring the API's env.ts rule: the public https
- *  origin when known. Apple's push service rejects reserved-TLD mailto:
- *  subjects with 403 BadJwtToken (1.0.3 production finding), so the inert
- *  mailto default is only for dev setups with no public origin. */
-function vapidSubject(): string {
-  const explicit = (process.env.VAPID_SUBJECT ?? "").trim();
-  if (explicit) return explicit;
-  const publicOrigin = (process.env.PUBLIC_BASE_URL ?? "").trim();
-  return /^https:\/\/\S+$/i.test(publicOrigin) ? publicOrigin : "mailto:alerts@tornscope.local";
-}
-
-function webpushClient(): typeof webpush {
-  if (!webpushReady) {
-    webpush.setVapidDetails(vapidSubject(), process.env.VAPID_PUBLIC_KEY ?? "", process.env.VAPID_PRIVATE_KEY ?? "");
-    webpushReady = true;
-  }
-  return webpush;
-}
-
-function decryptor(): EncryptionService {
-  if (!encryption) encryption = encryptionFromEnv();
-  return encryption;
-}
-
-/** A notification draft produced by ANY producer. Privacy-safe bodies only. */
-export interface NotificationDraft {
-  type: string;
-  /** Deterministic profile-level identity of the logical event. */
-  dedupeKey: string;
-  /** When the underlying fact happened (epoch sec) — never "now" for facts. */
-  occurredAt: number;
-  title: string;
-  body: string;
-  sensitiveBody?: string | null;
-  clickPath?: string;
-  provenance?: "exact" | "derived" | "estimated" | "inferred";
-  /** Explicit user action (test push): bypasses quiet hours deferral. */
-  explicit?: boolean;
-  /** 2.10.2 lifecycle: when the fact was DETECTED (epoch sec). */
-  detectedAtSec?: number;
-  /** 2.10.2 lifecycle: DESIRED delivery instant (epoch sec). */
-  scheduledAtSec?: number;
-  /**
-   * 2.10.2: HARD usefulness deadline (epoch sec) for time-critical facts.
-   * When set, the event is persisted with this `expiresAt` even when it was
-   * NOT deferred, and quiet-hours deferral / bounded retries can never deliver
-   * it afterwards. A travel heads-up is only honest before its actual landing;
-   * without this override the registry's 1h deferral window (and the wire
-   * TTL) would let a "Landing in 2 minutes" push arrive ~58 min AFTER landing.
-   * This value comes from the persisted deadline schedule, never from "now".
-   */
-  expiresAtSec?: number;
-  /** 2.10.2: provenance of the source system, machine-readable. */
-  eventSource?: string;
-}
-
-export interface IngestContext {
-  userId: string;
-  timezone: string;
-  toggles: Record<string, boolean>;
-  sensitiveDetails: boolean;
-  quiet: QuietHoursSettings;
-  enabledAtSec: number;
-  capabilities: Record<string, boolean> | null;
-  config: ResolvedTypeConfig;
-}
-
-export type IngestOutcome = "created" | "duplicate" | "dropped_disabled" | "dropped_capability" | "dropped_stale";
-
-/**
- * THE canonical ingest path. Everything a user ever receives (or silently
- * doesn't) flows through here, so reasons and dedupe behave identically for
- * every producer.
- */
-export async function ingest(userId: string, draft: NotificationDraft, ctx: IngestContext): Promise<IngestOutcome> {
-  const db = getPrismaClient();
-  const meta = notificationType(draft.type);
-  if (!meta) return "dropped_disabled";
-
-  // 1. User toggle (explicit choice — nothing recorded: the user decided).
-  if (!draft.explicit && ctx.toggles[meta.id] !== true) return "dropped_disabled";
-
-  // 2. Activation boundary: no notification for facts observed before push
-  //    was enabled (or long-stale source events).
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (draft.occurredAt < ctx.enabledAtSec - 60) return "dropped_stale";
-  if (!draft.explicit && nowSec - draft.occurredAt > SOURCE_MAX_AGE_SECONDS) return "dropped_stale";
-
-  // 3. Capability gate — recorded (rare, explainable), never silent.
-  if (!draft.explicit && meta.requires && ctx.capabilities?.[meta.requires as keyof typeof ctx.capabilities] === false) {
-    await db.notificationEvent.create({
-      data: {
-        userId, type: meta.id, dedupeKey: draft.dedupeKey, occurredAt: new Date(draft.occurredAt * 1000),
-        title: draft.title, body: draft.body, clickPath: draft.clickPath ?? meta.clickPath,
-        provenance: draft.provenance ?? meta.provenance, status: "suppressed", reason: "missing_capability",
-      },
-    }).catch(() => undefined);
-    return "dropped_capability";
-  }
-
-  // 3b. HONEST DEADLINE (2.10.2 regression fix, B3/F2): when a producer
-  //     supplies a hard usefulness deadline, an already-elapsed deadline is
-  //     NEVER turned into a late push. It is still recorded (status `expired`,
-  //     with a machine-readable reason) so the ledger stays explainable.
-  //     This also covers a worker restart / scheduler delay that evaluates a
-  //     persisted deadline after its window closed.
-  const hardDeadlineSec = draft.expiresAtSec;
-  const deadlineElapsed = hardDeadlineSec !== undefined && nowSec >= hardDeadlineSec;
-
-  // 4. Profile-level dedupe: one logical event, ever, regardless of devices,
-  //    ticks or restarts. The unique constraint is the source of truth.
-  //    `expiresAt` is persisted EVEN for a non-deferred event: the retry path
-  //    derives its usefulness window from this column, so a travel heads-up
-  //    whose first delivery failed can never be retried as a late lie.
-  let event;
-  try {
-    const detectedAt = new Date((draft.detectedAtSec ?? nowSec) * 1000);
-    event = await db.notificationEvent.create({
-      data: {
-        userId, type: meta.id, dedupeKey: draft.dedupeKey, occurredAt: new Date(draft.occurredAt * 1000),
-        title: draft.title, body: draft.explicit ? draft.body : (ctx.sensitiveDetails && draft.sensitiveBody ? draft.sensitiveBody : draft.body),
-        clickPath: draft.clickPath ?? meta.clickPath, provenance: draft.provenance ?? meta.provenance,
-        detectedAt,
-        evaluatedAt: new Date(nowSec * 1000),
-        scheduledAt: draft.scheduledAtSec !== undefined ? new Date(draft.scheduledAtSec * 1000) : null,
-        eventSource: draft.eventSource ?? null,
-        expiresAt: hardDeadlineSec !== undefined ? new Date(hardDeadlineSec * 1000) : null,
-        status: deadlineElapsed ? "expired" : "pending",
-        reason: deadlineElapsed ? "expired" : null,
-        expiresAtReason: deadlineElapsed ? "travel deadline elapsed before evaluation" : null,
-      },
-    });
-  } catch (err) {
-    // 2.13.3: ONLY the (userId, dedupeKey) unique violation is a duplicate.
-    // The previous catch-all masked real DB failures (outages, schema
-    // drift) as "duplicate", which callers then treated as "already
-    // announced" — silently swallowing facts. Non-P2002 errors propagate
-    // so the tick fails loudly and retries next tick.
-    if ((err as { code?: unknown }).code === "P2002") return "duplicate";
-    throw err;
-  }
-  if (deadlineElapsed) return "created";
-
-  // 5. Quiet hours: deliver / DEFER (with expiry) / suppress — never silently
-  //    drop. Explicit user actions (test) are never deferred.
-  //    Deferral expiry is the EARLIEST of the registry's bounded defer window
-  //    and the producer's hard usefulness deadline — quiet hours can never
-  //    extend a deadline warning past the instant it stops being true.
-  const nowLocal = localMinutesInZone(nowSec, ctx.timezone);
-  const quietEndSec = ctx.quiet.endMin !== null ? nextWallClockOccurrence(ctx.quiet.endMin, ctx.timezone, nowSec) : null;
-  const decision = decideQuietHours(meta, ctx.quiet, nowLocal, { quietEndSec, explicit: draft.explicit });
-  if (decision.action === "defer") {
-    const deferExpirySec = Math.min(
-      draft.occurredAt + meta.maxDeferralAgeSeconds,
-      hardDeadlineSec ?? Number.POSITIVE_INFINITY
-    );
-    await db.notificationEvent.update({
-      where: { id: event.id },
-      data: {
-        status: "deferred",
-        deliverAt: new Date(decision.deliverAtSec * 1000),
-        expiresAt: new Date(deferExpirySec * 1000),
-        expiresAtReason: hardDeadlineSec !== undefined ? "travel deadline usefulness window" : null,
-      },
-    });
-    return "created";
-  }
-  if (decision.action === "suppress") {
-    await db.notificationEvent.update({ where: { id: event.id }, data: { status: "suppressed", reason: decision.reason } });
-    return "created";
-  }
-
-  await deliverEvent(userId, event.id, { ...draft, title: event.title, body: event.body, clickPath: event.clickPath });
-  return "created";
-}
-
-/**
- * Deliver one logical event to every active subscription. Per-device ledger
- * rows record the real outcome; transient failures get bounded retries.
- */
-export async function deliverEvent(
-  userId: string,
-  eventId: string,
-  draft: NotificationDraft
-): Promise<{ sent: number; revoked: number; failed: number }> {
-  const db = getPrismaClient();
-  const subs = await db.pushSubscription.findMany({
-    where: { userId, revokedAt: null },
-    select: { id: true, endpoint: true, p256dh: true, auth: true },
-  });
-  return deliverToSubscriptions(userId, eventId, draft, subs);
-}
-
-/** Delivery fan-out shared by first delivery, deferral flush and retries. */
-async function deliverToSubscriptions(
-  userId: string,
-  eventId: string,
-  draft: NotificationDraft,
-  subs: Array<{ id: string; endpoint: string; p256dh: string; auth: string }>
-): Promise<{ sent: number; revoked: number; failed: number }> {
-  const db = getPrismaClient();
-  const meta = notificationType(draft.type);
-  const payload = JSON.stringify({
-    title: draft.title,
-    body: draft.body,
-    url: draft.clickPath ?? meta?.clickPath ?? "/today",
-    tag: `${draft.type}:${draft.dedupeKey}`,
-    icon: "/icons/tornscope-notifications-192.png",
-    badge: "/icons/tornscope-badge-monochrome.png",
-    // 2.13.3: hard usefulness deadline (epoch sec) when the producer set
-    // one — the service worker drops pushes that arrive past it instead
-    // of presenting a stale "Landing in 2 minutes" as fresh.
-    ...(draft.expiresAtSec !== undefined ? { expiresAt: draft.expiresAtSec } : {}),
-  });
-
-  const dispatchedAt = new Date();
-  let sent = 0;
-  let revoked = 0;
-  let failed = 0;
-  let providerAcceptedAt: Date | null = null;
-  for (const sub of subs) {
-    // Per-device dedupe: the unique constraint makes retries idempotent.
-    let deliveryId: string;
-    try {
-      const row = await db.notificationDelivery.create({
-        data: {
-          userId,
-          subscriptionId: sub.id,
-          eventKey: draft.dedupeKey,
-          notificationType: draft.type,
-          eventId,
-          status: "pending",
-          attempts: 0,
-        },
-        select: { id: true },
-      });
-      deliveryId = row.id;
-    } catch {
-      continue; // already delivered/attempted for this device
-    }
-    // 2.13.3: clamp the provider TTL to the fact's remaining usefulness
-    // window so a reconnecting device can never receive it as fresh
-    // after it stopped being true.
-    const outcome = await sendToSubscriptionRow(sub, payload, pushOptionsForExpiry(draft.type, draft.expiresAtSec, Math.floor(Date.now() / 1000)));
-    if (outcome === "sent") {
-      const acceptedAt = new Date();
-      providerAcceptedAt ??= acceptedAt;
-      await db.notificationDelivery.update({
-        where: { id: deliveryId },
-        data: { status: "sent", sentAt: acceptedAt, providerAcceptedAt: acceptedAt },
-      });
-      sent += 1;
-    } else if (outcome === "gone") {
-      await db.notificationDelivery.update({
-        where: { id: deliveryId },
-        data: { status: "invalid_subscription", reason: "invalid_subscription" },
-      });
-      await db.pushSubscription.update({ where: { id: sub.id }, data: { revokedAt: new Date() } }).catch(() => undefined);
-      revoked += 1;
-    } else {
-      await db.notificationDelivery.update({
-        where: { id: deliveryId },
-        data: { status: "failed", attempts: 1, nextAttemptAt: new Date(Date.now() + RETRY_BACKOFF_MINUTES[0]! * 60_000) },
-      });
-      failed += 1;
-    }
-  }
-
-  await db.notificationEvent.update({
-    where: { id: eventId },
-    data: {
-      status: sent > 0 ? "delivered" : subs.length === 0 ? "suppressed" : "failed",
-      reason: subs.length === 0 ? "device_disabled" : null,
-      dispatchedAt,
-      providerAcceptedAt,
-    },
-  }).catch(() => undefined);
-  return { sent, revoked, failed };
-}
-
-/**
- * AUD-54 (F-6): worker-side DNS-recheck before every push send — the analog
- * of the API's `push-ssrf.assertPublicEndpoint` (apps/api). Endpoints are
- * validated at subscribe time, but a stored hostname can be repointed
- * (DNS rebinding) between subscribe and send; resolving immediately before
- * the POST closes the trivial SSRF path. Residual TOCTOU (web-push resolves
- * again itself) is accepted — container egress rules are the complementary
- * control, exactly as documented API-side.
- *
- * Verdicts: "private" (a literal or resolved address is non-public → the
- * caller revokes, never sends) · "unresolvable" (parse/DNS failure →
- * transient error, subscription kept) · "public" (all addresses public).
- * Duplication note: the range table mirrors push-ssrf.ts until the shared
- * plumbing dedupe (AUD-41) consolidates it — keep behavior identical.
- */
-export type PushEndpointDnsVerdict = "public" | "private" | "unresolvable";
-
-const PUSH_PRIVATE_RANGES: Array<{ prefix: string; bits: number }> = [
-  { prefix: "127.0.0.0", bits: 8 },
-  { prefix: "10.0.0.0", bits: 8 },
-  { prefix: "172.16.0.0", bits: 12 },
-  { prefix: "192.168.0.0", bits: 16 },
-  { prefix: "169.254.0.0", bits: 16 },
-  { prefix: "0.0.0.0", bits: 8 },
-  { prefix: "100.64.0.0", bits: 10 },
-  { prefix: "fc00::", bits: 7 },
-  { prefix: "fe80::", bits: 10 },
-  { prefix: "::1", bits: 128 },
-];
-
-function pushIpToBigInt(ip: string): bigint {
-  if (ip.includes(":")) {
-    const parts = ip.split("::");
-    const head = parts[0] ? parts[0].split(":") : [];
-    const tail = parts[1] ? parts[1].split(":") : [];
-    const missing = 8 - head.length - tail.length;
-    const groups = [...head, ...Array(missing).fill("0"), ...tail];
-    let result = 0n;
-    for (const g of groups) result = (result << 16n) | BigInt(parseInt(g || "0", 16));
-    return result;
-  }
-  const octets = ip.split(".").map(Number);
-  return BigInt(octets[0] ?? 0) * 256n ** 3n + BigInt(octets[1] ?? 0) * 256n ** 2n + BigInt(octets[2] ?? 0) * 256n + BigInt(octets[3] ?? 0);
-}
-
-function isPrivatePushAddress(ip: string): boolean {
-  const version = isIP(ip);
-  if (version === 0) return true;
-  if (ip.toLowerCase().startsWith("::ffff:")) return isPrivatePushAddress(ip.slice(7));
-  const totalBits = version === 6 ? 128 : 32;
-  const addr = pushIpToBigInt(ip);
-  for (const range of PUSH_PRIVATE_RANGES) {
-    const rangeVersion = range.prefix.includes(":") ? 6 : 4;
-    if (rangeVersion !== version) continue;
-    const base = pushIpToBigInt(range.prefix);
-    const mask = ((1n << BigInt(range.bits)) - 1n) << BigInt(totalBits - range.bits);
-    if ((addr & mask) === (base & mask)) return true;
-  }
-  return false;
-}
-
-export async function pushEndpointDnsVerdict(endpoint: string): Promise<PushEndpointDnsVerdict> {
-  let hostname: string;
-  try {
-    // Node keeps the brackets on IPv6-literal hostnames ("[::1]") — strip
-    // them or isIP() misses the literal and DNS lookup takes over.
-    hostname = new URL(endpoint).hostname.replace(/^\[|\]$/g, "");
-  } catch {
-    return "unresolvable";
-  }
-  if (isIP(hostname) !== 0) {
-    return isPrivatePushAddress(hostname) ? "private" : "public";
-  }
-  let addresses: Array<{ address: string }>;
-  try {
-    addresses = await lookup(hostname, { all: true, verbatim: true });
-  } catch {
-    return "unresolvable";
-  }
-  if (addresses.length === 0) return "unresolvable";
-  return addresses.some((a) => isPrivatePushAddress(a.address)) ? "private" : "public";
-}
-
-async function sendToSubscriptionRow(
-  sub: { id: string; endpoint: string; p256dh: string; auth: string },
-  payload: string,
-  options: PushDeliveryOptions
-): Promise<"sent" | "gone" | "error"> {
-  // SSRF guard (defense in depth — endpoints are validated at subscribe
-  // time): a stored endpoint pointing at loopback/private space is never
-  // legitimate, so revoke it instead of POSTing into the network.
-  if (!checkPushEndpoint(sub.endpoint).allowed) return "gone";
-  // AUD-54 (F-6): DNS-recheck immediately before send. A hostname that now
-  // resolves private is revoked like a syntactically invalid endpoint; a
-  // transient DNS failure stays a retryable error and must NOT revoke a
-  // healthy subscription.
-  const dnsVerdict = await pushEndpointDnsVerdict(sub.endpoint);
-  if (dnsVerdict === "private") return "gone";
-  if (dnsVerdict === "unresolvable") return "error";
-  try {
-    const wp = webpushClient();
-    // 2.10.1: the registry-driven options are the ONLY place TTL / Urgency /
-    // Topic reach the push service. Without them web-push defaults to a
-    // 4-week TTL and "normal" urgency, which is what let a stale cooldown
-    // arrive hours (or days) after it stopped being useful.
-    await wp.sendNotification(
-      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-      payload,
-      { TTL: options.ttlSeconds, urgency: options.urgency, topic: options.topic }
-    );
-    return "sent";
-  } catch (err) {
-    const status = (err as { statusCode?: number }).statusCode;
-    // 401/403 are SERVER-CONFIG rejections (bad VAPID subject/keys — 1.0.3:
-    // Apple answered 403 BadJwtToken while the subscription was fine), so
-    // they must NOT revoke; they retry like transient failures. Only the
-    // provider saying the subscription no longer exists (404/410) revokes.
-    const outcome = classifyPushSendOutcome(status);
-    logger.warn(
-      {
-        subscriptionId: sub.id,
-        endpointHost: safeEndpointHost(sub.endpoint),
-        outcome,
-        statusCode: status ?? null,
-        providerReason: providerRejectionReason((err as { body?: unknown }).body),
-      },
-      "push delivery failed"
-    );
-    return outcome === "gone" ? "gone" : "error";
-  }
-}
-
-/** Host of a push endpoint for logging — never the full endpoint (it
- *  embeds the subscription token). Unparsable endpoints log as null. */
-function safeEndpointHost(endpoint: string): string | null {
-  try {
-    return new URL(endpoint).host;
-  } catch {
-    return null;
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Ticks: deferral flush + bounded retry                                       */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Effective expiry of a logical event (2.10.1).
- *
- * - Deferred events already carry `expiresAt` (= occurredAt + the registry's
- *   maxDeferralAgeSeconds), written by ingest().
- * - Events that were NEVER deferred have no `expiresAt`. Before 2.10.1 their
- *   retries could still be delivered hours later by the 5/25/125-minute
- *   backoff ladder. We derive a bounded fallback from the wire-level policy
- *   TTL so a retry is only attempted while the fact is still useful.
- *
- * WHY `>=` / `>` against `now`: an event expires the INSTANT its usefulness
- * window closes; using a strict `<` left a one-tick race where a just-expired
- * push still went out.
- */
-function effectiveExpiresAt(event: { expiresAt: Date | null; occurredAt: Date; type: string }): Date {
-  if (event.expiresAt !== null) return event.expiresAt;
-  const ttlSec = pushDeliveryOptions(event.type).ttlSeconds;
-  return new Date(event.occurredAt.getTime() + ttlSec * 1000);
-}
-
-/**
- * Retire an event whose usefulness has expired. The ledger is updated HONESTLY
- * (status `expired`, reason `expired`) and its still-failed device rows are
- * closed too, so nothing silently disappears and no later retry can resurrect
- * it. Never deletes rows — the delivery history stays explainable.
- */
-async function expireEvent(db: ReturnType<typeof getPrismaClient>, eventId: string): Promise<void> {
-  await db.notificationEvent.update({
-    where: { id: eventId },
-    data: { status: "expired", reason: "expired", expiresAtReason: "event usefulness window elapsed" },
-  }).catch(() => undefined);
-  await db.notificationDelivery.updateMany({
-    // `expired` is an EVENT-level status (NOTIFICATION_EVENT_STATUSES);
-    // device rows use the documented DELIVERY_STATUSES vocabulary, so they
-    // become `suppressed` with the machine reason `expired`. No silent drop:
-    // the reason is visible in Settings → Recent deliveries.
-    where: { eventId, status: { in: ["pending", "failed"] } },
-    data: { status: "suppressed", reason: "expired", nextAttemptAt: null },
-  }).catch(() => undefined);
-}
-
-/** Deliver due deferred events; expire stale ones instead of sending them. */
-export async function flushDeferredForUser(userId: string, ctx: IngestContext): Promise<void> {
-  const db = getPrismaClient();
-  const now = new Date();
-  const due = await db.notificationEvent.findMany({
-    where: { userId, status: "deferred", deliverAt: { lte: now } },
-    orderBy: { occurredAt: "asc" },
-    take: MAX_EVENTS_PER_TICK,
-  });
-  for (const event of due) {
-    // 2.10.1: same expiry gate as the retry path — one rule, no drift.
-    if (now > effectiveExpiresAt(event)) {
-      await expireEvent(db, event.id);
-      continue;
-    }
-    await deliverEvent(userId, event.id, {
-      type: event.type,
-      dedupeKey: event.dedupeKey,
-      occurredAt: Math.floor(event.occurredAt.getTime() / 1000),
-      title: event.title,
-      body: event.body,
-      clickPath: event.clickPath,
-      // 2.13.3: carry the persisted hard deadline so TTL/retention bounds
-      // still apply on the deferred-flush path.
-      expiresAtSec: event.expiresAt !== null ? Math.floor(event.expiresAt.getTime() / 1000) : undefined,
-    });
-  }
-  void ctx;
-}
-
-/** Bounded retries for events whose every device attempt failed. */
-export async function retryFailedForUser(userId: string): Promise<void> {
-  const db = getPrismaClient();
-  const now = new Date();
-  const events = await db.notificationEvent.findMany({
-    where: { userId, status: "failed" },
-    orderBy: { occurredAt: "asc" },
-    take: MAX_EVENTS_PER_TICK,
-  });
-  for (const event of events) {
-    // 2.10.1 (P3): an overdue retry is WORSE than no delivery for a
-    // time-bound trigger ("cooldown was ready 2h ago" is spam). Retire it in
-    // the ledger instead of delivering it or leaving it pending forever.
-    if (now > effectiveExpiresAt(event)) {
-      await expireEvent(db, event.id);
-      continue;
-    }
-    const pending = await db.notificationDelivery.findMany({
-      where: { eventId: event.id, status: "failed", nextAttemptAt: { lte: now }, attempts: { lt: RETRY_BACKOFF_MINUTES.length } },
-      include: { subscription: true },
-    });
-    let anySent = false;
-    let firstAcceptedAt: Date | null = null;
-    const retryDispatchedAt = new Date();
-    for (const delivery of pending) {
-      if (delivery.subscription.revokedAt !== null) {
-        await db.notificationDelivery.update({ where: { id: delivery.id }, data: { status: "invalid_subscription", reason: "device_disabled" } });
-        continue;
-      }
-      const payload = JSON.stringify({
-        title: event.title, body: event.body, url: event.clickPath,
-        tag: `${event.type}:${event.dedupeKey}`,
-        icon: "/icons/tornscope-notifications-192.png",
-        badge: "/icons/tornscope-badge-monochrome.png",
-        expiresAt: Math.floor(effectiveExpiresAt(event).getTime() / 1000),
-      });
-      const options = pushOptionsForExpiry(event.type, Math.floor(effectiveExpiresAt(event).getTime() / 1000), Math.floor(Date.now() / 1000));
-      const outcome = await sendToSubscriptionRow(delivery.subscription, payload, options);
-      if (outcome === "sent") {
-        const acceptedAt = new Date();
-        firstAcceptedAt ??= acceptedAt;
-        // F8 fix (2.10.2): a retry-only success must record provider acceptance
-        // on BOTH the device row and the event, exactly like a first-attempt
-        // success in deliverToSubscriptions(). Otherwise "every event records
-        // provider acceptance" was false for retried deliveries.
-        await db.notificationDelivery.update({
-          where: { id: delivery.id },
-          data: { status: "sent", sentAt: acceptedAt, providerAcceptedAt: acceptedAt, attempts: { increment: 1 }, nextAttemptAt: null },
-        });
-        anySent = true;
-      } else if (outcome === "gone") {
-        await db.notificationDelivery.update({ where: { id: delivery.id }, data: { status: "invalid_subscription", reason: "invalid_subscription" } });
-        await db.pushSubscription.update({ where: { id: delivery.subscriptionId }, data: { revokedAt: new Date() } }).catch(() => undefined);
-      } else {
-        const attempts = delivery.attempts + 1;
-        const next = RETRY_BACKOFF_MINUTES[attempts];
-        // Never schedule a retry past the event's usefulness window: the next
-        // tick would otherwise expire it (or, worse, deliver it borderline).
-        const nextAt = next ? new Date(Date.now() + next * 60_000) : null;
-        const capped = nextAt !== null && nextAt > effectiveExpiresAt(event);
-        await db.notificationDelivery.update({
-          where: { id: delivery.id },
-          data: {
-            attempts,
-            nextAttemptAt: capped ? null : nextAt,
-            lastError: capped ? "expired" : "transient",
-            ...(capped ? { status: "suppressed", reason: "expired" } : {}),
-          },
-        });
-      }
-    }
-    if (anySent) {
-      await db.notificationEvent.update({
-        where: { id: event.id },
-        data: {
-          status: "delivered",
-          reason: null,
-          dispatchedAt: retryDispatchedAt,
-          providerAcceptedAt: firstAcceptedAt,
-        },
-      }).catch(() => undefined);
-    }
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Per-user evaluation                                                         */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Activation boundary for timeline attention: the instant push was enabled,
- * minus 60s of clock slack. `enabledAt` comes from Prisma, whose DateTime is
- * already epoch MILLISECONDS — multiplying again yields Dates in far-future
- * millennia that the query engine rejects outright (regression 1.0.1: the
- * crashed findMany left the timeline cursor frozen and the evaluation
- * retry-looping every tick for affected users).
- */
 export function timelineActivationBoundary(enabledAt: Date): Date {
   return new Date(enabledAt.getTime() - 60_000);
 }
@@ -706,15 +112,26 @@ export async function fetchLiveTimers(userId: string, tornBaseUrl: string, minIn
     return null;
   }
   const selections = "bars,cooldowns,education,travel,money,basic";
-  // AUD-41: via the shared torn-api client (same endpoint + raw shape). The
-  // client throws on Torn error envelopes/network failure; the historic
-  // contract of this boundary is null = "no live state", preserved by the
-  // catch. NOTE (documented gap): with no access to the worker context's
-  // SHARED rate limiter here, pacing is per-call — true cross-call pacing
-  // needs the context limiter plumbed through (WS3-owned wiring).
+  // AUD-41: via the torn-api client (same endpoint + raw shape), now paced
+  // by the worker context's PROCESS-WIDE limiter — the same instance every
+  // sync client shares — instead of a fresh per-call limiter that paced
+  // nothing (one request per client). The client's own limiter remains the
+  // fallback only if the context cannot be built; the decrypt above has
+  // already failed closed to null in that case, so this is belt-and-braces.
+  // The shared limiter's interval is env.tornMinRequestIntervalMs, the same
+  // value both callers pass as minIntervalMs. The client throws on Torn
+  // error envelopes/network failure; the historic contract of this boundary
+  // is null = "no live state", preserved by the catch on getRaw below.
+  let sharedLimiter: RateLimiter | undefined;
+  try {
+    sharedLimiter = getWorkerContext().rateLimiter;
+  } catch {
+    sharedLimiter = undefined;
+  }
   const torn = new TornApiClient(apiKey, {
     baseUrl: tornBaseUrl,
     minRequestIntervalMs: minIntervalMs,
+    rateLimiter: sharedLimiter,
     logger: {
       debug: (obj, msg) => logger.debug(obj, msg),
       warn: (obj, msg) => logger.warn(obj, msg),
@@ -1424,15 +841,27 @@ export async function evaluateNotifications(): Promise<void> {
       select: { userId: true },
       distinct: ["userId"],
     });
-    for (const { userId } of users) {
-      const user = await db.user.findUnique({ where: { id: userId }, select: { isDemo: true, timezone: true } });
-      if (!user || user.isDemo) continue;
-      counters.users += 1;
-      await evaluateUser(userId, user.timezone).catch((err: Error) => {
+    // AUD-21 (2.17.0): ONE bulk user fetch (was a sequential per-user
+    // findUnique) + bounded-concurrency per-user processing. Missing
+    // users and demo profiles are skipped exactly as before; the
+    // per-user catch (failed counter + warn) is unchanged.
+    const userIds = users.map((u) => u.userId);
+    const userRows =
+      userIds.length === 0
+        ? []
+        : await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, isDemo: true, timezone: true } });
+    const userById = new Map(userRows.map((u) => [u.id, u]));
+    const eligible = users.flatMap(({ userId }) => {
+      const user = userById.get(userId);
+      return user && !user.isDemo ? [{ userId, timezone: user.timezone }] : [];
+    });
+    counters.users = eligible.length;
+    await mapWithConcurrency(eligible, NOTIFICATIONS_USER_CONCURRENCY, async ({ userId, timezone }) => {
+      await evaluateUser(userId, timezone).catch((err: Error) => {
         counters.failed += 1;
         logger.warn({ userId, err: err.message }, "notification evaluation failed");
       });
-    }
+    });
     logger.info({ users: counters.users, failed: counters.failed, urgent: counters.urgent }, "notification tick complete");
   } catch (err) {
     logger.warn({ err: (err as Error).message }, "notification evaluation tick failed");

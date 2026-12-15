@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createLoadGuard } from "$lib/loadGuard";
+  import { formatPercentFixed, formatPercentFixed2 } from "$lib/format-percent";
   import { goto } from "$app/navigation";
   import type { ProgressionResponse } from "@tornscope/shared";
   import {
@@ -148,7 +149,7 @@
         tone: p.summary.totalDelta.value >= 0 ? "positive" : "negative",
         sub:
           p.battlestats.changePct !== null
-            ? `${p.battlestats.changePct >= 0 ? "+" : ""}${p.battlestats.changePct.toFixed(2)}%${allGym ? " · all gym-attributed" : ""}`
+            ? `${p.battlestats.changePct >= 0 ? "+" : ""}${formatPercentFixed2(p.battlestats.changePct)}%${allGym ? " · all gym-attributed" : ""}`
             : p.battlestats.baselineKind === "tracked_since"
               ? "since tracking began"
               : allGym
@@ -692,7 +693,7 @@
             {#if ti.timeOfDay?.best}
               <p class="mt-3 rounded-tile border border-border bg-surface-2 px-4 py-2.5 text-xs leading-relaxed text-fg-muted">
                 Sessions between <span class="font-medium text-fg">{ti.timeOfDay.best.label}</span> showed
-                <span class="tnum font-medium text-fg">+{ti.timeOfDay.best.upliftPct.toFixed(0)}%</span> observed gain/E versus your 30-day median
+                <span class="tnum font-medium text-fg">+{formatPercentFixed(ti.timeOfDay.best.upliftPct, 0)}%</span> observed gain/E versus your 30-day median
                 (over {ti.timeOfDay.best.sessions} sessions). Observational only — it does not imply the time of day caused the difference.
               </p>
             {/if}

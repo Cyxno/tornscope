@@ -13,7 +13,7 @@ import {
   dayKindFor,
   type DemoDayKind,
 } from "./constants.js";
-import { rngFor, utcDayNumber, type DemoRng } from "./random.js";
+import { rngFor, utcDayNumber } from "./random.js";
 
 /**
  * The ONE synthetic demo history generator (V1.0 demo freshness).
@@ -619,7 +619,6 @@ export async function generateDemoHistory(db: ReturnType<typeof getPrismaClient>
   let { refills: cumRefills, candy: cumCandy, awards: cumAwards } = state.cum;
   const statRng = rngFor("stats", from, to);
   for (let t = statsStart; t < to; t += HOUR) {
-    const day = utcDayNumber(t);
     for (const burst of bursts) {
       // First hourly snapshot at/after the burst end — same bracket rule as
       // the seed, so session attribution sees a clean [before, after].
