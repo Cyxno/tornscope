@@ -141,13 +141,17 @@ and using the bundled `.env`/compose copies.
 - **Retention:** defaults above (newest 14 AND older than 30 days;
   only this script's own `pre-YYYYMMDD-HHMMSS` dirs). Historical
   hand-made `pre-<version>-…` backups are never deleted by the script.
-- **Schedule (Unraid host):** a `user.scripts` entry
-  (`TornScope backup` under
-  `/boot/config/plugins/user.scripts/scripts/`) runs the same command
-  weekly (Mondays 04:00) via the plugin's cron. The wrapper was tested
-  end-to-end (real backup + verify) before scheduling; if the plugin
-  or cron layer is ever removed, the manual pre-deploy backup remains
-  the hard gate.
+- **Schedule (Unraid host):** the wrapper
+  `/boot/config/custom/tornscope-backup.sh` (same command as above,
+  output to `backups/backup-cron.log`) runs weekly (Mondays 04:00) via
+  a root crontab line installed idempotently by the user.scripts entry
+  `TornScope backup cron install` (`/boot/config/plugins/user.scripts/
+  scripts/TornScope backup cron install/script`); set that entry to
+  run at array start in the plugin GUI so the crontab line is
+  re-installed after reboots that reset it. The wrapper was tested
+  end-to-end (real backup + verify, `rc=0` in the log) before
+  scheduling; if cron is ever removed, the manual pre-deploy backup
+  remains the hard gate.
 - **Restore:** `--verify` first, then the Restore flow below using the
   bundled `.env`/compose copies from that backup directory (the
   `.env` copy carries the encryption key needed to decrypt stored Torn

@@ -1,0 +1,146 @@
+{
+  "title": "TornScope 2.17.0 — Release Execution Report",
+  "generatedAt": "2026-12-15T20:55:00Z",
+  "repository": "Cyxno/tornscope",
+  "finalStatus": "PARTIAL — RELEASE COMPLETED WITH NON-CRITICAL FINDINGS",
+  "releaseCommit": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+  "tags": ["v2.17.0", "companion-v2.17.0"],
+  "pullRequest": { "number": 35, "url": "https://github.com/Cyxno/tornscope/pull/35", "mergeCommit": "f03b23811a9d968cd04b9dc333943b26b8e88646", "ciRun": "49607340937", "ciResult": "PASS (verify/audit/docker)" },
+  "production": {
+    "before": { "version": "2.16.0", "gitSha": "9eee32b3e798ada3591775a88c01315d674f214a", "appliedMigrations": 41 },
+    "after": { "version": "2.17.0", "gitSha": "f03b23811a9d968cd04b9dc333943b26b8e88646", "appliedMigrations": 42, "latestMigration": "20261215130000_syncrun_partial_status" },
+    "deployedAt": "2026-12-15T20:21:55Z",
+    "observationWindow": "2026-12-15T20:22:49Z..2026-12-15T20:52:15Z",
+    "images": [
+      { "name": "tornscope-api", "indexDigest": "sha256:3ac658b98e5e895569ead7de3233940e106a72123da7407821da1095aea4c798", "origin": "host-native build from exact tag commit f03b238 (CI publish job failed twice on QEMU SIGILL hang; identical Dockerfile, build-arg and labels; verified via labels, rehearsal and production boot)" },
+      { "name": "tornscope-worker", "indexDigest": "sha256:7557f3afc29da4bef35257df58e412e6dcd3134bf2dca5c173b7b8dbffa22b9c", "origin": "CI publish-images run 49609189199" },
+      { "name": "tornscope-web", "indexDigest": "sha256:32dec9af9d19a9a49189890a5139a78e5931048e8114d948f0824d195872fe1f", "origin": "CI publish-images run 49609189199" }
+    ],
+    "rollbackDigests2160": [
+      "ghcr.io/cyxno/tornscope-api@sha256:a85966a27f7741753a428cf1b9c89a4ac9a92e5dfb55b4720f069f818334b4f3",
+      "ghcr.io/cyxno/tornscope-worker@sha256:d54319c74e30411dcc079565f2ab808b82532085c8bc936db6b422558f04ef70",
+      "ghcr.io/cyxno/tornscope-web@sha256:95704f956e4b22d03c5340aa563aa32ba73448ff21d9a4cff0858c9b79976be1"
+    ],
+    "composeBackups": ["docker-compose.yml.bak-pre-2.17.0-20261215-212114", ".env.bak-pre-2.17.0-20261215-212114"]
+  },
+  "gates": [
+    { "id": "C1", "status": "PASS", "evidence": "GHCR digest-pinning path decided and recorded in docs/HOSTED-DEPLOYMENT.md (PR #35); production compose fully digest-pinned; no host checkout involved." },
+    { "id": "C2", "status": "PASS", "evidence": "PR #35: 9 manifests 2.17.0, .env.example/README/docs claims, changelog entry, docs/RELEASE-NOTES-2.17.0.md; version-check exit 0; tags created only after CI green + backup verified." },
+    { "id": "C3", "status": "PASS", "evidence": "Fresh backup pre-20261215-184844 (23,866,765 bytes, dump_sha256 f6e1e0e1cf3a1712216f9a41cd98c508015874e35f69918139c7548c260f4271): script self-verify PASS, standalone --verify exit 0, independent sha256sum -c + gzip -t OK, dir 700/.env 600/meta 600. Meta stored off-host at /home/node/backup-2.17.0-predeploy-backup.meta and in this report. Completed before any production mutation." },
+    { "id": "C4", "status": "PASS", "evidence": "Isolated scratch rehearsal: C3 dump restored in ~7-14s; pre-state exactly production-at-dump (41 migrations, 614 users, 233,369 SyncRun); migration 42 via published image + pinned prisma@6.19.3 in 14s; post-state 42 finished, constraint includes 'partial' + validated=true, row counts unchanged; scratch api+worker booted (/ready all ok, /health 2.17.0@f03b238, real sync jobs completed); scratch destroyed afterwards." },
+    { "id": "C5", "status": "PASS", "evidence": "All three index digests verified live on the production host via the helper-selected GHCR config (manifest inspect + pull + labels version=2.17.0 revision=f03b238); production compose pins exactly those digests; floating tags latest/2.17/2 promoted to the same digests. Deviation: api image built host-natively after two CI QEMU-SIGILL hangs (identical source/Dockerfile/build-arg/labels) - see failures." },
+    { "id": "C6", "status": "PASS", "evidence": "Low-traffic stop of api/worker/web, migrate one-shot via docker compose run --rm migrate (7.6s): 42 finished, latest=20261215130000_syncrun_partial_status, SyncRun_status_valid includes 'partial' validated=true, users 617->617, SyncRun 233,657->233,657. No manual SQL used for the migration." },
+    { "id": "C7", "status": "PASS", "evidence": "compose up -d on pinned digests: /api/health 2.17.0@f03b238 within ~10s, /ready database/redis/worker ok, x-tornscope-build == release SHA, postgres/redis containers untouched (same start times since Dec 13/14)." },
+    { "id": "C8", "status": "PASS", "evidence": "Smoke: web / -> 302 /today (baseline), /today 200; unauth /api/me + /api/dashboard -> 425, no 5xx anywhere; worker heartbeat fresh, jobs completing; Redis PONG; restarts 0, OOM false. Observation 20:22:49Z-20:52:15Z (deploy 20:21:55Z): 7 checks all green, worker job_completed 3->57, error lines 0, api 5xx 0, SyncRun 233,657->233,714, failed stable 181, partial 0 (none occurred naturally), memory stable. Limitations: authenticated login smoke not performed (no operator credentials used), no natural partial observed (F-03 proven in CI + rehearsal)." },
+    { "id": "C9", "status": "PASS", "evidence": "backup-prod.sh + lib installed on host; wrapper /boot/config/custom/tornscope-backup.sh; user.scripts installer entry; crontab '0 4 * * 1' installed; live wrapper test run created backup pre-20261215-212242 with rc=0 logged to backup-cron.log; procedure documented in docs/BACKUP.md (moment, verification gate, off-host digest, retention, failure visibility, restore). Reboot persistence needs the array-start GUI toggle on the installer entry (documented)." },
+    { "id": "C10", "status": "PASS", "evidence": "Workflow fix landed (6f55ed0, shared-only build, clean-room proven). Bundle built at exact tag commit: 1,109,460 bytes, sha256 0d36e6218aa50fb6a9cdf08b710ad3a1cd2a0faf907939c7707d177f6fdfea89, @version 2.17.0, bundle-check PASS. Dispatch run 49609356555 SUCCESS incl. re-download byte-identity gate; asset independently downloaded and hash-verified; release https://github.com/Cyxno/tornscope/releases/tag/companion-v2.17.0 non-draft." }
+  ],
+  "failuresAndFixes": [
+    {
+      "id": "F1",
+      "failure": "CI publish-images api job hung 90 min then cancelled (twice, incl. single-job rerun).",
+      "rootCause": "Log evidence: amd64 stages completed by 18:00:24Z; [linux/arm64 deps] pnpm install crashed with 'qemu: uncaught target signal 4 (Illegal instruction)' and BuildKit waited on the dead exec until job timeout. Healthy 2.16.0 api job took 8.5 min.",
+      "fix": "Cancelled the hung rerun; built the api image host-natively (Unraid host, binfmt_misc mounted manually, qemu-aarch64 registered) from the exact tag commit with workflow-identical labels/build-arg, pushed multi-arch index 3ac658b9...; promoted floating tags per workflow semantics. Follow-up recommended: harden publish workflow (split platform jobs / step timeouts).",
+      "verification": "imagetools inspect (OCI index, amd64+arm64 children), pull, labels version=2.17.0 revision=f03b238, GIT_SHA env; rehearsal boot; production boot."
+    },
+    {
+      "id": "F2",
+      "failure": "publish-companion-release workflow failed on a clean tree (esbuild could not resolve @tornscope/shared).",
+      "rootCause": "Workflow never built @tornscope/shared; clean checkouts have no dist output. First fix attempt (all packages) also fails because @tornscope/database build needs db:generate, which the workflow lacks.",
+      "fix": "Commit 9c96518 (all packages) corrected by 6f55ed0 on main: build only @tornscope/shared before the companion build. Clean-room proven (install -> shared -> companion -> bundle-check, deterministic hash).",
+      "verification": "Dispatch run 49609356555 SUCCESS; downloaded asset hash matches expected_sha256 exactly."
+    },
+    {
+      "id": "F3",
+      "failure": "Rehearsal migrate step failed: unpinned 'npx prisma' fetched Prisma 8 RC (migrate deploy removed).",
+      "rootCause": "Latent production bug: compose migrate entrypoint 'npx prisma migrate deploy' silently fetches the latest registry Prisma; the Dec 14 production migration only worked because the then-latest CLI still had the command. Lockfile CLI is prisma@6.19.3, present in the image pnpm store but with no .bin on the npx path from /app/packages/database.",
+      "fix": "Pinned everywhere: rehearsal, production compose, and repo docker-compose.yml now use 'npx --yes prisma@6.19.3 migrate deploy'.",
+      "verification": "Rehearsal migration applied in 14s; production migration applied in 7.6s; both verified in DB."
+    },
+    {
+      "id": "F4",
+      "failure": "Worker GHCR :2.17.0 tag briefly mutated to a single-arch manifest by a push-auth probe (docker push of a pulled multi-arch image).",
+      "rootCause": "Operator probe error during recovery; docker push re-serialized the local single-platform image over the index tag.",
+      "fix": "Immediately restored with imagetools create -t worker:2.17.0 worker@sha256:7557f3af... and verified index digest + sha-tag + web tag untouched.",
+      "verification": "imagetools inspect shows OCI index 7557f3af for both worker tags; web index 32dec9af unchanged. No deployment impact (nothing deployed yet at probe time; pins re-verified before rollout)."
+    },
+    {
+      "id": "F5",
+      "failure": "Rehearsal script defects (port check '000000', SQL quoting, missing working_dir).",
+      "rootCause": "Authoring errors in the one-off rehearsal script; caught by the rehearsal itself before any production change.",
+      "fix": "Fixed port check and quoting; mirrored compose migrate invocation (working_dir + ?schema=public + pinned CLI).",
+      "verification": "Full rehearsal PASS on rerun (see gates C4)."
+    }
+  ],
+  "backupEvidence": {
+    "preDeploy": {
+      "dir": "/mnt/cache/appdata/tornscope/backups/pre-20261215-184844",
+      "dump": "tornscope-20261215-184844.sql.gz",
+      "bytes": 23866765,
+      "dumpSha256": "f6e1e0e1cf3a1712216f9a41cd98c508015874e35f69918139c7548c260f4271",
+      "permissions": "dir 700, .env 600, backup.meta 600",
+      "verification": "script self-verify PASS; standalone --verify exit 0; independent sha256sum -c OK; gzip -t OK; meta sha == computed sha",
+      "offHostCopy": "/home/node/backup-2.17.0-predeploy-backup.meta"
+    },
+    "scheduledTestRun": { "dir": "/mnt/cache/appdata/tornscope/backups/pre-20261215-212242", "wrapper": "/boot/config/custom/tornscope-backup.sh", "cron": "0 4 * * 1 (Mondays 04:00)", "log": "/mnt/cache/appdata/tornscope/backups/backup-cron.log", "result": "rc=0, self-verified" },
+    "kopia": "Daily full-appdata snapshots with errors:0 re-confirmed from prior audit (server log 14+15 Dec); repository is local on the same host (/mnt/user/back-ups/Kopia/homeserver) - offsite NOT proven (finding)."
+  },
+  "migrationEvidence": {
+    "migration": "20261215130000_syncrun_partial_status (#42)",
+    "preState": { "appliedMigrations": 41, "latest": "20261215120000_db_check_constraints", "users": 617, "syncRun": 233657 },
+    "rehearsal": { "restoreSec": "~7-14", "migrateSec": 14, "preCounts": { "users": 614, "syncRun": 233369 }, "postCounts": { "users": 614, "syncRun": 233369 }, "constraint": "CHECK includes 'partial', validated=true", "boot": "scratch api /ready all ok, /health 2.17.0@f03b238, worker processed real sync jobs" },
+    "production": { "migrateSec": 7.6, "postCounts": { "users": 617, "syncRun": 233657 }, "constraint": "CHECK ((status = ANY (ARRAY['success','failed','skipped','recovered','partial']))) validated=true", "appliedMigrations": 42 }
+  },
+  "productionValidation": {
+    "health": "{\"status\":\"ok\",\"version\":\"2.17.0\",\"gitSha\":\"f03b23811a9d968cd04b9dc333943b26b8e88646\"}",
+    "ready": "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}",
+    "buildHeader": "x-tornscope-build: f03b23811a9d968cd04b9dc333943b26b8e88646 (api; web responses carry no such header - baseline behaviour, identity via image labels)",
+    "containers": [
+      { "name": "tornscope-api-1", "restartCount": 0, "oomKilled": false, "health": "healthy", "startedAt": "2026-12-15T20:21:55.646403692Z" },
+      { "name": "tornscope-worker-1", "restartCount": 0, "oomKilled": false, "health": "healthy", "startedAt": "2026-12-15T20:21:55.647224964Z" },
+      { "name": "tornscope-web-1", "restartCount": 0, "oomKilled": false, "health": "healthy", "startedAt": "2026-12-15T20:21:55.730285027Z" },
+      { "name": "tornscope-redis-1", "restartCount": 0, "health": "healthy", "note": "untouched since 2026-12-14T22:46:39Z" },
+      { "name": "tornscope-postgres-1", "restartCount": 0, "health": "healthy", "note": "untouched since 2026-12-13T13:52:32Z" }
+    ],
+    "observation": {
+      "window": "2026-12-15T20:22:49Z..2026-12-15T20:52:15Z",
+      "checks": 7,
+      "workerCompleted": "3 -> 57",
+      "workerErrorLines": 0,
+      "api5xx": 0,
+      "syncRun": "233,657 -> 233,714",
+      "partialRows": 0,
+      "failedRows": "181 (unchanged)",
+      "users": "617 -> 618",
+      "failedJobsSnapshot": "count 24 legacy, unchanged (no new final failures)"
+    },
+    "smoke": {
+      "webRoot": "302 -> /today (baseline), /today 200",
+      "authUnauthenticated": "/api/me 425, /api/dashboard 425, /api/health 200 (public by design)",
+      "authenticatedLogin": "NOT TESTED (no operator credentials used/created in this run)"
+    }
+  },
+  "companion": {
+    "tag": "companion-v2.17.0",
+    "releaseUrl": "https://github.com/Cyxno/tornscope/releases/tag/companion-v2.17.0",
+    "asset": "tornscope-companion.user.js",
+    "bytes": 1109460,
+    "sha256": "0d36e6218aa50fb6a9cdf08b710ad3a1cd2a0faf907939c7707d177f6fdfea89",
+    "dispatchRun": "49609356555",
+    "verified": "independently downloaded; hash identical; @version 2.17.0; non-draft, non-prerelease"
+  },
+  "findings": [
+    "Api image provenance: host-built after two CI QEMU-SIGILL hangs (identical source/Dockerfile/args/labels, verified live). Recommend hardening publish-images (split platform jobs or step timeouts with visible progress) before the next release.",
+    "Authenticated login smoke not performed (unauthenticated behaviour verified); operator UI smoke (dashboard/market/portfolio/journal) remains a manual follow-up.",
+    "No natural 'partial' SyncRun occurred during the 30-min observation (status distribution unchanged: failed steady at 181); F-03 behaviour proven in CI tests + rehearsal classification instead.",
+    "Offsite backup copy not proven: Kopia repository is on the same host; off-host evidence is the meta/SHA-256 recorded here and in /home/node/backup-2.17.0-predeploy-backup.meta. Organizing an offsite dump copy is an operator decision.",
+    "Web responses carry no x-tornscope-build header (baseline); release identity for web is proven by image labels (revision=f03b238) and the api header.",
+    "C9 reboot persistence: crontab line installed live; set the 'TornScope backup cron install' user.scripts entry to run at array start in the plugin GUI (documented in BACKUP.md).",
+    "Dependabot major PRs #15-#30 remain intentionally out of scope."
+  ],
+  "deliverables": [
+    "docs/releases/2.17.0-RELEASE-EXECUTION-REPORT.md",
+    "docs/releases/2.17.0-RELEASE-EXECUTION.json",
+    "Copies in /home/node/"
+  ]
+}
