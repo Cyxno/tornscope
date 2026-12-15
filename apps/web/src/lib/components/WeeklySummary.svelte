@@ -9,6 +9,7 @@
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { confidenceTitle } from "$lib/confidence";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
   import WalletEquation from "./WalletEquation.svelte";
   import DeltaChip from "./DeltaChip.svelte";
@@ -80,7 +81,7 @@
       <p class="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-fg-faint">
         <span>
           {summary.netWorth.start !== null ? formatMoneyCompact(summary.netWorth.start) : "—"} → {summary.netWorth.end !== null ? formatMoneyCompact(summary.netWorth.end) : "—"}
-          {#if summary.netWorth.changePct !== null}({summary.netWorth.changePct >= 0 ? "+" : ""}{summary.netWorth.changePct.toFixed(2)}%){/if}
+          {#if summary.netWorth.changePct !== null}({summary.netWorth.changePct >= 0 ? "+" : ""}{formatPercentFixed2(summary.netWorth.changePct)}%){/if}
         </span>
         <DeltaChip comparison={summary.compare?.networth.change} format="money" {baselineLabel} />
       </p>

@@ -4,6 +4,7 @@
   import type { DashboardResponse, TodayResponse, DailySummaryResponse, CommandCenterResponse, GoalsResponse } from "@tornscope/shared";
   import { formatMoneyCompact, formatNumberCompact, formatSignedNumberCompact, formatKpiValue, periodLabel, formatSignedMoneyCompact } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import ThenNowFigure from "$lib/components/editorial/ThenNowFigure.svelte";
   import Bulletin from "$lib/components/editorial/Bulletin.svelte";
   import GoalsMini from "$lib/components/GoalsMini.svelte";
@@ -402,7 +403,7 @@
           {:else if snap.networthCoverage === "none"}
             <span class="text-fg-muted">Insufficient history</span> <span class="text-[15px] not-italic text-fg-faint">— change needs two snapshots in range</span>
           {:else}
-            {snap.networthChange.value === null ? "—" : formatSignedMoneyCompact(snap.networthChange.value)}{#if snap.networthChangePct !== null}<span class="text-fg-muted">&nbsp;({snap.networthChangePct >= 0 ? "+" : ""}{snap.networthChangePct.toFixed(2)}%)</span>{/if}
+            {snap.networthChange.value === null ? "—" : formatSignedMoneyCompact(snap.networthChange.value)}{#if snap.networthChangePct !== null}<span class="text-fg-muted">&nbsp;({snap.networthChangePct >= 0 ? "+" : ""}{formatPercentFixed2(snap.networthChangePct)}%)</span>{/if}
             <span class="text-[15px] not-italic text-fg-faint">since {snap.financial.netWorthMeasuredFrom !== null ? td.displayDate(snap.financial.netWorthMeasuredFrom) : "—"}</span>
           {/if}
         </p>
@@ -461,7 +462,7 @@
               <p class="mt-4 text-[13px] text-fg-muted">
                 Net worth today
                 <span class="serif-num ml-1 text-[17px] {todaySummary.netWorth.delta === null ? 'text-fg-faint' : todaySummary.netWorth.delta >= 0 ? 'text-positive' : 'text-negative'}">{todaySummary.netWorth.delta === null ? "insufficient history" : formatSignedMoneyCompact(todaySummary.netWorth.delta)}</span>
-                {#if todaySummary.netWorth.changePct !== null && todaySummary.netWorth.delta !== null}<span class="tnum ml-1 text-xs text-fg-muted">({todaySummary.netWorth.changePct >= 0 ? "+" : ""}{todaySummary.netWorth.changePct.toFixed(2)}%)</span>{/if}
+                {#if todaySummary.netWorth.changePct !== null && todaySummary.netWorth.delta !== null}<span class="tnum ml-1 text-xs text-fg-muted">({todaySummary.netWorth.changePct >= 0 ? "+" : ""}{formatPercentFixed2(todaySummary.netWorth.changePct)}%)</span>{/if}
                 <span class="text-fg-faint"> — category movements, summing to the change{#if todaySummary.netWorth.coverage === "partial"} · tracked portion only{/if}.</span>
               </p>
               <ul class="mt-2 divide-y divide-border/70 border-y border-border">

@@ -5,6 +5,7 @@
   import { me } from "$lib/state.svelte";
   import { confidenceTitle } from "$lib/confidence";
   import { formatDateInZone, formatRelative } from "$lib/reltime";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
   import WalletEquation from "./WalletEquation.svelte";
   import Notice from "./Notice.svelte";
@@ -288,7 +289,7 @@
       <p class="hero-num tnum mt-3 {summary.netWorth.delta === null ? 'text-fg-faint' : summary.netWorth.delta >= 0 ? 'text-positive' : 'text-negative'}">
         {summary.netWorth.delta === null ? "Insufficient history" : formatSignedMoneyCompact(summary.netWorth.delta)}
         {#if summary.netWorth.changePct !== null && summary.netWorth.delta !== null}
-          <span class="ml-2 align-baseline text-[0.32em] font-medium text-fg-muted">{summary.netWorth.changePct >= 0 ? "+" : ""}{summary.netWorth.changePct.toFixed(2)}%</span>
+          <span class="ml-2 align-baseline text-[0.32em] font-medium text-fg-muted">{summary.netWorth.changePct >= 0 ? "+" : ""}{formatPercentFixed2(summary.netWorth.changePct)}%</span>
         {/if}
       </p>
       {#if summary.netWorth.startAt !== null || summary.netWorth.endAt !== null}

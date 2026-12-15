@@ -1,6 +1,6 @@
 # TornScope web - SvelteKit with adapter-node.
 
-FROM node:22-alpine AS base
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS base
 RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
 WORKDIR /app
 
@@ -30,13 +30,28 @@ RUN pnpm --filter @tornscope/shared build \
   && pnpm --filter @tornscope/companion build \
   && pnpm --filter @tornscope/web build
 
+# AUD-42: runtime image slims the build tree — prod-only dependencies
+# (no devDependencies or build tooling), no tests, no sourcemaps, and
+# no .svelte-kit build intermediates (adapter-node serves only build/,
+# which bundles its server runtime; the companion bundle stays at
+# apps/web/companion-dist, served by the web server). A fresh prod-only
+# install is used instead of `pnpm prune --prod`: in a filtered
+# workspace install prune drops the per-package production symlinks as
+# well (verified locally against a simulated build tree).
+FROM build AS pruned
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/web/.svelte-kit \
+ && CI=true pnpm install --prod --frozen-lockfile --filter @tornscope/web... --ignore-scripts \
+ && find apps packages -type d \( -name tests -o -name test -o -name __tests__ \) -prune -exec rm -rf {} \; \
+ && find apps packages -type f \( -name "*.test.*" -o -name "*.spec.*" -o -name "*.map" -o -name "*.tsbuildinfo" \) -exec rm -f {} \;
+
 FROM base AS runtime
 ARG GIT_SHA=dev
 ENV GIT_SHA=$GIT_SHA
 ENV NODE_ENV=production
 ENV PORT=5173
 RUN addgroup -S tornscope && adduser -S tornscope -G tornscope
-COPY --from=build --chown=tornscope:tornscope /app ./
+COPY --from=pruned --chown=tornscope:tornscope /app ./
 USER tornscope
 EXPOSE 5173
 WORKDIR /app/apps/web

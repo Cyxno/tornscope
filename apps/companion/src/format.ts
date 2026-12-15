@@ -5,6 +5,8 @@
  * rendered as an explicit "unavailable"/"unknown", never as $0.
  */
 
+import { roundDecimalHalfUp } from "@tornscope/shared";
+
 export function fmtMoney(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "unavailable";
   return "$" + Math.round(value).toLocaleString("en-US");
@@ -18,7 +20,9 @@ export function fmtSignedMoney(value: number | null | undefined): string {
 
 export function fmtPct(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "unavailable";
-  return `${value.toFixed(2)}%`;
+  // AUD-49: decimal half-up via the shared helper (1.005 → "1.01%"),
+  // not binary toFixed (1.005 → "1.00%"). Width stays 2dp.
+  return `${roundDecimalHalfUp(value, 2).toFixed(2)}%`;
 }
 
 export function fmtInt(value: number | null | undefined): string {

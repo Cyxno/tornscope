@@ -2,6 +2,7 @@
   import type { EconomySummaryResponse } from "@tornscope/shared";
   import { formatMoneyCompact, formatSignedMoneyCompact } from "@tornscope/shared";
   import { setDashboardMode } from "$lib/state.svelte";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import ConfidenceBadge from "./ConfidenceBadge.svelte";
   import Disclosure from "./Disclosure.svelte";
   import * as td from "$lib/time-display.svelte.js";
@@ -58,7 +59,7 @@
         {nw.change.value === null ? "Insufficient history" : formatSignedMoneyCompact(nw.change.value)}
       </span>
       {#if nw.changePct !== null}
-        <span class="tnum text-lg text-fg-muted">{nw.changePct >= 0 ? "+" : ""}{nw.changePct.toFixed(2)}%</span>
+        <span class="tnum text-lg text-fg-muted">{nw.changePct >= 0 ? "+" : ""}{formatPercentFixed2(nw.changePct)}%</span>
       {/if}
       <span class="text-[13px] text-fg-faint" title="How much Torn's official total value changed. Includes price moves and money moving between assets — not a profit figure.">
         {period} · snapshots {nw.baselineAt !== null ? td.displayDate(nw.baselineAt) : "—"} → {nw.currentAt !== null ? td.displayDate(nw.currentAt) : "now"}{nw.coverage === "partial" ? " · covers the tracked portion only" : ""}

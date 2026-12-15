@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createLoadGuard } from "$lib/loadGuard";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import { goto } from "$app/navigation";
   import type { ProgressionResponse } from "@tornscope/shared";
   import {
@@ -148,7 +149,7 @@
         tone: p.summary.totalDelta.value >= 0 ? "positive" : "negative",
         sub:
           p.battlestats.changePct !== null
-            ? `${p.battlestats.changePct >= 0 ? "+" : ""}${p.battlestats.changePct.toFixed(2)}%${allGym ? " · all gym-attributed" : ""}`
+            ? `${p.battlestats.changePct >= 0 ? "+" : ""}${formatPercentFixed2(p.battlestats.changePct)}%${allGym ? " · all gym-attributed" : ""}`
             : p.battlestats.baselineKind === "tracked_since"
               ? "since tracking began"
               : allGym

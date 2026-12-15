@@ -1,11 +1,32 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error -- resolved from the web app workspace install (the
+// plugin is a web devDependency; root package.json gains only jsdom).
+import { svelte } from "./apps/web/node_modules/@sveltejs/vite-plugin-svelte/src/index.js";
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
+  // AUD-36 DOM harness: the include scopes .svelte compilation to the
+  // component under DOM test. (.svelte.ts rune modules are compiled by
+  // the plugin too — see the internal/server alias below; the full
+  // node-env web suite passes with this config.)
+  plugins: [svelte({ include: [/ItemPicker\.svelte$/], exclude: [/\.svelte\.ts$/] })],
   resolve: {
     alias: [
+      { find: /^\$lib\//, replacement: `${r("./apps/web/src/lib")}/` },
+      // AUD-36: the root vitest run has no svelte package at the repo
+      // root (it is a web-app devDependency), so alias the client
+      // entries the compiled component + test import directly.
+      { find: /^svelte$/, replacement: r("./apps/web/node_modules/svelte/src/index-client.js") },
+      { find: /^svelte\/internal\/client$/, replacement: r("./apps/web/node_modules/svelte/src/internal/client/index.js") },
+      { find: /^svelte\/internal\/disclose-version$/, replacement: r("./apps/web/node_modules/svelte/src/internal/disclose-version.js") },
+      { find: /^svelte\/internal\/flags\/async$/, replacement: r("./apps/web/node_modules/svelte/src/internal/flags/async.js") },
+      { find: /^svelte\/internal\/flags\/legacy$/, replacement: r("./apps/web/node_modules/svelte/src/internal/flags/legacy.js") },
+      // The plugin also compiles .svelte.ts rune modules (node-env
+      // suites import them); their server runtime needs the same path
+      // treatment or vite cannot resolve it from the repo root.
+      { find: /^svelte\/internal\/server$/, replacement: r("./apps/web/node_modules/svelte/src/internal/server/index.js") },
       { find: /^@tornscope\/shared$/, replacement: r("./packages/shared/src/index.ts") },
       { find: /^@tornscope\/analytics$/, replacement: r("./packages/analytics/src/index.ts") },
       { find: /^@tornscope\/torn-api$/, replacement: r("./packages/torn-api/src/index.ts") },

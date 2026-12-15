@@ -6,6 +6,7 @@
   import { incomeLabel, expenseLabel, humanLabel } from "@tornscope/shared";
   import { tick } from "svelte";
   import { createLoadGuard } from "$lib/loadGuard";
+  import { formatPercentFixed2 } from "$lib/format-percent";
   import { dateRange, DATE_PRESETS, setPreset, setCustomRange, prefs, setDashboardMode, DASHBOARD_MODES, comparePrev } from "$lib/state.svelte";
   import CompareToggle from "$lib/components/CompareToggle.svelte";
   import DeltaChip from "$lib/components/DeltaChip.svelte";
@@ -456,7 +457,7 @@
           <span class="not-italic text-fg-faint">→</span>
           <span class="tnum">{formatKpiValue(economy.networth.current)}</span>
           {#if economy.networth.change.value !== null}
-            <span class="tnum">· {formatSignedMoneyCompact(economy.networth.change.value)}{#if economy.networth.changePct !== null}<span class="text-fg-muted"> ({economy.networth.changePct >= 0 ? "+" : ""}{economy.networth.changePct.toFixed(2)}%)</span>{/if}</span>
+            <span class="tnum">· {formatSignedMoneyCompact(economy.networth.change.value)}{#if economy.networth.changePct !== null}<span class="text-fg-muted"> ({economy.networth.changePct >= 0 ? "+" : ""}{formatPercentFixed2(economy.networth.changePct)}%)</span>{/if}</span>
           {/if}
         </p>
       {/if}
@@ -523,7 +524,7 @@
                   provenance="exact"
                   confidence={economy.confidence?.networth}
                   tone={economy.networth.change.value === null || economy.networth.coverage === "none" ? "neutral" : economy.networth.change.value >= 0 ? "positive" : "negative"}
-                  sub={economy.networth.changePct !== null ? `${economy.networth.changePct >= 0 ? "+" : ""}${economy.networth.changePct.toFixed(2)}%` : null}
+                  sub={economy.networth.changePct !== null ? `${economy.networth.changePct >= 0 ? "+" : ""}${formatPercentFixed2(economy.networth.changePct)}%` : null}
                 >
                   {#snippet delta()}<DeltaChip comparison={economy?.compare?.networth.change} format="money" baselineLabel={economy?.compare?.baselineWindow?.label} />{/snippet}
                 </KpiCard>
