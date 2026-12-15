@@ -1,0 +1,191 @@
+{
+  "report": "TornScope Production Stabilization Assessment",
+  "host": "homeserver",
+  "repository": "Cyxno/tornscope",
+  "production": {
+    "version": "2.16.0",
+    "gitSha": "9eee32b3e798ada3591775a88c01315d674f214a",
+    "mainShaAtBaseline": "e10b14841ff392e798bcd940015bf8798823904d",
+    "containers": {
+      "api": {"id": "b7916b773b34", "imageId": "sha256:9877e807c66f3bb68659e3a3468d3ed87e106b17f467043e330c451fd1c9ee40", "startedAt": "2026-12-14T22:46:50Z", "restartCount": 0, "health": "healthy"},
+      "web": {"id": "4afec26adb9c", "imageId": "sha256:6a002adc5648545a837b0e03d2c2812c88a654a444c0ab17c07eb2399efa5c43", "startedAt": "2026-12-14T22:48:53Z", "restartCount": 0, "health": "healthy"},
+      "worker": {"id": "b6e48a18a121", "imageId": "sha256:89093593ae5e94a49f5f2b3a348d4afbc6d47b646b4f31dd25422faa0d86b212", "startedAt": "2026-12-14T22:47:28Z", "restartCount": 0, "health": "healthy"},
+      "postgres": {"id": "dcf26c96afa7", "imageId": "sha256:1041b4d17c2e92c48f1a882907c9a8adc558a9662addf35f351b22e4f629d3ab", "startedAt": "2026-12-13T13:52:32Z", "restartCount": 0, "health": "healthy", "version": "PostgreSQL 16.16 (postgres:16-alpine)", "databaseSizeMB": 456, "migrationsFinished": 41, "migration41CheckConstraintsPresent": 17},
+      "redis": {"id": "09f0eabc2ba3", "imageId": "sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0", "startedAt": "2026-12-14T22:46:39Z", "restartCount": 0, "health": "healthy", "version": "7.4.12 (redis:7-alpine)", "aofEnabled": true, "appendfsync": "everysec", "rdbSave": "disabled (save empty)"},
+      "migrate": {"id": "f27e9f68e369", "status": "exited(0) 2026-12-14T22:48:53Z"}
+    }
+  },
+  "observation": {
+    "liveWindow": "2026-12-15T12:21:50+01:00 to 12:25:44+01:00 (four snapshots)",
+    "logHistory": "api/web/worker/redis since 2026-12-14 23:46 CET; postgres logs since container creation 2026-12-09",
+    "continuous24hMonitoring": false,
+    "metricsStackPresent": false,
+    "note": "Minimum 24-hour continuous observation was NOT performed; no Grafana/Prometheus/Loki on host. History = Docker json-file logs + live snapshots."
+  },
+  "finalStatus": "PASS WITH FINDINGS — PRODUCTION OPERATIONAL",
+  "findings": [
+    {
+      "id": "F-01", "severity": "P2", "status": "confirmed-incident-recovered",
+      "title": "Torn API authenticated HTTP 403 incident (all credentialed users), self-recovered",
+      "evidence": "Worker logs: first auth 403 2026-12-15T11:01:00Z, last 11:22:11Z; all 324 'http 403' lines inside hour 11Z, zero before/after; hourly sync successes ~110/h -> 13 in hour 11Z; SyncState profile/bars/events failed/upstream_error errorCount=4 both users; recoveries from 11:25:00Z. Unauthenticated probe same host during incident: HTTP 200 JSON code 2 Incorrect key, 63ms. Redis snapshot tornscope:worker:failed-jobs count=24.",
+      "firstObserved": "2026-12-15T12:01:00+01:00", "frequency": "Single ~21-min episode; 24 final failures (SyncRun 24h: 2646 success / 24 failed)",
+      "affectedComponent": "Worker -> Torn API v2 (both credentialed users, all resources)",
+      "productionImpact": "Sync stale up to ~24 min for single-request resources; category resources partially degraded; no data loss (cursors advance only on persisted rows)",
+      "likelyRootCause": "Undetermined. Hypotheses: transient Torn-side/auth-path rejection returning non-JSON 403, or temporary key-state change. Client non-JSON branch (packages/torn-api/src/client.ts) discards body, so reason unrecoverable from logs.",
+      "recommendedRemediation": "Log status+content-type+bounded body prefix for non-JSON Torn errors; distinct auth-error kind with cooldown; alert on final-failure rate (roadmap R-A1).",
+      "investigationNecessary": true
+    },
+    {
+      "id": "F-02", "severity": "P2", "status": "confirmed-defect",
+      "title": "Dead-letter visibility mismatch: failures logged as retained in BullMQ failed set are not there",
+      "evidence": "24x log 'retained in BullMQ failed set for replay' (stage job_failed_final) yet Redis bull:tornscope-sync:failed TYPE=none/ZCARD=0. Inspected job hash sync...profile.1797333720023: finishedOn set, no failedReason, returnvalue ok:false with 403 error. apps/worker/src/index.ts: handled failures complete in BullMQ and onJobFailed is invoked manually; failed-jobs.ts log text still claims failed-set retention. Counts correct via snapshot+SyncState; 500 completed hashes retained.",
+      "firstObserved": "2026-12-15", "frequency": "Every handled final failure",
+      "affectedComponent": "Worker queue failure surfacing / operator replay",
+      "productionImpact": "Documented failed-set replay finds nothing; operators must use Sync Status/SyncState instead",
+      "likelyRootCause": "Log/runbook text describes intended BullMQ failed-set retention (removeOnFail count 500 in shared factory) while processor deliberately completes handled failures without throwing.",
+      "recommendedRemediation": "Align semantics and text (R-A2): either place final failures in a real failed set or correct log/runbook to completed-set+SyncState replay.",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-03", "severity": "P2", "status": "confirmed-defect",
+      "title": "Category-walk failures masked as job sync success",
+      "evidence": "During F-01: 252 'category walk failed; continuing' (money_logs 204, drugs 44, travel 4) yet jobs completed success, e.g. drugs 11:22Z records=0 durationMs=10600 msg sync success, SyncState idle with advanced lastSuccessAt. SyncCategoryState totals: active 46, failed 130, access_denied 0 — detail exists per-category but top-level status overstates health.",
+      "firstObserved": "2026-12-15T11:01:00Z", "frequency": "Every partially-failed walk during F-01 (and by construction any future partial walk failure)",
+      "affectedComponent": "Worker sync runner status roll-up; system-health freshness",
+      "productionImpact": "Freshness/status can show success while categories missed data; incident detection delayed for walk resources",
+      "likelyRootCause": "Runner treats category failures as non-fatal continuation and completes job success without degraded roll-up (by-design tolerance, undifferentiated outcome).",
+      "recommendedRemediation": "Degraded outcome when any category fails: partial counts in job result + SyncState/system-health disclosure (R-A3).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-04", "severity": "P2", "status": "confirmed-gap",
+      "title": "Backups manual/pre-deploy only; not current, no checksums, no schedule",
+      "evidence": "/mnt/cache/appdata/tornscope/backups/: newest pre-2.16.0-20261214-234520/db-pre-2.16.0.dump 23766298 bytes mode 600, PGDMP magic verified, SHA256 df2135e603550adcd4be9036fa0aca1c93effe9d5714aebbdbc7b4c2619e8bb3 (recorded by this assessment; no checksum file in dir). No post-2.16.0 dump. Root crontab: no tornscope entries; no matching systemd timer. Kopia container exists (since 2026-07-24) but scope unverified. AUD-55 backup-prod.sh exists only on main (undeployed).",
+      "firstObserved": "2026-12-15 (state at assessment)", "frequency": "Continuous gap since deploy 2026-12-14 23:45 CET",
+      "affectedComponent": "PostgreSQL backup/recovery readiness",
+      "productionImpact": "Data written after 2026-12-14 23:45 CET has no verified TornScope-specific recovery point; integrity unverifiable against a trusted checksum",
+      "likelyRootCause": "Backup process is manual pre-deploy dumps; scheduled/checksummed backup automation (AUD-55) not yet deployed.",
+      "recommendedRemediation": "Take post-deploy backup now (separate authorized task), adopt AUD-55 script with SHA256SUMS + retention on next deploy, verify/exclude Kopia coverage explicitly (R-A4).",
+      "investigationNecessary": true
+    },
+    {
+      "id": "F-05", "severity": "P3", "status": "confirmed-drift",
+      "title": "Running app images are untagged local builds, not the GHCR 2.16.0 images on host",
+      "evidence": "Running: api sha256:9877e807.., web sha256:6a002adc.., worker sha256:89093593.. — labels project=ts2160-build, RepoTags/RepoDigests empty, built 2026-12-14 23:44 CET. Host also has ghcr.io/cyxno/tornscope-{api,web,worker}:2.16.0 (5b3f6c3a../430166f6../512b7c4b.., built 23:31 CET, RepoDigests present) which compose names (TORNSCOPE_VERSION=2.16.0). In-container GIT_SHA=9eee32b and version 2.16.0 verified for running bits; GHCR images carry same GIT_SHA env.",
+      "firstObserved": "2026-12-15 (deployment state since 2026-12-14)", "frequency": "Persistent until next recreate/redeploy",
+      "affectedComponent": "Deployment provenance / reproducibility",
+      "productionImpact": "No runtime impact today (same source SHA); a recreate would silently switch to different image IDs; local-build bits are not registry-auditable",
+      "likelyRootCause": "2.16.0 was deployed from a local ts2160-build build rather than pulled GHCR images (or images were rebuilt locally post-pull).",
+      "recommendedRemediation": "Deploy from GHCR digests on next release (main already digest-pins bases); record running image digests in deploy report (R-E1).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-06", "severity": "P3", "status": "confirmed-gap",
+      "title": "API logs lack path/method: per-endpoint latency and error attribution impossible",
+      "evidence": "Fastify 'request completed' lines carry only reqId/statusCode/responseTime. Distribution over 3145 requests: p50 0.3ms p95 0.5ms p99 38ms max 2199ms. Slowest burst 5x 1.3-2.2s at 2026-12-15T09:07Z all 200, unattributable. Only 2x403 in window, also unattributable. Direct probes: health 0.95ms, ready 2-8ms, system-health 17.5ms.",
+      "firstObserved": "2026-12-15", "frequency": "Persistent logging characteristic",
+      "affectedComponent": "API observability (Dashboard/Market/Deal Finder/Portfolio/Journal/Records endpoints)",
+      "productionImpact": "Slow or erroring user endpoints cannot be identified from logs; regression detection blind",
+      "likelyRootCause": "Fastify logger config logs completion without req.url/method fields.",
+      "recommendedRemediation": "Include method+route pattern (not raw query) in completion logs (R-B1).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-07", "severity": "P3", "status": "confirmed-gap",
+      "title": "No metrics/log-aggregation stack; only Docker json logs + healthchecks",
+      "evidence": "Container census: no Grafana/Prometheus/Loki/Netdata/Uptime-Kuma. Log retention = container lifetime (api/worker/web/redis since 2026-12-14 23:46 CET). PG log ERRORs since Dec 9: 1322 total, 1283 duplicate-key dedupe violations (handled guards, log noise).",
+      "firstObserved": "2026-12-15", "frequency": "Persistent",
+      "affectedComponent": "Observability (24h+ assessment capability, leak/trend detection)",
+      "productionImpact": "Cannot evidence 24h stability or slow trends; incidents before container recreation leave no history",
+      "likelyRootCause": "Homelab monitoring not extended to TornScope beyond Docker health.",
+      "recommendedRemediation": "Adopt minimal metrics retention >=30d or document Unraid-native equivalent (R-F1); demote expected dedupe errors to debug (R-F2).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-08", "severity": "P3", "status": "confirmed-gap",
+      "title": "pg_stat_statements not installed: no slow-query history",
+      "evidence": "SELECT count(*) FROM pg_extension WHERE extname='pg_stat_statements' = 0. Only point-in-time pg_stat_activity available (44 backends, 0 long-running >30s, 0 ungranted locks, deadlocks=0).",
+      "firstObserved": "2026-12-15", "frequency": "Persistent",
+      "affectedComponent": "PostgreSQL performance diagnostics",
+      "productionImpact": "Slow endpoints (if any) cannot be attributed to queries historically",
+      "likelyRootCause": "Extension never enabled in postgres:16-alpine deployment.",
+      "recommendedRemediation": "Enable at next PG restart window (R-B3).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-09", "severity": "P3", "status": "confirmed-hygiene",
+      "title": "SyncRun append-only growth and zero-scan indexes",
+      "evidence": "SyncRun 232652 rows / 159MB largest table; 2670 rows last 24h (2646 success, 24 failed). DB total 456MB. pg_stat_user_indexes idx_scan=0 count=76 (window since 2026-12-13 restart).",
+      "firstObserved": "2026-12-15", "frequency": "~2670 rows/day continuous",
+      "affectedComponent": "PostgreSQL growth/write overhead",
+      "productionImpact": "Slow linear growth (~2MB/day); no near-term capacity risk on 287GB-free cache disk",
+      "likelyRootCause": "No retention/prune policy for sync history; indexes created for future/query patterns accumulate.",
+      "recommendedRemediation": "Retention prune job + evidence-based index review after full stat window (R-B2).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-10", "severity": "P3", "status": "confirmed-observation",
+      "title": "Web tier internet-visible with scanner noise; missing robots/security.txt; .meta.js 404",
+      "evidence": "Web container logs (24 lines): probes for /litellm/*.y*ml, /openai-proxy/config.yaml, /.well-known/security.txt, /robots.txt (404), POST / (405 stack). Web published 0.0.0.0:5173. /companion/tornscope-companion.meta.js 404 while correct /companion/tornscope-companion.user.js served 200 @version 2.16.0. Public https://tornscope.cyxno.eu/api/health 200 ssl_verify ok.",
+      "firstObserved": "2026-12-15", "frequency": "Background internet scanning (5+ probe paths in 12.6h)",
+      "affectedComponent": "Web exposure / reverse-proxy surface",
+      "productionImpact": "No compromise evidence; noise + minor info disclosure via stack trace on 405; intent of direct 5173 publish unclear",
+      "likelyRootCause": "Public vhost routes scanner traffic; no robots/security.txt handlers.",
+      "recommendedRemediation": "Confirm 5173 publish intent (proxy-only preferred), add robots/security.txt (R-D2).",
+      "investigationNecessary": true
+    },
+    {
+      "id": "F-11", "severity": "INFO", "status": "observed-explained",
+      "title": "Market-data anomalies explained by pre-AUD-47 tree and Torn conventions",
+      "evidence": "Item 238 snapshot 34565 -> 2986 on 2026-12-14 (only >10x drop in 2790 day-over-day pairs; 0 rises >10x). Catalog vs latest snapshot mismatches: 17. Catalog marketPrice<=0: 534/1515 (Torn no-price encoding, no NULLs). Price snapshots <=0: 0; future-dated snapshots 0; MoneyEvent future occurredAt 0.",
+      "firstObserved": "2026-12-14", "frequency": "Single observed extreme move",
+      "affectedComponent": "Market data / Deal Finder inputs",
+      "productionImpact": "One glitch-class price may sit in catalog until next good sync; AUD-47 fix on main (undeployed) addresses class",
+      "likelyRootCause": "Raw Torn glitch/regime price persisted without write-side sanity (present on main, absent in deployed 9eee32b).",
+      "recommendedRemediation": "Deploy AUD-47 with next release (R-C1); nightly anomaly scan (R-C2).",
+      "investigationNecessary": false
+    },
+    {
+      "id": "F-12", "severity": "INFO", "status": "verified-positive",
+      "title": "Verified healthy controls (no action)",
+      "evidence": "17/17 migration-41 CHECKs present, 41/41 migrations finished; 0 deadlocks/ungranted locks; API 0x5xx 0 error logs in 3145 requests; all containers restartCount=0 OOM=false; Redis AOF yes/everysec evicted=0 errors=0 rejected=0 used 4.00M; heartbeat fresh+consistent (0 stalled); trading/saved-deals empty (invariants vacuous, unexercised in prod); push BadWebPushTopic x6 expected churn; companion tokens 2 (1 revoked used 2026-12-15T09:14Z, 1 active created 09:15Z unused); 614 users / 2 credentialed / 0 revoked credentials.",
+      "firstObserved": "2026-12-15", "frequency": "whole window",
+      "affectedComponent": "Platform-wide",
+      "productionImpact": "None (positive assurance)",
+      "likelyRootCause": "n/a",
+      "recommendedRemediation": "None; keep under observation per roadmap.",
+      "investigationNecessary": false
+    }
+  ],
+  "roadmap": [
+    {"id": "R-A1", "group": "Reliability", "title": "Log Torn non-JSON error bodies; distinct auth-error kind + cooldown", "priority": "P2", "benefit": "F-01-class incidents diagnosable from logs", "risk": "Low", "complexity": "S", "dependencies": [], "tests": "Fake 403 HTML/JSON unit tests", "migration": false, "downtime": false},
+    {"id": "R-A2", "group": "Reliability", "title": "Align DLQ retention semantics with logs/runbook (real failed set or corrected text/replay)", "priority": "P2", "benefit": "Documented replay works", "risk": "Low-Med", "complexity": "S", "dependencies": ["R-A1"], "tests": "Forced permanent failure integration test", "migration": false, "downtime": false},
+    {"id": "R-A3", "group": "Reliability", "title": "Roll category failures into degraded job status (F-03)", "priority": "P2", "benefit": "Freshness signals honest", "risk": "Low", "complexity": "M", "dependencies": [], "tests": "Mixed-category walk fixtures", "migration": false, "downtime": false},
+    {"id": "R-A4", "group": "Reliability", "title": "Scheduled checksummed backups (AUD-55) + post-deploy backup; clarify Kopia scope", "priority": "P2", "benefit": "Verified recovery points", "risk": "Low", "complexity": "S", "dependencies": ["Next deploy"], "tests": "Script mock tests + scratch restore rehearsal", "migration": false, "downtime": false},
+    {"id": "R-B1", "group": "Performance", "title": "Route/method in API completion logs", "priority": "P3", "benefit": "Per-endpoint budgets measurable", "risk": "Low", "complexity": "S", "dependencies": [], "tests": "Log-shape unit test", "migration": false, "downtime": false},
+    {"id": "R-B2", "group": "Performance", "title": "SyncRun retention prune + evidence-based index review", "priority": "P3", "benefit": "Bounds DB growth", "risk": "Low/Med", "complexity": "S", "dependencies": [], "tests": "Prune dry-run counts", "migration": true, "downtime": false},
+    {"id": "R-B3", "group": "Performance", "title": "Enable pg_stat_statements", "priority": "P3", "benefit": "Slow-query history", "risk": "Low", "complexity": "S", "dependencies": ["PG restart window"], "tests": "Extension presence check", "migration": false, "downtime": "Brief PG restart"},
+    {"id": "R-C1", "group": "Data quality", "title": "Deploy AUD-47 catalog sanity (main) with recency bound follow-up", "priority": "P3", "benefit": "Glitch prices withheld from catalog", "risk": "Low", "complexity": "S", "dependencies": ["Release"], "tests": "Existing AUD-47 suites", "migration": false, "downtime": "Deploy window only"},
+    {"id": "R-C2", "group": "Data quality", "title": "Nightly read-only anomaly scan surfaced in system-health", "priority": "P3", "benefit": "Data regressions self-report", "risk": "Low", "complexity": "M", "dependencies": ["R-B1"], "tests": "Planted-anomaly fixture DB", "migration": false, "downtime": false},
+    {"id": "R-D1", "group": "User experience", "title": "Surface final-failure + per-category failures in Sync Status UI", "priority": "P3", "benefit": "Degraded syncs visible without log-diving", "risk": "Low", "complexity": "S", "dependencies": ["R-A3"], "tests": "Component tests", "migration": false, "downtime": false},
+    {"id": "R-D2", "group": "User experience", "title": "robots.txt/security.txt; confirm 5173 publish intent", "priority": "P3", "benefit": "Less scanner noise, clear exposure", "risk": "Low", "complexity": "S", "dependencies": [], "tests": "Serving tests", "migration": false, "downtime": false},
+    {"id": "R-E1", "group": "Security", "title": "Deploy from GHCR digests only; digest-pin bases (main)", "priority": "P3", "benefit": "Auditable reproducible deploys", "risk": "Low", "complexity": "S", "dependencies": ["Release"], "tests": "CI docker boot", "migration": false, "downtime": "Deploy window only"},
+    {"id": "R-E2", "group": "Security", "title": "Alert on auth-failure spikes", "priority": "P3", "benefit": "Abuse detection", "risk": "Low", "complexity": "S", "dependencies": ["R-B1"], "tests": "Log-rule fixtures", "migration": false, "downtime": false},
+    {"id": "R-F1", "group": "Maintainability", "title": "Minimal metrics retention >=30d (or documented equivalent)", "priority": "P3", "benefit": "True 24h+ observation possible", "risk": "Low", "complexity": "M", "dependencies": ["Ops decision"], "tests": "Dashboard smoke", "migration": false, "downtime": false},
+    {"id": "R-F2", "group": "Maintainability", "title": "Demote expected dedupe PG errors to debug", "priority": "P3", "benefit": "Real errors findable", "risk": "Low", "complexity": "S", "dependencies": [], "tests": "Log-level unit tests", "migration": false, "downtime": false},
+    {"id": "R-F3", "group": "Maintainability", "title": "Prod-shaped smoke suite: Torn 403 HTML, mixed walks, DLQ visibility", "priority": "P3", "benefit": "Catches F-01/F-02/F-03 classes suites miss", "risk": "Low", "complexity": "M", "dependencies": ["R-A1", "R-A2"], "tests": "The suite itself", "migration": false, "downtime": false}
+  ],
+  "untested": [
+    "24-hour continuous monitoring (not performed; no metrics stack)",
+    "Authenticated per-endpoint latency/errors (dashboard, market, deal finder, portfolio, journal, records)",
+    "Pagination/bounded-result/partial-disclosure UI behaviour (needs session)",
+    "Real-browser frontend + Tampermonkey/Companion E2E (HTTP serving only)",
+    "Trading journal invariants under real prod data (tables empty)",
+    "Slow-query history (pg_stat_statements absent)",
+    "Backup restore (format verified only); Kopia scope unverified",
+    "Torn-side root cause of F-01 (error body discarded; key inspection out of bounds)",
+    "Off-LAN reachability of :5173",
+    "Long-window resource trends beyond 12.6h logs"
+  ],
+  "productionUnchangedVerification": "Closing snapshot: identical container IDs/image IDs/start times/restart counts (all 0) and /api/ready ok; only writes by this assessment are the two deliverable copies on the host (/mnt/cache/appdata/tornscope/) plus application-created anonymous session profile from unauthenticated probes (by-design app behaviour)."
+}

@@ -53,11 +53,15 @@ async function main(): Promise<void> {
   const schedulerQueue = createSchedulerQueue(env.redisUrl);
   const redis = await queueRedis(syncQueue);
 
-  // AUD-05 (I-2): final-failure counter/listener for BOTH workers. Retried
-  // attempts log at debug only; attempts-exhausted failures log as an error
-  // (stage job_failed_final) and update the Redis snapshot the API health
-  // service surfaces. The BullMQ failed set (cap 500) is the DLQ retention;
-  // replay is the documented operator procedure (WS9 runbook AUD-56).
+  // AUD-05 (I-2) + F-02: final-failure counter/listener for BOTH workers,
+  // split by failure class. Retried attempts log at debug only; final
+  // failures log as an error (stage job_failed_final, failureClass field)
+  // and update the Redis snapshot the API health service surfaces.
+  // Handled business failures COMPLETE in BullMQ (counted via the direct
+  // processor call below, class "handled"); only technical processor
+  // throws land in the BullMQ failed set (class "technical", via the
+  // `failed` listeners). Replay for handled failures is the per-resource
+  // retry from Sync Status (WS9 runbook AUD-56).
   const onJobFailed = createFailedJobHandler({
     persist: async (snapshot) => {
       await redis.set(FAILED_JOBS_KEY, JSON.stringify(snapshot), "EX", FAILED_JOBS_SNAPSHOT_TTL_SECONDS);
@@ -102,7 +106,8 @@ async function main(): Promise<void> {
           opts: job.opts,
           data: { userId: data.userId, resource: data.resource },
         },
-        new Error(outcome.error ?? "sync job failed (handled)")
+        new Error(outcome.error ?? "sync job failed (handled)"),
+        { failureClass: "handled" }
       );
     }
     return outcome;
@@ -112,7 +117,7 @@ async function main(): Promise<void> {
   syncWorker.on("error", (err) => logger.error({ err: (err as Error).message }, "sync worker error"));
   syncWorker.on("completed", (job) => logger.debug({ jobId: job.id }, "sync job completed"));
   syncWorker.on("failed", (job, err) => {
-    if (job) void onJobFailed(job, err);
+    if (job) void onJobFailed(job, err, { failureClass: "technical" });
   });
 
   // AUD-06 (I-3): the tick chain now runs under runSchedulerTick — hard
@@ -138,7 +143,7 @@ async function main(): Promise<void> {
   });
   schedulerWorker.on("error", (err) => logger.error({ err: (err as Error).message }, "scheduler worker error"));
   schedulerWorker.on("failed", (job, err) => {
-    if (job) void onJobFailed(job, err);
+    if (job) void onJobFailed(job, err, { failureClass: "technical" });
   });
 
   await registerSchedulerTick(schedulerQueue);

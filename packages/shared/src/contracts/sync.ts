@@ -55,6 +55,8 @@ export type SyncIncidentDto = z.infer<typeof SyncIncidentSchema>;
 export const SyncRunMetricsSchema = z.object({
   successRate24h: z.number().nullable(),
   failures24h: z.number(),
+  // F-03 (additive/optional for older payloads): partially-failed runs.
+  partials24h: z.number().optional(),
   avgDurationMs24h: z.number().nullable(),
   recoveries24h: z.number(),
 });

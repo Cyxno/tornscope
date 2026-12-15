@@ -70,20 +70,48 @@ describe("failed-jobs snapshot (AUD-05)", () => {
   });
 
   it("parses a valid snapshot", () => {
+    // Legacy (pre-F-02) payload without split buckets: buckets stay null
+    // (unknown split) while the total remains authoritative.
     expect(parseFailedJobsSnapshot(JSON.stringify({ count: 3, lastFailedAt: 1_700_000_000, lastError: "boom" }))).toEqual({
       count: 3,
       lastFailedAt: 1_700_000_000,
       lastError: "boom",
+      handledCount: null,
+      technicalCount: null,
+    });
+  });
+
+  it("parses split buckets (F-02) and nulls invalid bucket values", () => {
+    expect(
+      parseFailedJobsSnapshot(JSON.stringify({ count: 5, lastFailedAt: 1_700_000_000, lastError: "x", handledCount: 4, technicalCount: 1 }))
+    ).toEqual({
+      count: 5,
+      lastFailedAt: 1_700_000_000,
+      lastError: "x",
+      handledCount: 4,
+      technicalCount: 1,
+    });
+    expect(parseFailedJobsSnapshot(JSON.stringify({ count: 5, handledCount: "many", technicalCount: -1 }))).toMatchObject({
+      handledCount: null,
+      technicalCount: null,
     });
   });
 
   it("degrades missing/garbage/partial payloads to safe defaults", () => {
-    const zero = { count: 0, lastFailedAt: null, lastError: null };
+    const zero = { count: 0, lastFailedAt: null, lastError: null, handledCount: 0, technicalCount: 0 };
     expect(parseFailedJobsSnapshot(null)).toEqual(zero);
     expect(parseFailedJobsSnapshot(undefined)).toEqual(zero);
     expect(parseFailedJobsSnapshot("not-json")).toEqual(zero);
-    expect(parseFailedJobsSnapshot(JSON.stringify({ count: "x", lastFailedAt: "y", lastError: 7 }))).toEqual(zero);
-    expect(parseFailedJobsSnapshot(JSON.stringify({ count: 2 }))).toEqual({ count: 2, lastFailedAt: null, lastError: null });
+    expect(
+      parseFailedJobsSnapshot(JSON.stringify({ count: "x", lastFailedAt: "y", lastError: 7 }))
+    ).toEqual({ count: 0, lastFailedAt: null, lastError: null, handledCount: null, technicalCount: null });
+    expect(parseFailedJobsSnapshot(JSON.stringify({ count: 2 }))).toEqual({
+      count: 2,
+      lastFailedAt: null,
+      lastError: null,
+      handledCount: null,
+      technicalCount: null,
+    });
   });
 });
 

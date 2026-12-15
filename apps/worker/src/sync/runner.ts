@@ -1,6 +1,6 @@
 import { TornApiError, TornNetworkError } from "@tornscope/torn-api";
 import { claimResource, completeResource, progressResource, recordSyncRun, ensureSyncStates } from "@tornscope/database";
-import { CAPABILITY_RECHECK_SECONDS, deriveKeyCapabilities, hasCompleteCapabilityShape, normalizeCapabilitiesWithFallback, resourceAllowed, resourceRequirementLabel, tornKindToReason, TtlMap, type KeyCapabilities, type SyncResource } from "@tornscope/shared";
+import { CAPABILITY_RECHECK_SECONDS, classifySyncRunOutcome, deriveKeyCapabilities, hasCompleteCapabilityShape, normalizeCapabilitiesWithFallback, resourceAllowed, resourceRequirementLabel, tornKindToReason, TtlMap, type KeyCapabilities, type SyncResource, type SyncRunOutcome } from "@tornscope/shared";
 import { SYNC_HANDLERS } from "./handlers.js";
 import { SyncDeadlineError, SYNC_JOB_DEADLINE_MS, createPhaseTracker, withDeadline } from "./deadline.js";
 import { getWorkerContext } from "../context.js";
@@ -13,6 +13,13 @@ export interface SyncOutcome {
   error?: string;
   /** Hard job deadline fired: BullMQ should fail + retry the job once. */
   deadlineExceeded?: boolean;
+  /**
+   * Terminal run outcome (F-03): success = every due category completed;
+   * partial = run completed but ≥1 due category failed while ≥1 succeeded
+   * (ok stays true — handled, not a job failure); failed = every due
+   * category failed or a step threw. "skipped" runs never attempted a sync.
+   */
+  status?: SyncRunOutcome | "skipped";
 }
 
 /**
@@ -126,7 +133,7 @@ export async function runResourceSync(
   });
   if (!credential) {
     logger.warn({ userId, resource }, "sync skipped: no active api key");
-    return { ok: false, skipped: true, error: "no active api key" };
+    return { ok: false, skipped: true, status: "skipped", error: "no active api key" };
   }
 
   await ensureSyncStates(ctx.db, userId);
@@ -134,7 +141,7 @@ export async function runResourceSync(
   const claim = await claimResource(ctx.db, userId, resource, startedAt);
   if (!claim.claimed || !claim.state) {
     logger.info({ userId, resource }, "sync skipped: resource busy or not claimable");
-    return { ok: false, skipped: true, error: "resource busy or not claimable" };
+    return { ok: false, skipped: true, status: "skipped", error: "resource busy or not claimable" };
   }
   logger.info({ userId, resource, stage: "job_started" }, "sync job started");
 
@@ -158,7 +165,7 @@ export async function runResourceSync(
   if (!handler) {
     stopRunHeartbeat();
     await completeResource(ctx.db, userId, resource, { success: false, errorMessage: `no handler for ${resource}`, errorKind: "unknown_error" });
-    return { ok: false, error: `no handler for ${resource}` };
+    return { ok: false, status: "failed", error: `no handler for ${resource}` };
   }
 
   let apiKey: string;
@@ -171,7 +178,7 @@ export async function runResourceSync(
     await completeResource(ctx.db, userId, resource, { success: false, errorMessage: message, errorKind: "unknown_error" });
     await recordSyncRun(ctx.db, userId, resource, { startedAt, finishedAt: new Date(), status: "failed", recordsCollected: 0, errorMessage: message });
     logger.error({ userId, resource, err: message }, "sync failed: credential decryption");
-    return { ok: false, error: message };
+    return { ok: false, status: "failed", error: message };
   }
 
   // Capability gate: a key that lacks the required Torn selection must never
@@ -202,7 +209,7 @@ export async function runResourceSync(
       errorMessage: message,
     });
     logger.info({ userId, resource, requirement }, "sync skipped: capability denied by key");
-    return { ok: false, skipped: true, error: message };
+    return { ok: false, skipped: true, status: "skipped", error: message };
   }
 
   // Progress bookkeeping: handlers report cumulative counts per page; we
@@ -265,6 +272,114 @@ export async function runResourceSync(
     if (tail > 0) await progressResource(ctx.db, userId, resource, tail);
 
     const frequency = claim.state.frequencySeconds;
+    // F-03: category-walk failures must not read as a clean success. The
+    // handler already withholds the resource cursor when any category
+    // failed and reports failedCategories/categoriesProcessed; classify
+    // the run outcome here so SyncState, SyncRun, logs and the returned
+    // outcome all tell the same story:
+    // - partial: ≥1 due category failed but ≥1 succeeded — successful
+    //   categories' records stay committed (never rolled back), the
+    //   resource is completed DEGRADED (idle + category_failure, last
+    //   success NOT advanced, errorCount incremented) and the job outcome
+    //   is handled-success (ok:true) so it is not counted as a final
+    //   job failure.
+    // - failed: every attempted due category failed — recorded like any
+    //   other failed run (status failed, short retry ladder).
+    const outcomeStatus = classifySyncRunOutcome(result.failedCategories, result.categoriesProcessed);
+    if (outcomeStatus !== "success") {
+      stopRunHeartbeat();
+      const failedCount = result.failedCategories ?? 0;
+      const attemptedCount = result.categoriesProcessed ?? 0;
+      const attemptedKnown = attemptedCount > 0;
+      const message =
+        outcomeStatus === "failed"
+          ? `Sync failed: all ${attemptedCount} attempted categories failed; no category completed successfully this run.`
+          : attemptedKnown
+            ? `Partial sync: ${failedCount} of ${attemptedCount} attempted categories failed; successful categories were recorded, the resource cursor was not advanced, and failed categories retry on their own schedule.`
+            : `Partial sync: ${failedCount} categor${failedCount === 1 ? "y" : "ies"} failed (attempted count unavailable); successful categories were recorded and the resource cursor was not advanced.`;
+      await completeResource(ctx.db, userId, resource, {
+        // Partial completes degraded-idle (not terminal-failed): records
+        // from successful categories are real progress, but the run must
+        // not present as a clean success — error fields stay populated
+        // and lastSuccessAt does not advance (completeResource only
+        // advances it on success:true).
+        success: false,
+        status: outcomeStatus === "partial" ? "idle" : undefined,
+        errorMessage: message,
+        errorKind: "category_failure",
+        recordsCollected: 0, // already committed through progress heartbeats
+        // Cursor invariant enforced HERE (m7), not delegated to the
+        // handler contract: a non-success outcome never advances the
+        // resource cursor past the claim-time value.
+        lastTimestamp: claim.state.lastTimestamp ?? undefined,
+        stopReason: result.stopReason,
+        sourceEarliestAt: result.sourceEarliestAt,
+        lastWalkPages: result.pagesWalked,
+        // m4: partials retry on the same short ladder as failures — the
+        // scheduler gates purely on nextRunAt, so a full-frequency wait
+        // would strand failed categories longer than a total failure.
+        nextRunAt: new Date(Date.now() + Math.min(frequency, 600) * 1000),
+        now: new Date(),
+      });
+      await recordSyncRun(ctx.db, userId, resource, {
+        startedAt,
+        finishedAt: new Date(),
+        status: outcomeStatus,
+        recordsCollected: result.records,
+        errorMessage: message,
+        stats: {
+          outcome: outcomeStatus,
+          categoriesTotal: result.totalCategories ?? null,
+          categoriesDue: result.categoriesDue ?? null,
+          categoriesProcessed: result.categoriesProcessed ?? null,
+          categoriesSkipped: result.categoriesSkipped ?? null,
+          failedCategories: failedCount,
+          pagesWalked: result.pagesWalked ?? null,
+          recordsInserted: result.records,
+          durationMs: Date.now() - startedAt.getTime(),
+          tornRequests: metrics.requests,
+          deniedRequests: metrics.denied,
+          timeouts: metrics.timeouts,
+          retries: metrics.retries,
+          errorKind: "category_failure",
+        },
+      });
+      if (outcomeStatus === "partial") {
+        logger.warn(
+          {
+            userId,
+            resource,
+            stage: "job_completed_partial",
+            records: result.records,
+            failedCategories: failedCount,
+            categoriesProcessed: result.categoriesProcessed ?? null,
+            categoriesSkipped: result.categoriesSkipped ?? null,
+            durationMs: Date.now() - startedAt.getTime(),
+            tornRequests: metrics.requests,
+            deniedRequests: metrics.denied,
+            timeouts: metrics.timeouts,
+            retries: metrics.retries,
+          },
+          "sync partial: some categories failed"
+        );
+        return { ok: true, status: "partial", records: result.records, error: message };
+      }
+      logger.error(
+        {
+          userId,
+          resource,
+          stage: "job_failed",
+          records: result.records,
+          failedCategories: failedCount,
+          categoriesProcessed: result.categoriesProcessed ?? null,
+          err: message,
+          kind: "category_failure",
+          reason: "category_failure",
+        },
+        "sync failed: all attempted categories failed"
+      );
+      return { ok: false, status: "failed", records: result.records, error: message };
+    }
     stopRunHeartbeat();
     await completeResource(ctx.db, userId, resource, {
       success: true,
@@ -300,6 +415,7 @@ export async function runResourceSync(
         deniedRequests: metrics.denied,
         timeouts: metrics.timeouts,
         retries: metrics.retries,
+        outcome: "success",
         errorKind: null,
       },
     });
@@ -317,7 +433,7 @@ export async function runResourceSync(
       },
       "sync success"
     );
-    return { ok: true, records: result.records };
+    return { ok: true, status: "success", records: result.records };
   } catch (err) {
     stopRunHeartbeat();
     if (err instanceof SyncDeadlineError) {
@@ -354,8 +470,19 @@ export async function runResourceSync(
         recordsCollected: 0,
         errorMessage: message,
       });
-      logger.warn({ userId, resource, stage: "job_denied" }, "sync skipped: runtime capability denied by Torn");
-      return { ok: false, skipped: true, error: message };
+      logger.warn(
+        {
+          userId,
+          resource,
+          stage: "job_denied",
+          tornCategory: err.diagnostics?.category ?? null,
+          tornStatus: err.diagnostics?.status ?? null,
+          tornBodyExcerpt: err.diagnostics?.bodyExcerpt ?? null,
+          tornRequestId: err.diagnostics?.requestId ?? null,
+        },
+        "sync skipped: runtime capability denied by Torn"
+      );
+      return { ok: false, skipped: true, status: "skipped", error: message };
     }
     const message =
       err instanceof TornApiError
@@ -382,7 +509,32 @@ export async function runResourceSync(
     });
 
     const level = err instanceof TornApiError && err.kind === "key_invalid" ? "error" : "warn";
-    logger[level]({ userId, resource, err: message, kind: err instanceof TornApiError ? err.kind : "unknown", reason, stage: "job_failed" }, "sync failed");
-    return { ok: false, error: message, deadlineExceeded: err instanceof SyncDeadlineError };
+    // F-01: surface the bounded HTTP diagnostics (category/status/content-type/
+    // redacted excerpt) beside the reason code so an upstream rejection class
+    // is identifiable from worker logs alone. Excerpt is pre-redacted/bounded
+    // by the torn-api client; the message above is unchanged.
+    const diagnostics = err instanceof TornApiError ? err.diagnostics : null;
+    logger[level](
+      {
+        userId,
+        resource,
+        err: message,
+        kind: err instanceof TornApiError ? err.kind : "unknown",
+        reason,
+        stage: "job_failed",
+        ...(diagnostics
+          ? {
+              tornCategory: diagnostics.category,
+              tornStatus: diagnostics.status,
+              tornContentType: diagnostics.contentType,
+              tornBodyExcerpt: diagnostics.bodyExcerpt,
+              tornBodyTruncated: diagnostics.bodyTruncated,
+              tornRequestId: diagnostics.requestId,
+            }
+          : {}),
+      },
+      "sync failed"
+    );
+    return { ok: false, status: "failed", error: message, deadlineExceeded: err instanceof SyncDeadlineError };
   }
 }

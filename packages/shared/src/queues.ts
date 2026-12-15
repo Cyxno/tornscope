@@ -31,8 +31,10 @@ export const SCHEDULER_TICK_JOB_ID = "scheduler-tick";
  * The one sync-job policy every producer inherits: one retry after a fixed
  * 60s backoff (a sync must not hang forever; Torn pagination is bounded per
  * handler and the runner enforces a hard deadline — see worker deadline.ts),
- * and bounded completed/failed retention so the failed set doubles as the
- * de-facto dead-letter retention (replay procedure: WS9 runbook, AUD-56).
+ * and bounded completed/failed retention. The failed set holds only
+ * TECHNICAL failures (processor threw); handled business failures complete
+ * in BullMQ and are recorded in sync_state/sync_run (replay procedure:
+ * WS9 runbook, AUD-56; classes distinguished since F-02).
  */
 export const SYNC_DEFAULT_JOB_OPTIONS = {
   attempts: 2,
@@ -96,11 +98,19 @@ export function parseSyncJobId(jobId: string): { userId: string; resource: strin
 
 /**
  * Redis key holding the worker's final-failure snapshot (JSON). The worker
- * overwrites it on every FINAL BullMQ failure (attempts exhausted); the API
- * system-health service reads it through `parseFailedJobsSnapshot`. No
- * user/resource identifiers: the health payload is aggregate-only.
+ * overwrites it on every recorded final sync failure — both handled
+ * business failures (processor returns an outcome; the BullMQ job
+ * COMPLETES) and technical BullMQ failures (attempts exhausted via throw);
+ * the API system-health service reads it through
+ * `parseFailedJobsSnapshot`. No user/resource identifiers: the health
+ * payload is aggregate-only. (F-02: the two failure classes are counted
+ * separately so the snapshot never implies handled failures sit in the
+ * BullMQ failed set.)
  */
 export const FAILED_JOBS_KEY = "tornscope:worker:failed-jobs";
+
+/** Which queue-level fate a recorded final failure had (F-02). */
+export type FinalFailureClass = "handled" | "technical";
 
 export interface FailedJobsSnapshot {
   /** Cumulative final failures recorded since the snapshot was created. */
@@ -109,9 +119,32 @@ export interface FailedJobsSnapshot {
   lastFailedAt: number | null;
   /** Last final failure's error message, truncated (null when none). */
   lastError: string | null;
+  /**
+   * Final failures the processor handled as business outcomes (job
+   * completed in BullMQ with an ok:false return value). Counts failures
+   * recorded since the split was introduced; null on legacy snapshots
+   * written before the split (their failures remain only in `count`).
+   */
+  handledCount: number | null;
+  /**
+   * Final failures that were technical BullMQ failures (processor threw,
+   * attempts exhausted; job held in the BullMQ failed set per queue
+   * policy). Same legacy semantics as `handledCount`.
+   */
+  technicalCount: number | null;
 }
 
-export const EMPTY_FAILED_JOBS_SNAPSHOT: FailedJobsSnapshot = { count: 0, lastFailedAt: null, lastError: null };
+export const EMPTY_FAILED_JOBS_SNAPSHOT: FailedJobsSnapshot = {
+  count: 0,
+  lastFailedAt: null,
+  lastError: null,
+  handledCount: 0,
+  technicalCount: 0,
+};
+
+function parseCountBucket(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
 
 /** Defensive parse of the Redis snapshot: any garbage degrades to the zero snapshot. */
 export function parseFailedJobsSnapshot(raw: string | null | undefined): FailedJobsSnapshot {
@@ -125,6 +158,8 @@ export function parseFailedJobsSnapshot(raw: string | null | undefined): FailedJ
           ? Math.floor(parsed.lastFailedAt)
           : null,
       lastError: typeof parsed.lastError === "string" && parsed.lastError !== "" ? parsed.lastError.slice(0, 300) : null,
+      handledCount: parseCountBucket(parsed.handledCount),
+      technicalCount: parseCountBucket(parsed.technicalCount),
     };
   } catch {
     return { ...EMPTY_FAILED_JOBS_SNAPSHOT };

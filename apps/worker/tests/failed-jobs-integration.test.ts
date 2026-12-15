@@ -43,7 +43,9 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
       throw new Error("integration boom");
     }, { connection: { url: redisUrl } });
     worker.on("failed", (job, err) => {
-      if (job) void handler(job as never, err);
+      // Mirrors apps/worker/src/index.ts wiring (F-02): processor-thrown
+      // failures are the "technical" class.
+      if (job) void handler(job as never, err, { failureClass: "technical" });
     });
 
     const data: SyncJobData = { userId: "u-integration", resource: "profile" };
@@ -60,6 +62,8 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(handler.snapshot().count).toBe(1);
+    // F-02: an always-throwing processor is a TECHNICAL BullMQ failure.
+    expect(handler.snapshot()).toMatchObject({ technicalCount: 1, handledCount: null });
     expect(handler.snapshot().lastError).toContain("integration boom");
     expect(persisted).toHaveLength(1);
     expect(persisted[0]!.count).toBe(1);

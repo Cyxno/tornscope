@@ -83,6 +83,8 @@ export async function getSystemHealth(user: SessionUser): Promise<SystemHealthRe
     oldestOutstandingAt: null as number | null,
     finalFailedJobs: 0,
     lastFinalFailureAt: null as number | null,
+    finalFailedHandledJobs: undefined as number | undefined,
+    finalFailedTechnicalJobs: undefined as number | undefined,
     // AUD-25 restant: owner-visible=true below; withheld branch stays false.
     queueVisible: false,
   };
@@ -107,6 +109,10 @@ export async function getSystemHealth(user: SessionUser): Promise<SystemHealthRe
         oldestOutstandingAt: oldest !== null ? Math.floor(oldest / 1000) : null,
         finalFailedJobs: failedJobs.count,
         lastFinalFailureAt: failedJobs.lastFailedAt,
+        // F-02: present only when the snapshot carries the split (legacy
+        // snapshots keep both undefined — older clients ignore them).
+        finalFailedHandledJobs: failedJobs.handledCount ?? undefined,
+        finalFailedTechnicalJobs: failedJobs.technicalCount ?? undefined,
         queueVisible: true,
       };
     } catch {

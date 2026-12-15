@@ -458,3 +458,20 @@ brief low-traffic window, not an instantaneous metadata-only change —
 schedule the deploy accordingly (the deploy gate already stops writers
 via the migrate-first boot order) and rehearse on a production copy with
 production-like row counts before scheduling.
+
+## Reliability release migration delta (F-03)
+
+One additive migration: `20261215130000_syncrun_partial_status` (42nd).
+Widens the migration-41 `SyncRun_status_valid` CHECK constraint from
+`('success', 'failed', 'skipped', 'recovered')` to also admit
+`'partial'` — the new terminal status for runs that completed with
+some due categories failed (successful categories' records are kept;
+the resource cursor is not advanced). No column, table or index is
+created, altered or removed; no row is rewritten. The widened
+constraint re-validates `SyncRun` once (SHARE ROW EXCLUSIVE lock, same deploy-window
+considerations as above; the migrate-first boot order gates writers).
+Rollback is application-only: the widened constraint is harmless to
+older code, and narrowing it again would fail validation while partial
+rows exist. Pinned by `migration-safety.test.ts` (static file pin +
+live accept/reject proof). Lock class follows migration 41:
+SHARE ROW EXCLUSIVE for the validating scan.

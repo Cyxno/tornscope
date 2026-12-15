@@ -207,3 +207,286 @@ describe("fetch default", () => {
     }
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* F-01: HTTP diagnostics for non-JSON / error responses                      */
+/* -------------------------------------------------------------------------- */
+
+describe("TornApiClient HTTP diagnostics (F-01)", () => {
+  function diagClient(fetchImpl: ReturnType<typeof vi.fn>, logger: Record<string, ReturnType<typeof vi.fn>> = {}) {
+    return new TornApiClient("TESTKEY123", {
+      baseUrl: "https://api.torn.com/v2",
+      minRequestIntervalMs: 0,
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      logger,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+  }
+
+  function textResponse(body: string, init: { status?: number; contentType?: string; statusText?: string } = {}): Response {
+    return new Response(body, {
+      status: init.status ?? 200,
+      statusText: init.statusText ?? "",
+      headers: { "content-type": init.contentType ?? "text/plain" },
+    });
+  }
+
+  async function captureError(client: TornApiClient, path = "/user/profile"): Promise<TornApiError> {
+    try {
+      await client.get(path);
+    } catch (err) {
+      expect(err).toBeInstanceOf(TornApiError);
+      return err as TornApiError;
+    }
+    throw new Error("expected client.get to throw");
+  }
+
+  it("1. HTTP 403 with JSON Torn error keeps code mapping + torn_error diagnostics", async () => {
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: "Access level too low" } }), { status: 403, contentType: "application/json" })
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("access_denied");
+    expect(err.tornCode).toBe(16);
+    expect(err.retryable).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(err.diagnostics).toMatchObject({ category: "torn_error", status: 403, contentType: "application/json" });
+    expect(err.diagnostics!.bodyExcerpt).toContain("Access level too low");
+    expect(err.diagnostics!.requestId).toBeTruthy();
+  });
+
+  it("2. HTTP 403 with HTML body: category http_403, excerpt kept, legacy kind/retry contract preserved", async () => {
+    const warn = vi.fn();
+    const fetchImpl = vi.fn(async () =>
+      textResponse("<html><head><title>403 Forbidden</title></head><body>edge-block-marker-403</body></html>", {
+        status: 403,
+        contentType: "text/html",
+        statusText: "Forbidden",
+      })
+    );
+    const err = await captureError(diagClient(fetchImpl, { warn }));
+    // Pre-F-01 contract for unparseable error bodies: kind transient,
+    // retryable only on 5xx — unchanged so retry semantics cannot regress.
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(err.diagnostics).toMatchObject({ category: "http_403", status: 403, statusText: "Forbidden", contentType: "text/html" });
+    expect(err.diagnostics!.bodyExcerpt).toContain("edge-block-marker-403");
+    const logged = warn.mock.calls.map((c: unknown[]) => JSON.stringify(c)).join("\n");
+    expect(logged).toContain("edge-block-marker-403");
+    expect(logged).toContain("http_403");
+  });
+
+  it("3. HTTP 403 with plain text body is diagnosable", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("Forbidden: ip temporarily blocked", { status: 403 }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.diagnostics!.category).toBe("http_403");
+    expect(err.diagnostics!.bodyExcerpt).toContain("ip temporarily blocked");
+  });
+
+  it("4. HTTP 429 text body: category http_429, legacy non-retryable transient preserved", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("Too Many Requests", { status: 429 }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.diagnostics!.category).toBe("http_429");
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("5. HTTP 500 HTML body retries with backoff (maxRetries) then throws http_5xx", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("upstream exploded", { status: 500, contentType: "text/html" }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.diagnostics!.category).toBe("http_5xx");
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // 1 + maxRetries 2
+  });
+
+  it("6. Empty 200 body: permanent invalid-json error with empty_body category", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("", { status: 200 }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("permanent");
+    expect(err.message).toBe("torn api returned invalid json");
+    expect(err.diagnostics!.category).toBe("empty_body");
+    expect(err.diagnostics!.bodyExcerpt).toBeNull();
+  });
+
+  it("7. Invalid JSON on 200: permanent error with invalid_json category", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("{not json at all", { status: 200, contentType: "application/json" }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("permanent");
+    expect(err.diagnostics!.category).toBe("invalid_json");
+    expect(err.diagnostics!.bodyExcerpt).toContain("{not json at all");
+  });
+
+  it("8. Timeout: TornNetworkError timedOut with timeout category", async () => {
+    const fetchImpl = vi.fn(async () => {
+      const e = new Error("The operation was aborted");
+      e.name = "TimeoutError";
+      throw e;
+    });
+    const client = diagClient(fetchImpl);
+    const err = await captureError(client);
+    expect(err).toBeInstanceOf(TornApiError);
+    expect(err.kind).toBe("network");
+    expect(err.diagnostics).toMatchObject({ category: "timeout", status: null });
+  });
+
+  it("8b. Connection failure: network_error category, not timed out", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("network");
+    expect(err.diagnostics!.category).toBe("network_error");
+  });
+
+  it("9. Sensitive body content is redacted in diagnostics and logs (no secret material)", async () => {
+    const warn = vi.fn();
+    const leaky = `denied for ApiKey TESTKEY123 bearer abcdefghij key=zzz999 secret=hunter2 user jane@example.com {"token":"tok-12345"} {'api_key': 'shhh-2222'} key = "shhh-3333" password is shhh-6666`;
+    const fetchImpl = vi.fn(async () => textResponse(leaky, { status: 403 }));
+    const err = await captureError(diagClient(fetchImpl, { warn }));
+    const excerpt = err.diagnostics!.bodyExcerpt ?? "";
+    for (const secret of ["TESTKEY123", "abcdefghij", "zzz999", "hunter2", "jane@example.com", "tok-12345", "shhh-2222", "shhh-3333", "shhh-6666"]) {
+      expect(excerpt).not.toContain(secret);
+    }
+    expect(excerpt).toContain("«redacted»");
+    const logged = warn.mock.calls.map((c: unknown[]) => JSON.stringify(c)).join("\n");
+    for (const secret of ["TESTKEY123", "abcdefghij", "zzz999", "hunter2", "jane@example.com", "tok-12345", "shhh-2222", "shhh-3333", "shhh-6666"]) {
+      expect(logged).not.toContain(secret);
+    }
+    // Error message itself never carries body content.
+    expect(err.message).toBe("torn api returned http 403");
+  });
+
+  it("10. Very large error body is bounded: excerpt capped, truncated flagged", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("x".repeat(200_000), { status: 403 }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.diagnostics!.bodyTruncated).toBe(true);
+    expect((err.diagnostics!.bodyExcerpt ?? "").length).toBeLessThanOrEqual(512);
+  });
+
+  it("11. HTTP 401 text body: category http_401", async () => {
+    const fetchImpl = vi.fn(async () => textResponse("Unauthorized", { status: 401 }));
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.diagnostics!.category).toBe("http_401");
+    expect(err.diagnostics!.status).toBe(401);
+  });
+
+  it("12. Parseable JSON without Torn error code + 403 keeps legacy permanent branch", async () => {
+    const fetchImpl = vi.fn(async () => textResponse(JSON.stringify({ ok: false }), { status: 403, contentType: "application/json" }));
+    const err = await captureError(diagClient(fetchImpl));
+    // Legacy: parseable body without error.code fell into the status branch
+    // (permanent below 500). Preserved; category still distinguishes it.
+    expect(err.kind).toBe("permanent");
+    expect(err.retryable).toBe(false);
+    expect(err.diagnostics!.category).toBe("http_403");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  /* Review fix round (B1/M1/M2/m1) */
+
+  it("13. B1: >8KB success JSON page parses fully (parse cap decoupled from diagnostics cap)", async () => {
+    const rows = Array.from({ length: 3000 }, (_, i) => ({ id: i, data: { note: `row-${i}-padding` } }));
+    const body = JSON.stringify({ log: rows });
+    expect(body.length).toBeGreaterThan(100_000);
+    const fetchImpl = vi.fn(async () => textResponse(body, { status: 200, contentType: "application/json" }));
+    const client = diagClient(fetchImpl);
+    const result = (await client.get("/user/log")) as { log: Array<{ id: number }> };
+    expect(result.log).toHaveLength(3000);
+    expect(result.log[2999]!.id).toBe(2999);
+  });
+
+  it("14. M1: rejecting text() at 403 maps to classified TornApiError (no raw escape)", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 403,
+          statusText: "Forbidden",
+          headers: { get: () => "text/html" },
+          text: async () => {
+            throw new Error("stream aborted mid-body");
+          },
+        }) as unknown as Response
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(false);
+    expect(err.diagnostics).toMatchObject({ category: "http_403", status: 403 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("15. M1: rejecting json() double at 500 retries then throws transient TornApiError", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 500,
+          statusText: "Internal Server Error",
+          headers: { get: () => null },
+          json: async () => {
+            throw new SyntaxError("Unexpected token");
+          },
+        }) as unknown as Response
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.kind).toBe("transient");
+    expect(err.retryable).toBe(true);
+    expect(err.diagnostics!.category).toBe("http_5xx");
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // 1 + maxRetries 2 — retry semantics preserved
+  });
+
+  it("16. M2: Torn error message text is redacted before it can persist", async () => {
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: "denied ApiKey TESTKEY123 bearer abc123secret" } }), {
+        status: 403,
+        contentType: "application/json",
+      })
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err.message).not.toContain("TESTKEY123");
+    expect(err.message).not.toContain("abc123secret");
+    expect(err.diagnostics!.bodyExcerpt ?? "").not.toContain("TESTKEY123");
+  });
+
+  it("17. m1: torn_error branch emits exactly one structured warn log", async () => {
+    const warn = vi.fn();
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: "Access level too low" } }), { status: 403, contentType: "application/json" })
+    );
+    await captureError(diagClient(fetchImpl, { warn }));
+    const errorWarns = warn.mock.calls.filter((c: unknown[]) => JSON.stringify(c[0]).includes('"category":"torn_error"'));
+    expect(errorWarns).toHaveLength(1);
+  });
+
+  it("18. Malformed shapes never escape raw: non-string error text + throwing headers.get", async () => {
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: 12345 } }), { status: 403, contentType: "application/json" })
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err).toBeInstanceOf(TornApiError);
+    expect(err.kind).toBe("access_denied");
+    expect(err.message).toBe("torn api error 16: 12345");
+
+    const throwingHeadersFetch = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 403,
+          statusText: "Forbidden",
+          headers: {
+            get: () => {
+              throw new Error("headers exploded");
+            },
+          },
+          text: async () => "plain forbidden body",
+        }) as unknown as Response
+    );
+    const err2 = await captureError(diagClient(throwingHeadersFetch));
+    expect(err2).toBeInstanceOf(TornApiError);
+    expect(err2.diagnostics).toMatchObject({ category: "http_403", contentType: null });
+    expect(err2.diagnostics!.bodyExcerpt).toContain("plain forbidden body");
+  });
+});
