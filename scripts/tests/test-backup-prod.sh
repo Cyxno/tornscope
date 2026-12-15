@@ -140,27 +140,27 @@ TAMPER_ROOT="$TMP/tamper-backups"
 mkdir -p "$TAMPER_ROOT"
 
 # 5a. Appended byte -> size + SHA-256 mismatch.
-cp -r "$newest_real" "$TAMPER_ROOT/pre-tampered"
+cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
 printf 'x' >> "$TAMPER_ROOT"/pre-tampered/*.sql.gz
 tamper_case "appended byte (size+sha mismatch)" "$TAMPER_ROOT"
 
 # 5b. Corrupted SHA256SUMS entry.
-rm -rf "$TAMPER_ROOT/pre-tampered"; cp -r "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
 sed -i -E 's/^[0-9a-f]{64}/0000000000000000000000000000000000000000000000000000000000000000/' "$TAMPER_ROOT/pre-tampered/SHA256SUMS"
 tamper_case "corrupted SHA256SUMS" "$TAMPER_ROOT"
 
 # 5c. Missing metadata.
-rm -rf "$TAMPER_ROOT/pre-tampered"; cp -r "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
 rm "$TAMPER_ROOT/pre-tampered/backup.meta"
 tamper_case "missing backup.meta" "$TAMPER_ROOT"
 
 # 5d. Missing artifact.
-rm -rf "$TAMPER_ROOT/pre-tampered"; cp -r "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
 rm "$TAMPER_ROOT"/pre-tampered/*.sql.gz
 tamper_case "missing artifact" "$TAMPER_ROOT"
 
 # 5e. Empty artifact.
-rm -rf "$TAMPER_ROOT/pre-tampered"; cp -r "$newest_real" "$TAMPER_ROOT/pre-tampered"
+rm -rf "$TAMPER_ROOT/pre-tampered"; cp -R "$newest_real" "$TAMPER_ROOT/pre-tampered"
 : > "$TAMPER_ROOT"/pre-tampered/*.sql.gz
 tamper_case "empty artifact" "$TAMPER_ROOT"
 
