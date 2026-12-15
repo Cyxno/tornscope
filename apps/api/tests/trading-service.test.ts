@@ -51,6 +51,22 @@ beforeAll(async () => {
     create: { itemId: ITEM_B, name: "Test Flower B", type: "Flower", marketPrice: null },
     update: { name: "Test Flower B", type: "Flower", marketPrice: null },
   });
+  // AUD-16 (2.17.0): zero-snapshot catalog prices no longer value anything
+  // (strict gating), so ITEM_A gets a FRESH snapshot — the valued-position
+  // and satisfied-target assertions below are then legitimately fresh,
+  // not legacy-ungated. ITEM_B stays unpriced AND unobserved.
+  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: ITEM_A } });
+  const nowA = new Date();
+  await db.tornItemPriceSnapshot.create({
+    data: {
+      itemId: ITEM_A,
+      price: 12_000n,
+      observedAt: nowA,
+      observedDay: new Date(Date.UTC(nowA.getUTCFullYear(), nowA.getUTCMonth(), nowA.getUTCDate())),
+      source: "torn_items_market_price",
+      quality: "observed",
+    },
+  });
 });
 
 afterAll(async () => {
@@ -167,6 +183,10 @@ suite("trading service", () => {
   });
 
   it("item intelligence composes price, position, watchlist, targets — history honestly absent", async () => {
+    // History must be honestly absent here (2.17.0 beforeAll seeds a fresh
+    // ITEM_A snapshot for the strict AUD-16 fixtures) — clear it for this
+    // case and restore the fresh snapshot afterwards for later cases.
+    await clearSnapshots(ITEM_A);
     const w = await createWatchlistItem(userA, { itemId: ITEM_A, note: "intel" });
     const target = await createPriceTarget(userA, { itemId: ITEM_A, direction: "below", thresholdPrice: 11_000 });
     const intel = await getItemIntelligence(userA, ITEM_A);
@@ -179,6 +199,7 @@ suite("trading service", () => {
     expect(intel.recentTransactions.length).toBeGreaterThan(0);
     await deletePriceTarget(userA, target.id);
     await deleteWatchlistItem(userA, w.id);
+    await seedSnapshots(ITEM_A, [{ daysAgo: 0, price: 12_000n }]); // restore fresh AUD-16 fixture
   });
 
   it("users only ever see their own trading data (404 across profiles)", async () => {
@@ -328,9 +349,15 @@ suite("trading service", () => {
     } finally {
       await clearSnapshots(ITEM_A);
     }
-    // No observation at all ⇒ legacy path (freshness unknowable): valued.
+    // AUD-16 (2.17.0) strict zero-snapshot gating: NO observation at all
+    // (explicit null freshness from the groupBy-max) ⇒ NOT valued.
+    // This replaces the pre-2.17.0 legacy expectation (valued) and is
+    // strictly stronger: a priced catalog row with zero snapshots must
+    // never produce marketValue/unrealized figures.
     const posAfter = (await listPortfolio(userA)).positions.find((p) => p.itemId === ITEM_A);
-    expect(posAfter!.marketValue).not.toBeNull();
+    expect(posAfter!.marketValue).toBeNull();
+    expect(posAfter!.unrealizedPnl).toBeNull();
+    expect(posAfter!.averageCost).not.toBeNull(); // basis figures unaffected
   });
 
   it("AUD-45 zero-quantity ghost position is excluded from coverage denominators", async () => {

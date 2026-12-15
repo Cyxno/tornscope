@@ -82,6 +82,61 @@ export function parseCatalogMarketPrice(raw: unknown): bigint | null {
   return BigInt(raw);
 }
 
+/**
+ * AUD-47 (2.17.0) write-side sanity band: a new catalog price STRICTLY
+ * more than 10× or STRICTLY less than 0.1× the stored catalog price is
+ * treated as a glitch READING for catalog purposes. Exactly 10× / 0.1×
+ * still writes. No stored price (first price ever, or stored null/0)
+ * can never be an outlier.
+ */
+export const CATALOG_PRICE_OUTLIER_FACTOR = 10n;
+
+/** True when `newPrice` is outside the 10× band around `storedPrice`. */
+export function isCatalogPriceOutlier(
+  newPrice: bigint | null,
+  storedPrice: bigint | null | undefined
+): boolean {
+  if (newPrice == null || newPrice <= 0n) return false;
+  if (storedPrice == null || storedPrice <= 0n) return false;
+  return newPrice > storedPrice * CATALOG_PRICE_OUTLIER_FACTOR || newPrice * CATALOG_PRICE_OUTLIER_FACTOR < storedPrice;
+}
+
+/** Within-band check between two positive prices (either direction). */
+function withinOutlierBand(a: bigint, b: bigint): boolean {
+  return a > 0n && b > 0n && a <= b * CATALOG_PRICE_OUTLIER_FACTOR && b <= a * CATALOG_PRICE_OUTLIER_FACTOR;
+}
+
+/**
+ * AUD-47 (2.17.0): catalog-entry sanity pass over one sync payload.
+ * Outlier readings (see isCatalogPriceOutlier) become `marketPrice:
+ * null` — "unknown" for the catalog upsert, whose COALESCE then
+ * preserves the stored price. The INPUT entries are never mutated:
+ * snapshot recording must keep using the raw entries (evidence
+ * integrity — a rejected-for-catalog day is still recorded raw, and
+ * the read-side outlier cleaning decides what statistics use).
+ *
+ * Regime recovery (one daily cycle late, by design): a genuine >10×
+ * regime jump is held on its first day, but that day's snapshot records
+ * the jump raw. The caller passes the latest PRE-TODAY snapshot price
+ * per item as `corroboratingPrices`; when it corroborates the
+ * candidate (within the same 10× band) the new price writes through.
+ * Requiring a previous-day snapshot means a same-day glitch reading
+ * corroborated only by itself is still held for the whole day, while
+ * a sustained regime is accepted from the next day's sync onward.
+ */
+export function applyCatalogPriceSanity(
+  entries: readonly CatalogEntry[],
+  storedPrices: ReadonlyMap<number, bigint>,
+  corroboratingPrices?: ReadonlyMap<number, bigint>
+): CatalogEntry[] {
+  return entries.map((entry) => {
+    if (!isCatalogPriceOutlier(entry.marketPrice, storedPrices.get(entry.itemId))) return entry;
+    const corroborating = corroboratingPrices?.get(entry.itemId);
+    if (corroborating !== undefined && withinOutlierBand(entry.marketPrice!, corroborating)) return entry;
+    return { ...entry, marketPrice: null };
+  });
+}
+
 /** UTC start of the day containing `d` — the dedupe window boundary. */
 export function utcDayStart(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));

@@ -4,6 +4,7 @@ import { ensureSyncStates, getSyncStates, setSetting, getSetting, recordSyncRun 
 import { CAPABILITY_RECHECK_SECONDS, hasCompleteCapabilityShape, normalizeCapabilitiesWithFallback, resourceAllowed, SYNC_HEALTH_POLICY, SYNC_RESOURCES, SYNC_JOB_NAME, buildSyncJobId, type SyncResource } from "@tornscope/shared";
 import { getPrismaClient } from "@tornscope/database";
 import { logger } from "./env.js";
+import { mapWithConcurrency, resolveBoundedConcurrency } from "./concurrency.js";
 
 /**
  * Scheduler tick: for every user with an active credential, ensure sync
@@ -25,41 +26,12 @@ const BOOTSTRAP_FLAG = "scheduler_bootstrap_done";
  * (scheduler-tick.ts withDeadline) — the pool only shortens the tick, it
  * does not extend its budget.
  */
-const SCHEDULER_USER_CONCURRENCY = ((): number => {
-  const parsed = Number(process.env.SCHEDULER_USER_CONCURRENCY);
-  return Number.isFinite(parsed) ? Math.min(32, Math.max(1, Math.round(parsed))) : 8;
-})();
+const SCHEDULER_USER_CONCURRENCY = resolveBoundedConcurrency(process.env.SCHEDULER_USER_CONCURRENCY);
 
-export type Settled<T> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: unknown };
-
-/**
- * Bounded-concurrency map with Promise.allSettled semantics: at most
- * `limit` invocations in flight, results in input order, one item's
- * failure never aborts the others.
- */
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<Array<Settled<R>>> {
-  const results: Array<Settled<R>> = new Array(items.length);
-  const laneCount = Math.max(1, Math.min(Math.floor(limit) || 1, items.length));
-  let next = 0;
-  const lane = async (): Promise<void> => {
-    for (;;) {
-      const index = next;
-      next += 1;
-      if (index >= items.length) return;
-      try {
-        results[index] = { status: "fulfilled", value: await fn(items[index]!, index) };
-      } catch (reason) {
-        results[index] = { status: "rejected", reason };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: laneCount }, () => lane()));
-  return results;
-}
+// AUD-21 (2.17.0): the pool itself now lives in concurrency.ts (shared
+// with the alerts/notifications engines); re-exported here so existing
+// scheduler.js importers/tests keep working unchanged.
+export { mapWithConcurrency, resolveBoundedConcurrency, type Settled } from "./concurrency.js";
 
 /**
  * Known-denied resources are never claimed, decrypted or handed to a handler

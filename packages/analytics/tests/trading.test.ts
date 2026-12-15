@@ -352,10 +352,21 @@ describe("buildTradingMarketView", () => {
     expect(buildTradingMarketView(base, 150, { nowSec, priceObservedAtSec: nowSec - 3600 }).marketValue).toBe(1500);
   });
 
-  it("AUD-16 impossibly future-dated observation does not value; no observation = legacy path", () => {
+  it("AUD-16 (2.17.0) future-dated observation does not value; EXPLICIT null observation is NOT fresh, omitted freshness stays legacy", () => {
+    // 2.17.0 strict zero-snapshot gating: a freshness object that was
+    // actually supplied (catalog-based callers always supply one) with
+    // priceObservedAtSec === null means "this item has ZERO observations"
+    // — the catalog price is unobserved and must not value anything.
+    // This REPLACES the pre-2.17.0 expectation (null ⇒ valued at 1500);
+    // it is stricter, not weaker. Legacy callers that supply NO freshness
+    // argument at all keep the old ungated behaviour (cannot judge age).
     const nowSec = 1_800_000_000;
     expect(buildTradingMarketView(base, 150, { nowSec, priceObservedAtSec: nowSec + 3600 }).marketValue).toBeNull();
-    expect(buildTradingMarketView(base, 150, { nowSec, priceObservedAtSec: null }).marketValue).toBe(1500);
+    expect(buildTradingMarketView(base, 150, { nowSec, priceObservedAtSec: null }).marketValue).toBeNull();
+    expect(buildTradingMarketView(base, 150, { nowSec, priceObservedAtSec: null }).unrealizedPnl).toBeNull();
+    expect(buildTradingMarketView(base, 150).marketValue).toBe(1500); // legacy: freshness undefined
+    expect(evaluatePriceTarget("below", 100, 90, { nowSec, priceObservedAtSec: null })).toBeNull();
+    expect(evaluatePriceTarget("below", 100, 90)).toBe(true); // legacy: freshness undefined
     expect(evaluatePriceTarget("below", 100, 90, { nowSec, priceObservedAtSec: nowSec - 72 * 3600 })).toBeNull();
     expect(evaluatePriceTarget("below", 100, 90, { nowSec, priceObservedAtSec: nowSec - 3600 })).toBe(true);
   });

@@ -308,8 +308,17 @@ export async function getOpportunities(
     if (filters.minConfidence === "complete" && summary.dataConfidence !== "complete") continue;
     if (filters.minConfidence === "partial" && summary.dataConfidence === "unavailable") continue;
     const targets = targetsByItem.get(itemId) ?? [];
+    // AUD-16 (2.17.0): catalog-based caller — always supply the explicit
+    // last-observation freshness (null = zero snapshots ⇒ not fresh),
+    // never the legacy ungated path. Gated items are fresh by the
+    // summarizer's gates, so this changes nothing for listed items; it
+    // makes the zero-snapshot case strict by construction.
     const targetMatches = targets.some(
-      (t) => evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice) === true
+      (t) =>
+        evaluatePriceTarget(t.direction as "below" | "above", Number(t.thresholdPrice), currentPrice, {
+          nowSec,
+          priceObservedAtSec: sec(lastByItem.get(itemId) ?? null),
+        }) === true
     );
     items.push(
       toEvaluationView(itemId, cat, summary, {
@@ -540,6 +549,13 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   // outlier band (that semantic stays a WS1 decision).
   const p7 = points.filter((p) => p.t >= since7 && p.t <= nowSec + DEAL_FUTURE_TOLERANCE_SECONDS);
 
+  // AUD-16 (2.17.0): explicit freshness (null = zero snapshots) shared by
+  // the position valuation and the target-satisfaction views below.
+  const targetFreshness = {
+    nowSec,
+    priceObservedAtSec: snapDesc.length ? Math.floor(snapDesc[0]!.observedAt.getTime() / 1000) : null,
+  };
+
   const position = (() => {
     if (!posRow) return null;
     // AUD-01 review F1: legacy rows can carry negative/unsafe "known"
@@ -561,7 +577,8 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
           realizedPnl: realizedSafe ?? 0,
           realizedPnlComplete: posRow.realizedPnlComplete && realizedSafe !== null,
         },
-        currentPrice
+        currentPrice,
+        targetFreshness
       ).averageCost,
       totalCostBasis: knownEffective ? basisSafe : null,
       costBasisKnown: knownEffective,
@@ -569,11 +586,8 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   })();
 
   // AUD-16 review F9: target satisfaction on this surface honors the same
-  // freshness gate as portfolio valuation (latest snapshot observation).
-  const targetFreshness = {
-    nowSec,
-    priceObservedAtSec: snapDesc.length ? Math.floor(snapDesc[0]!.observedAt.getTime() / 1000) : null,
-  };
+  // freshness gate as portfolio valuation (latest snapshot observation,
+  // hoisted above so position valuation shares the same explicit object).
   const targets = targetRows.map((t) => ({
     id: t.id,
     direction: t.direction as "below" | "above",

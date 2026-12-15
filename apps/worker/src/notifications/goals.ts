@@ -1,7 +1,7 @@
 import { getGoalFacts, getPrismaClient } from "@tornscope/database";
 import { buildGoalView, deriveInsights, GOAL_MILESTONE_FRACTIONS, goalMetricRegistry, reachedMilestone, type GoalLike } from "@tornscope/analytics";
 import { notificationType } from "@tornscope/shared";
-import { ingest, type IngestContext } from "./engine.js";
+import { ingest, type IngestContext } from "./ingest.js";
 import type { SystemStatePatch } from "./producers.js";
 
 /**

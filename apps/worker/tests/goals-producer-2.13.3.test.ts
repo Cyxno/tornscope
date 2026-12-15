@@ -48,7 +48,10 @@ vi.mock("@tornscope/analytics", async (importOriginal) => {
   };
 });
 
-vi.mock("../src/notifications/engine.js", () => ({
+// AUD-37 (2.17.0): goals.ts now imports ingest from ingest.ts (cycle
+// broken) — mock that seam. The IngestContext type below still comes
+// from engine.js, proving the compatibility re-export works.
+vi.mock("../src/notifications/ingest.js", () => ({
   ingest: ingestMock,
 }));
 
