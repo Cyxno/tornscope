@@ -84,7 +84,9 @@ echo "    target:  $dest/$dump_name"
 [[ "$DRY_RUN" -eq 1 ]] && echo "    mode:    DRY-RUN (nothing will be executed or changed)"
 
 # ---- Backup ------------------------------------------------------------
-run mkdir -p "$dest"
+# mkdir -m 700 from the start: the .env copy below must never sit in a
+# briefly world-readable directory (chmod backstop further down kept).
+run mkdir -m 700 -p "$dest"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   printf '[dry-run] docker compose -f %q exec -T postgres pg_dump -U %q -d %q | gzip > %q\n' \
@@ -127,7 +129,12 @@ if [[ "${#candidates[@]}" -gt 0 ]]; then
 fi
 for dir in "${candidates[@]}"; do
   base="$(basename "$dir")"
-  # Belt and braces: never touch anything but this script's own output.
+  # Belt and braces: direct child of BACKUP_ROOT and this script's own
+  # output pattern only — anything else is skipped, never deleted.
+  case "$dir" in
+    "$BACKUP_ROOT"/pre-*) ;;
+    *) echo "    skip (outside BACKUP_ROOT/pre-*): $dir"; idx=$((idx + 1)); continue ;;
+  esac
   if [[ ! "$base" =~ ^pre-[0-9]{8}-[0-9]{6}$ ]]; then
     echo "    skip (not a backup-prod directory): $dir"
     idx=$((idx + 1))

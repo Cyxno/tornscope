@@ -11,6 +11,10 @@ import { roundDecimalHalfUp } from "@tornscope/shared";
  * 12.5%); output is the fixed 2-decimal string WITHOUT sign or "%" —
  * callers keep their existing sign prefix and layout untouched.
  */
+export function formatPercentFixed(value: number, digits: 0 | 1 | 2): string {
+  return roundDecimalHalfUp(value, digits).toFixed(digits);
+}
+
 export function formatPercentFixed2(value: number): string {
-  return roundDecimalHalfUp(value, 2).toFixed(2);
+  return formatPercentFixed(value, 2);
 }
