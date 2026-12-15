@@ -71,11 +71,15 @@ services:
   # One-shot migration runner. Reuses the published API image (same
   # filesystem as the api.Dockerfile "migrator" stage it was built from), so
   # no fourth package is needed; the entrypoint/working_dir override reproduces
-  # the migrator stage's exact command.
+  # the migrator stage's exact command. The Prisma CLI is PINNED to the
+  # lockfile version (6.19.3): an unpinned `npx prisma` silently fetches
+  # the latest registry release, which broke when Prisma 8 removed
+  # `migrate deploy` (found in the 2.17.0 rehearsal; production compose
+  # carries the same pin).
   migrate:
     image: ${TORNSCOPE_REGISTRY:-ghcr.io/cyxno}/tornscope-api:${TORNSCOPE_VERSION:-latest}
     working_dir: /app/packages/database
-    entrypoint: ["npx", "prisma", "migrate", "deploy"]
+    entrypoint: ["npx", "--yes", "prisma@6.19.3", "migrate", "deploy"]
     # AUD-42 (F-5): same hardening as the long-running services (the image
     # already runs as the non-root tornscope user via its runtime stage).
     security_opt:
