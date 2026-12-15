@@ -3,7 +3,6 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { getPrismaClient } from "@tornscope/database";
 import { TtlMap } from "@tornscope/shared";
 import { env, parseAllowedOrigins, resolveProfileCreationLimit } from "./env.js";
-import { AppError } from "./errors.js";
 
 /**
  * Browser-bound anonymous identity.

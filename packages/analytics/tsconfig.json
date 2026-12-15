@@ -2,9 +2,19 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "noUnusedLocals": true
   },
-  "include": ["src"],
-  "exclude": ["tests", "dist"],
-  "references": [{ "path": "../shared" }]
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "tests",
+    "dist"
+  ],
+  "references": [
+    {
+      "path": "../shared"
+    }
+  ]
 }

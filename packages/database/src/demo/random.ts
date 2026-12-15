@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DAY, type DemoDayKind } from "./constants.js";
+import { DAY } from "./constants.js";
 
 /**
  * Bucketed deterministic randomness for demo generation.

@@ -10,8 +10,6 @@ export function formatRelative(ts: number | null | undefined): string {
   return `${Math.floor(diff / 86_400)}d ago`;
 }
 
-const p2 = (n: number) => String(n).padStart(2, "0");
-
 /**
  * Absolute datetime rendered in the user's configured IANA timezone
  * (falls back to UTC), European order: "06-09-2026 14:35".

@@ -89,24 +89,19 @@ async function main(): Promise<void> {
     return;
   }
 
-  let deletedDrugs = 0;
-  let deletedConsumption = 0;
   const BATCH = 200;
   for (let i = 0; i < invalid.length; i += BATCH) {
     const batch = invalid.slice(i, i + BATCH);
     const batchRefs = batch.map((r) => r.sourceRef);
     const batchUsers = [...new Set(batch.map((r) => r.userId))];
-    const result = await db.$transaction(async (tx) => {
-      const d1 = await tx.drugEvent.deleteMany({
+    await db.$transaction(async (tx) => {
+      await tx.drugEvent.deleteMany({
         where: { sourceRef: { in: batchRefs }, userId: { in: batchUsers } },
       });
-      const d2 = await tx.consumptionEvent.deleteMany({
+      await tx.consumptionEvent.deleteMany({
         where: { sourceRef: { in: batchRefs }, userId: { in: batchUsers } },
       });
-      return d1.count + d2.count;
     });
-    deletedDrugs += result;
-    deletedConsumption += result;
   }
   // Recount precisely for the report.
   const drugsLeft = await db.drugEvent.count({

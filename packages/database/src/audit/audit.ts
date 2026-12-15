@@ -139,13 +139,12 @@ async function main(): Promise<void> {
     });
 
     // Structured-event coverage windows per domain.
-    const [drugWindow, moneyWindow, rehabWindow, transitionWindow, tornEventWindow, timelineWindow, networthWindow] = await Promise.all([
+    const [drugWindow, moneyWindow, rehabWindow, transitionWindow, tornEventWindow, networthWindow] = await Promise.all([
       db.drugEvent.aggregate({ where: { userId: user.id }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
       db.moneyEvent.aggregate({ where: { userId: user.id }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
       db.rehabEvent.aggregate({ where: { userId: user.id }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
       db.travelTransition.aggregate({ where: { userId: user.id }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
       db.timelineEvent.aggregate({ where: { userId: user.id, type: "torn_event" }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
-      db.timelineEvent.aggregate({ where: { userId: user.id }, _min: { occurredAt: true }, _max: { occurredAt: true }, _count: { _all: true } }),
       db.networthSnapshot.aggregate({ where: { userId: user.id }, _min: { capturedAt: true }, _max: { capturedAt: true }, _count: { _all: true } }),
     ]);
 

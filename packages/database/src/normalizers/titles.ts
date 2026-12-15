@@ -86,8 +86,6 @@ export const TRAVEL_TRANSITION_TYPES = [
 
 export type TravelTransitionType = (typeof TRAVEL_TRANSITION_TYPES)[number];
 
-const COUNTRY_ID_KEYS = ["destination", "origin", "area", "country", "country_id"];
-
 function pickCountryId(data: LogRecord, keys: string[]): number | null {
   for (const key of keys) {
     const value = data[key];

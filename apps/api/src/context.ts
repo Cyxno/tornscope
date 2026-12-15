@@ -1,15 +1,8 @@
 import { RateLimiter, TornApiClient, TornEndpoints, type TornClientLogger } from "@tornscope/torn-api";
 import { EncryptionService, encryptionFromEnv, getPrismaClient, type PrismaClientType } from "@tornscope/database";
 import { Queue } from "bullmq";
-import { createSyncQueueOptions, SYNC_QUEUE } from "@tornscope/shared";
+import { createSyncQueueOptions, SYNC_QUEUE, type StoredCredential } from "@tornscope/shared";
 import { env, logger } from "./env.js";
-
-/** Shape needed to decrypt a stored credential. */
-export interface StoredCredential {
-  encryptedKey: string;
-  iv: string;
-  authTag: string;
-}
 
 /**
  * API runtime context: database, encryption, Torn endpoints, sync queue

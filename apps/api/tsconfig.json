@@ -3,9 +3,30 @@
   "compilerOptions": {
     "outDir": "dist",
     "rootDir": "src",
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "noUnusedLocals": true
   },
-  "include": ["src"],
-  "exclude": ["tests", "dist"],
-  "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/analytics" }, { "path": "../../packages/torn-api" }, { "path": "../../packages/database" }]
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "tests",
+    "dist"
+  ],
+  "references": [
+    {
+      "path": "../../packages/shared"
+    },
+    {
+      "path": "../../packages/analytics"
+    },
+    {
+      "path": "../../packages/torn-api"
+    },
+    {
+      "path": "../../packages/database"
+    }
+  ]
 }

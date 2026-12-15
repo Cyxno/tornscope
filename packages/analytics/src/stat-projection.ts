@@ -1,5 +1,5 @@
 import type { Projection, ProjectionConfidence, ProjectionInsufficientReason, ProjectionLookbackDays } from "@tornscope/shared";
-import { PROJECTION_POLICY, type ProjectionPoint } from "./projection.js";
+import { type ProjectionPoint } from "./projection.js";
 
 /**
  * EMPIRICAL COMPOUNDING — battle-stat goal projection (semantic audit 2.0;

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { env as publicEnv } from "$env/dynamic/public";
   import type { NotificationsStatusResponse, NotificationHistoryResponse, AlertRuleDto } from "@tornscope/shared";
-  import { CAPABILITY_LABELS, DELIVERY_REASON_LABELS, DELIVERY_STATUSES, HEADSUP_PRE_OPTIONS, NOTIFICATION_GROUPS, NOTIFICATION_TYPES, alertTrigger, type DeliveryReason, type DeliveryStatus } from "@tornscope/shared";
+  import { CAPABILITY_LABELS, DELIVERY_REASON_LABELS, DELIVERY_STATUSES, HEADSUP_PRE_OPTIONS, NOTIFICATION_GROUPS, NOTIFICATION_TYPES, TYPE_CONFIG_DEFAULTS, alertTrigger, type DeliveryReason, type DeliveryStatus } from "@tornscope/shared";
   import { HEADSUP_PREF_KEYS, parseHeadsupCue, parseHeadsupSound } from "$lib/prefs";
   import { endpoints, ApiClientError } from "$lib/api";
   import { me } from "$lib/state.svelte";
@@ -596,7 +596,7 @@
                             type="time"
                             class="input"
                             title={`Profile timezone (${timezone})`}
-                            value={minutesToTime(status.preferences.typeConfig.summaryTimeMin)}
+                            value={minutesToTime(status.preferences.typeConfig.summaryTimeMin ?? TYPE_CONFIG_DEFAULTS.summaryTimeMin)}
                             onchange={(e) => {
                               const v = (e.currentTarget as HTMLInputElement).value;
                               if (!v) return;

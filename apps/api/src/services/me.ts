@@ -19,13 +19,11 @@ import {
   SYNC_JOB_NAME,
   DEMO_USER_EMAIL,
   normalizeTypeConfig,
-  type CapabilityChange,
   type KeyCapabilities,
   type SyncResource,
 } from "@tornscope/shared";
 import { normalizeDonatorStatus, type TornEndpoints } from "@tornscope/torn-api";
 import {
-  deleteEmptyProfile,
   ensureSyncStates,
   findNonDemoProfileByTornId,
   getPrismaClient,

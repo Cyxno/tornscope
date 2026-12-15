@@ -31,17 +31,7 @@ const DOMAIN_LABELS: Array<{ domain: string; label: string }> = [
   { domain: "special", label: "Special rewards" },
 ];
 
-interface DomainAggregate {
-  domain: string;
-  count: bigint;
-  cashInput: bigint | null;
-  cashReward: bigint | null;
-  netValue: bigint | null;
-  points: bigint | null;
-  tokens: bigint | null;
-  unpriced: bigint;
-  lastActivityAt: Date | null;
-}
+
 
 export async function getActivitySummary(userId: string, rangeInput: DateRangeInput): Promise<ActivitySummaryResponse> {
   const db = getPrismaClient();

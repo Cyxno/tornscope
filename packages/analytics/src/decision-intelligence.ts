@@ -196,9 +196,6 @@ export function scaledMad(values: ReadonlyArray<number>): number | null {
   return median(values.map((v) => Math.abs(v - med)))! * 1.4826;
 }
 
-/** Provenance worst-of ladder (re-uses the energy module's semantics). */
-import { worstProvenance } from "./energy.js";
-
 /** Confidence grades how much evidence supports the comparison. */
 function confidenceFor(recentEvents: number, baselineCoveredDays: number, provenance: Provenance): DecisionConfidence {
   const thin = recentEvents < 5 || baselineCoveredDays < 15;
@@ -233,12 +230,6 @@ export interface DomainCoverage {
 interface BuildInput {
   facts: DecisionFacts;
   coverage: DomainCoverage;
-}
-
-function coveredDaysOf(events: ReadonlyArray<{ t: number }>, from: number, to: number): number {
-  const days = new Set<number>();
-  for (const e of events) if (e.t >= from && e.t < to) days.add(Math.floor(e.t / DAY));
-  return days.size;
 }
 
 /** Comparisons need meaningful coverage in BOTH windows or they are suppressed. */
