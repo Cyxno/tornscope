@@ -647,10 +647,21 @@ suite("deal finder service", () => {
     await upsertCatalog(UTCPAIR, "P1 Utc Pair", 1000n);
     const now = new Date();
     const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const r = await bucketDelta(async () => {
+    const seedStraddle = async () => {
       await seedSnapshots(UTCPAIR, [[7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n]]);
       await seedSnapshotsAt(UTCPAIR, [new Date(utcMidnight - 60_000), new Date(utcMidnight + 60_000)]);
-    });
+    };
+    let r = await bucketDelta(seedStraddle);
+    if (r.d7 !== 1) {
+      // Parallel suites seed the shared catalog concurrently; another
+      // suite's item crossing >=7 distinct days inside the measurement
+      // window inflates the GLOBAL delta by one (observed in CI: d7=2
+      // twice at the same scheduling point). The crossing is a one-time
+      // event — clean up and measure once more before asserting.
+      await cleanupItem(UTCPAIR);
+      await upsertCatalog(UTCPAIR, "P1 Utc Pair", 1000n);
+      r = await bucketDelta(seedStraddle);
+    }
     // 5 distinct days + the two UTC days straddling midnight = 7 distinct days.
     expect(r.d7).toBe(1);
     await cleanupItem(UTCPAIR);
@@ -694,9 +705,16 @@ suite("deal finder service", () => {
     // bucketDelta (not two bare reads): the 60s scan cache plus parallel
     // suites seeding the shared catalog otherwise leak into the second
     // read and move the GLOBAL coverage counts (flake: 7→8, 8→9).
-    const r = await bucketDelta(async () => {
+    const seedEmpty = async () => {
       await upsertCatalog(EMPTY, "P1 Empty", 1000n);
-    });
+    };
+    let r = await bucketDelta(seedEmpty);
+    if (r.d7 !== 0 || r.d14 !== 0) {
+      // Same one-time parallel-seeding interference as the straddle test:
+      // re-measure once from a clean slate before asserting.
+      await cleanupItem(EMPTY);
+      r = await bucketDelta(seedEmpty);
+    }
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
     expect(r.after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
