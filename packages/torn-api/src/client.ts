@@ -340,10 +340,15 @@ export class TornApiClient {
     // a failed .json() parse. Kind/retryable mapping below is preserved
     // branch-for-branch from the previous implementation; diagnostics are
     // additive (error.diagnostics + one structured warn log per failure).
-    const contentType =
-      typeof (response as { headers?: { get?: unknown } }).headers?.get === "function"
-        ? ((response.headers as Headers).get("content-type") ?? null)
-        : null;
+    let contentType: string | null = null;
+    try {
+      contentType =
+        typeof (response as { headers?: { get?: unknown } }).headers?.get === "function"
+          ? ((response.headers as Headers).get("content-type") ?? null)
+          : null;
+    } catch {
+      contentType = null; // malformed headers object — diagnostics degrade, never throw
+    }
     const statusText = (response as { statusText?: unknown }).statusText;
     // Parse budget is status-dependent and GENEROUS: Torn success pages are
     // paginated JSON that legitimately reach hundreds of KB, so the parse

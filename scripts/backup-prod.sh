@@ -169,7 +169,7 @@ verify_backup_dir() { # verify_backup_dir <dir>; returns 0 only if ALL checks pa
   if [[ -f "$dir/backup.meta" ]]; then
     local compose_name
     compose_name="$(meta_get "$dir/backup.meta" compose_file)"
-    if [[ ! "$compose_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    if [[ -z "$compose_name" || "$compose_name" == */* ]]; then
       verify_bad "metadata compose_file missing or invalid: '$compose_name'"
     elif [[ -L "$dir/$compose_name" || ! -f "$dir/$compose_name" ]]; then
       verify_bad "missing compose copy: $compose_name"

@@ -87,12 +87,16 @@ export function redactBodyExcerpt(
   opts: { maxChars?: number; secret?: string | null } = {}
 ): { excerpt: string | null; truncated: boolean } {
   const maxChars = opts.maxChars ?? MAX_BODY_EXCERPT_CHARS;
+  // Defensive coercion (review minor): a malformed upstream payload (e.g.
+  // a numeric Torn error text) must degrade to a string excerpt, never a
+  // TypeError escaping the client's error classification.
+  const safeRaw = typeof raw === "string" ? raw : String(raw ?? "");
   // Bound the WORK first: the excerpt keeps only the head, so redaction
   // runs on a bounded prefix — a 200 KB body must never make a regex scan
   // quadratic (email pattern) or otherwise stall the request path.
   const workLimit = Math.max(maxChars * 4, maxChars);
-  let text = raw.length > workLimit ? raw.slice(0, workLimit) : raw;
-  const preTruncated = raw.length > workLimit;
+  let text = safeRaw.length > workLimit ? safeRaw.slice(0, workLimit) : safeRaw;
+  const preTruncated = safeRaw.length > workLimit;
   if (opts.secret && opts.secret.length >= 4) text = text.split(opts.secret).join(REDACTED);
   text = text
     .replace(/apikey\s+\S+/gi, `ApiKey ${REDACTED}`)

@@ -460,4 +460,33 @@ describe("TornApiClient HTTP diagnostics (F-01)", () => {
     const errorWarns = warn.mock.calls.filter((c: unknown[]) => JSON.stringify(c[0]).includes('"category":"torn_error"'));
     expect(errorWarns).toHaveLength(1);
   });
+
+  it("18. Malformed shapes never escape raw: non-string error text + throwing headers.get", async () => {
+    const fetchImpl = vi.fn(async () =>
+      textResponse(JSON.stringify({ error: { code: 16, error: 12345 } }), { status: 403, contentType: "application/json" })
+    );
+    const err = await captureError(diagClient(fetchImpl));
+    expect(err).toBeInstanceOf(TornApiError);
+    expect(err.kind).toBe("access_denied");
+    expect(err.message).toBe("torn api error 16: 12345");
+
+    const throwingHeadersFetch = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 403,
+          statusText: "Forbidden",
+          headers: {
+            get: () => {
+              throw new Error("headers exploded");
+            },
+          },
+          text: async () => "plain forbidden body",
+        }) as unknown as Response
+    );
+    const err2 = await captureError(diagClient(throwingHeadersFetch));
+    expect(err2).toBeInstanceOf(TornApiError);
+    expect(err2.diagnostics).toMatchObject({ category: "http_403", contentType: null });
+    expect(err2.diagnostics!.bodyExcerpt).toContain("plain forbidden body");
+  });
 });
