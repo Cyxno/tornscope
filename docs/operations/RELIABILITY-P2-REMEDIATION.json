@@ -1,0 +1,107 @@
+{
+  "report": "TornScope Reliability Release — P2 Remediation (F-01..F-04)",
+  "repository": "Cyxno/tornscope",
+  "branch": "fix/reliability-p2-remediation",
+  "base": "main@a0f178dc44f4c3dae04b2ceff8e724d4104c08bc",
+  "codeHead": "af3de8c349e9b5c5508507657836e12681f28bb0",
+  "pr": {"number": 34, "url": "https://github.com/Cyxno/tornscope/pull/34", "title": "fix(reliability): resolve four production stabilization findings", "state": "OPEN", "merged": false},
+  "finalStatus": "PASS — ALL FOUR P2 FINDINGS REMEDIATED, PR READY",
+  "baseline": {
+    "productionVersion": "2.16.0", "productionSha": "9eee32b3e798ada3591775a88c01315d674f214a",
+    "mainShaAtStart": "a0f178dc44f4c3dae04b2ceff8e724d4104c08bc",
+    "openPrsAtStart": "Dependabot only (#15-#30)",
+    "qualityBaseline": {"hermeticPassed": 2471, "pgRedisSuite": "2930/2930", "coverageLinesPct": 76.53, "lintWarnings": 0, "companionHarness": "98/98"}
+  },
+  "findings": [
+    {
+      "id": "F-01", "roadmap": "R-A1", "severity": "P2", "status": "resolved",
+      "title": "Torn API HTTP 403 diagnostics",
+      "implementation": "Bounded status-dependent body read (4MiB ok / 256KiB error parse caps; never-throw read boundedBody with readError state), TornApiError.diagnostics {category,status,statusText,contentType,redacted bodyExcerpt<=512,bodyTruncated,requestId,at}, structured warn log per failed response incl torn_error branch, Torn error message redacted before persistence, runner logs torn fields. Kind/retryable branch-for-branch preserved (verified by reviewer + retry-count tests).",
+      "files": ["packages/torn-api/src/client.ts", "packages/torn-api/src/errors.ts", "apps/worker/src/sync/runner.ts"],
+      "tests": "18 diagnostics its in packages/torn-api/tests/client.test.ts: 403 JSON/HTML/text, 429, 500-retry-count, empty, invalid JSON, timeout, connection failure, secret matrix (excerpt+logs+message), 200KB bounded, 401, parseable-no-code legacy, >100KB success page (B1), rejecting text()/json(), torn_error warn count, malformed shapes."
+    },
+    {
+      "id": "F-02", "roadmap": "R-A2", "severity": "P2", "status": "resolved",
+      "title": "BullMQ failed-job semantics",
+      "implementation": "failureClass handled|technical end-to-end: handler buckets handledCount/technicalCount (null=unknown, legacy-safe), honest per-class log messages, /api/system/health split fields (additive-optional, AUD-25 gated), web copy fixed, dlq-replay runbook rewritten. Retry/removal semantics unchanged; partial outcomes deliberately not counted as final failures.",
+      "files": ["apps/worker/src/failed-jobs.ts", "apps/worker/src/index.ts", "packages/shared/src/queues.ts", "packages/shared/src/contracts/system-health.ts", "apps/api/src/services/systemHealth.ts", "apps/web/src/lib/system-view.ts", "docs/runbooks/dlq-replay.md"],
+      "tests": "queue-wiring split/hydrate/boot-legacy, shared snapshot parse (legacy/split/garbage), failed-jobs integration (technical class, CI Redis), web system-view copy+split."
+    },
+    {
+      "id": "F-03", "roadmap": "R-A3", "severity": "P2", "status": "resolved",
+      "title": "Sync success masking category-walk failures",
+      "implementation": "classifySyncRunOutcome (shared pure): success/partial/failed. Runner: partial completes degraded-idle (category_failure, cursor enforced to claim value, lastSuccessAt frozen, errorCount++, short retry ladder, SyncRun partial, log sync partial, ok:true handled); all-attempted-failed records failed; success unchanged. Handler counts already-inserted pages of failed categories in records. Incidents/metrics/deriveResourcePhase consume the same outcome. Migration 42 widens SyncRun CHECK with 'partial' (expand-only).",
+      "files": ["apps/worker/src/sync/runner.ts", "apps/worker/src/sync/handlers.ts", "packages/shared/src/sync-health.ts", "packages/shared/src/contracts/sync.ts", "apps/api/src/services/syncStatus.ts", "packages/database/prisma/migrations/20261215130000_syncrun_partial_status/migration.sql", "packages/database/prisma/schema.prisma"],
+      "tests": "Shared classify/incidents/metrics (7 its), API phase first-run partial/failed (5 its), DB-gated runner partial/all-failed/recovery incl cursor+records+nextRunAt asserts, migration-safety static pin + live accept/reject."
+    },
+    {
+      "id": "F-04", "roadmap": "R-A4", "severity": "P2", "status": "resolved",
+      "title": "Backup integrity and checksums",
+      "implementation": "backup-prod.sh: backup.meta (non-secret key=value), post-create self-verification (artifact identity tornscope-<stamp>.sql.gz, non-empty, size+SHA-256 vs SHA256SUMS and meta, gzip integrity, .env+compose required, no symlinks, bare-filename SHA256SUMS lines) gating success+retention; read-only --verify <dir> (direct-child of BACKUP_ROOT only, VERIFY_SET guards empty arg); scope documented (PG dump+compose+.env+meta/sums in; Redis/AOF, images, other appdata out; Kopia explicitly unverified/out-of-scope; no schedule installed). Corruption-detection explicitly not tamper-evidence.",
+      "files": ["scripts/backup-prod.sh", "scripts/tests/test-backup-prod.sh", "docs/BACKUP.md"],
+      "tests": "19 checks mock-docker isolated: dry-run, real run+retention, verify happy path, tamper matrix (append, corrupt sums, missing meta/artifact/.env, empty, legacy, crafted dump_name, symlink, absolute-path sums), outside-root, --verify '', post-create-failure blocks retention."
+    }
+  ],
+  "commits": [
+    "ab59dd3 docs(operations): production stabilization report + findings",
+    "cfd8a0f fix(torn-api): diagnosticeerbare HTTP-fouten (F-01)",
+    "7bb4673 fix(worker): eerlijke BullMQ-final-failure-semantiek (F-02)",
+    "11cde09 fix(worker): eerlijke sync-outcome success/partial/failed (F-03)",
+    "20f07dd fix(scripts): backup-integriteit — metadata, zelfverificatie, --verify (F-04)",
+    "e423769 style(scripts): shellcheck SC2336 — cp -R in backup tests",
+    "a5f131c fix(torn-api): review fixes B1/M1/M2/m1/m2",
+    "1eaafea fix(worker): onbekende split blijft onbekend (m3) + queue-comment (n2)",
+    "e799952 fix(worker): sync-outcome minors m4/m5/m6/m7 (review)",
+    "f7d031d fix(scripts): backup verify hardening (m8/m9 review)",
+    "af3de8c fix(torn-api): malformed-shape guards (re-review minor)"
+  ],
+  "testResults": {
+    "hermetic": "2498 passed / 462 skipped / 0 failed (baseline 2471)",
+    "withLocalPG16": "2957 passed; 3 timeouts exclusively missing-local-Redis (privacy-rehab saveApiKey queue-add, sync-operational retry enqueue, failed-jobs-integration) — environmental, green in CI",
+    "lint": "0 errors 0 warnings", "typecheck": "clean", "svelteCheck": "0/0", "build": "green",
+    "securityAudit": "pnpm audit --prod --audit-level=high clean (local + CI)",
+    "shellcheck": "0 findings in new code; pre-existing SC1091 note + SC2337 legacy line only",
+    "backupScript": "19/19 checks pass (mock docker, tmp only)"
+  },
+  "ci": {"rollup": "SUCCESS", "verify": "SUCCESS", "audit": "SUCCESS", "docker": "SUCCESS", "run": 49536129590, "url": "https://github.com/Cyxno/tornscope/actions/runs/49536129590"},
+  "independentReview": {
+    "round1": "BLOCK — B1 (8KB cap broke success payloads, probe-proven), M1 (raw read escapes), M2 (unredacted Torn error message persists), minors m1-m9, nits n1-n4",
+    "fixes": "a5f131c (B1/M1/M2/m1/m2), 1eaafea (m3/n2), e799952 (m4/m5/m6/m7/n1), f7d031d (m8/m9), af3de8c (re-review minor)",
+    "round2": "APPROVE-WITH-NITS — blocker+majors closed; residual minor (malformed-shape escapes) folded in before PR; remaining nits documented as accepted"
+  },
+  "databaseImpact": "Migration 42 only: SyncRun_status_valid CHECK widened (+partial), expand-only, no row rewrites, SHARE ROW EXCLUSIVE validating scan, migrate-first deploy gating. Schema change comment-only. No query additions.",
+  "backupImpact": "Script behavior only; existing backups/retention compatible; legacy backups verify-fail explicitly (missing meta). No production backup run, no schedule added.",
+  "securityImpact": "No secrets in logs/meta/messages (redaction tests); bounded inputs everywhere; health split fields additive-optional behind existing owner gate; no auth/endpoint/dependency changes; lockfile untouched.",
+  "productionVerification": {
+    "checkedAt": ["2026-12-15T12:34:49+01:00", "2026-12-15T12:48:19+01:00", "2026-12-15T13:25:56+01:00"],
+    "result": "UNCHANGED — identical container IDs, image IDs, start times, restart counts (0), health/readiness ok, version 2.16.0 @ 9eee32b at every check",
+    "containers": {"api": "b7916b773b34/9877e807c66f", "web": "4afec26adb9c/6a002adc5648", "worker": "b6e48a18a121/89093593ae5e", "postgres": "dcf26c96afa7/1041b4d17c2e", "redis": "09f0eabc2ba3/bb8953020f65"}
+  },
+  "remainingRisks": [
+    "F-01 root cause (Torn-side, 2026-12-15) undeterminable from available evidence; recurrence now diagnosable from logs/diagnostics.",
+    "Theoretical parse-cap flips (>4MiB success bodies, >256KiB JSON Torn-error bodies); no current endpoint reaches them (limit:100 pagination).",
+    "Backup verification is corruption-detection, not tamper-evidence (unauthenticated meta/sums); symlinked meta/sums followed (shape-validated contents).",
+    "3 Redis-gated tests unverified against a local Redis in this environment (CI green covers them); DB suites verified locally on embedded PG16.",
+    "Coverage floors enforced by CI only (not recomputed locally); shellcheck pre-existing findings only."
+  ],
+  "gates": [
+    {"id": "G01", "requirement": "Alle vier findings volledig geaudit", "verdict": "PASS"},
+    {"id": "G02", "requirement": "F-01 foutdiagnostiek geïmplementeerd", "verdict": "PASS"},
+    {"id": "G03", "requirement": "F-01 security-tests geslaagd", "verdict": "PASS"},
+    {"id": "G04", "requirement": "F-02 statussemantiek correct", "verdict": "PASS"},
+    {"id": "G05", "requirement": "F-02 queue-tests geslaagd", "verdict": "PASS"},
+    {"id": "G06", "requirement": "F-03 sync-statussemantiek correct", "verdict": "PASS"},
+    {"id": "G07", "requirement": "F-03 recovery-tests geslaagd", "verdict": "PASS"},
+    {"id": "G08", "requirement": "F-04 checksumgeneratie correct", "verdict": "PASS"},
+    {"id": "G09", "requirement": "F-04 validatiefouten worden gedetecteerd", "verdict": "PASS"},
+    {"id": "G10", "requirement": "Geen onbedoelde regressies", "verdict": "PASS"},
+    {"id": "G11", "requirement": "Lint en typechecks groen", "verdict": "PASS"},
+    {"id": "G12", "requirement": "Security-audit groen", "verdict": "PASS"},
+    {"id": "G13", "requirement": "Onafhankelijke review akkoord", "verdict": "PASS"},
+    {"id": "G14", "requirement": "CI volledig groen", "verdict": "PASS"},
+    {"id": "G15", "requirement": "PR aangemaakt", "verdict": "PASS"},
+    {"id": "G16", "requirement": "Productie aantoonbaar ongewijzigd", "verdict": "PASS"},
+    {"id": "G17", "requirement": "Documentatie compleet", "verdict": "PASS"},
+    {"id": "G18", "requirement": "Alle resterende beperkingen expliciet gerapporteerd", "verdict": "PASS"}
+  ]
+}
