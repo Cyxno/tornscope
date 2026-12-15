@@ -93,6 +93,23 @@ advisory only executes inside the Prisma CLI migrate container against
 trusted local files). No blind major-version bumps; lockfile updates ride
 the normal release flow.
 
+## Production deployment path (decision, 2.17.0)
+
+Production deploys **GHCR images with digest pinning** — not a host source
+checkout. The reproducible sequence is: tag-triggered `publish-images`
+build → read the three index digests from the run summary → pin them in
+the production compose (override file or direct digest references) →
+pull with the persistent host Docker config selected by
+`scripts/lib/ghcr-docker-env.sh` (`/mnt/cache/appdata/.secrets/ghcr-docker`
+on Unraid; never a silent `~/.docker` fallback) → run the migrate
+one-shot (`prisma migrate deploy`) → start api/worker/web → verify
+`/api/ready` and `x-tornscope-build` == release SHA. `deploy-prod.sh`
+remains the local source-build path for development hosts that *do* have
+a checkout; it is not the production path and must not be assumed to run
+on the production host. Rollback = re-pin the previous release digests
+(app-only; expand-only migrations stay in place) — see
+`docs/releases/2.17.0-RELEASE-READINESS.md` §9.
+
 ## Incident quick reference
 
 See [HOSTED-SECURITY.md](HOSTED-SECURITY.md) §12 (secret rotation, session

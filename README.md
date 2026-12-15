@@ -4,7 +4,7 @@
 
 TornScope is a personal historical analytics platform for Torn players. It transforms account history into meaningful insights about wealth, progression, combat, activity and long-term development — collecting continuously from day one, because Torn's own API only ever shows the present.
 
-[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.16.0)
+[![Release](https://img.shields.io/github/v/release/Cyxno/tornscope?label=release&color=c9a24b)](https://github.com/Cyxno/tornscope/releases/tag/v2.17.0)
 [![CI](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml/badge.svg)](https://github.com/Cyxno/tornscope/actions/workflows/ci.yml)
 [![Docker images on GHCR](https://img.shields.io/badge/images-ghcr.io%2Fcyxno-2088FF)](https://github.com/Cyxno?tab=packages&repo_name=tornscope)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
@@ -13,7 +13,7 @@ TornScope is a personal historical analytics platform for Torn players. It trans
 
 ![TornScope Overview — Paper edition](docs/images/overview-paper.webp)
 
-*Overview in the Paper edition. Current production release: **2.16.0** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.16.0). Screenshots show TornScope's synthetic demo profile; no real account data.*
+*Overview in the Paper edition. Current production release: **2.17.0** — [release notes](https://github.com/Cyxno/tornscope/releases/tag/v2.17.0). Screenshots show TornScope's synthetic demo profile; no real account data.*
 
 ## Why historical analytics?
 
@@ -127,7 +127,7 @@ The annotated [.env.example](.env.example) is the reference; defaults work on lo
 
 | Variable | Purpose |
 | --- | --- |
-| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.16.0) |
+| `TORNSCOPE_VERSION` | Release to run (`.env.example` pins the current stable, 2.17.0) |
 | `POSTGRES_PASSWORD` | Database password (**required**) |
 | `API_KEY_ENCRYPTION_KEY` | 64-hex AES-256-GCM master key (**required**) |
 | `DATABASE_URL` / `REDIS_URL` | PostgreSQL and Redis connection strings |
@@ -202,7 +202,7 @@ tornscope/
 | Companion | [Install](docs/COMPANION-INSTALL.md) · [Architecture & security](docs/TRADING-COMPANION.md) · [Live test checklist](docs/COMPANION-LIVE-TEST.md) |
 | Development | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Deployment | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) · [docs/BACKUP.md](docs/BACKUP.md) · [docs/HOSTED-SECURITY.md](docs/HOSTED-SECURITY.md) |
-| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.16.0.md](docs/RELEASE-NOTES-2.16.0.md) · [docs/RELEASE-NOTES-2.15.2.md](docs/RELEASE-NOTES-2.15.2.md) · in-app `/changelog` |
+| Changelog | [GitHub Releases](https://github.com/Cyxno/tornscope/releases) · [docs/RELEASE-NOTES-2.17.0.md](docs/RELEASE-NOTES-2.17.0.md) · [docs/RELEASE-NOTES-2.16.0.md](docs/RELEASE-NOTES-2.16.0.md) · [docs/RELEASE-NOTES-2.15.2.md](docs/RELEASE-NOTES-2.15.2.md) · in-app `/changelog` |
 | Operations | [Runbooks](docs/runbooks/README.md) · [Sync reliability](docs/SYNC-RELIABILITY.md) · [Architecture decisions](docs/adr/README.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
 
