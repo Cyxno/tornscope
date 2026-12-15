@@ -101,7 +101,14 @@ async function caughtUpStates(userId: string): Promise<void> {
   });
 }
 
+// Teddy uses an isolated fixture ID (989xxx range, like deal-finder
+// fixtures): real catalog ID 438 is created+deleted by parallel suites
+// (economy/golden-data), which intermittently nulls this suite's travel
+// estimate. Xanax stays on the real ID 206: the summary resolves the
+// Xanax catalog item BY NAME, and the demo-seed sponsored matching keys
+// on 206 — a fixture-named duplicate row would hijack that lookup.
 const XANAX_ITEM_ID = 206;
+const TEDDY_ITEM_ID = 989_438;
 
 /** A coherent day: flows, conversions, a trip, sponsored Xanax, rehab. */
 async function seedSignatureDay(profile: { id: string; tornId: number }, opts: { rehabCostKnown: boolean } = { rehabCostKnown: true }): Promise<void> {
@@ -151,7 +158,7 @@ async function seedSignatureDay(profile: { id: string; tornId: number }, opts: {
   await db.travelItemEvent.create({
     data: {
       userId: uid, travelEventId: trip.id, occurredAt: sig(6), destination: "Mexico", category: "plushie",
-      itemId: 438, itemName: "Teddy", quantity: 10, unitCost: 6_500n, totalCost: 65_000n,
+      itemId: TEDDY_ITEM_ID, itemName: "Teddy", quantity: 10, unitCost: 6_500n, totalCost: 65_000n,
       estimatedUnitValue: 10_000n, estimatedTotalValue: 100_000n, source: "test", sourceRef: `sig:titem:${uid}`,
     },
   });
@@ -182,7 +189,7 @@ beforeAll(async () => {
   await db.tornItemCatalog.createMany({
     data: [
       { itemId: XANAX_ITEM_ID, name: "Xanax", type: "Drug", marketPrice: 45_000n },
-      { itemId: 438, name: "Teddy bear", type: "Plushie", marketPrice: 10_000n },
+      { itemId: TEDDY_ITEM_ID, name: "Teddy bear", type: "Plushie", marketPrice: 10_000n },
     ],
     skipDuplicates: true,
   });
@@ -192,7 +199,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [XANAX_ITEM_ID, 438] }, name: { in: ["Xanax", "Teddy bear"] } } });
+  await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [XANAX_ITEM_ID, TEDDY_ITEM_ID] }, name: { in: ["Xanax", "Teddy bear"] } } });
   for (const id of cleanupIds.splice(0)) await deleteProfile(id);
 });
 

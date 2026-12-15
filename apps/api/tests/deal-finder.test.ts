@@ -689,13 +689,16 @@ suite("deal finder service", () => {
   it("P1-1 buckets: empty snapshot history for an item counts nowhere", async () => {
     const EMPTY = 989_110;
     await clearItem(EMPTY);
-    await upsertCatalog(EMPTY, "P1 Empty", 1000n);
-    const before = await getMarketOverview(userA);
-    const after = await getMarketOverview(userA);
-    expect(after.coverage.itemsWith7DistinctDays).toBe(before.coverage.itemsWith7DistinctDays);
-    expect(after.coverage.itemsWith14DistinctDays).toBe(before.coverage.itemsWith14DistinctDays);
-    expect(after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
-    expect(after.topSignals.map((s) => s.itemId)).not.toContain(EMPTY);
+    // bucketDelta (not two bare reads): the 60s scan cache plus parallel
+    // suites seeding the shared catalog otherwise leak into the second
+    // read and move the GLOBAL coverage counts (flake: 7→8, 8→9).
+    const r = await bucketDelta(async () => {
+      await upsertCatalog(EMPTY, "P1 Empty", 1000n);
+    });
+    expect(r.d7).toBe(0);
+    expect(r.d14).toBe(0);
+    expect(r.after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
+    expect(r.after.topSignals.map((s) => s.itemId)).not.toContain(EMPTY);
     await cleanupItem(EMPTY);
   });
 
