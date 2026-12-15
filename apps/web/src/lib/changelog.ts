@@ -30,8 +30,21 @@ export const CHANGELOG_KINDS: ChangelogKind[] = ["Added", "Improved", "Fixed", "
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "2.16.0",
+    version: "2.17.0",
     current: true,
+    summary:
+      "Reliability release: sync outcomes are now honest — a partially successful run reports as 'partial' instead of masquerading as 'success', and the resource cursor only advances on a fully clean run. Final job failures split into handled (business outcome, no retry) and technical (real processor errors, retried) in System Health. Torn API failures (including HTTP 403) are diagnosable from logs with category, status and a redacted body excerpt instead of a bare error. Production backups gain SHA-256 integrity metadata with a --verify mode. One additive migration (42) widens the SyncRun status CHECK with 'partial'; existing data is untouched. No new environment variables required.",
+    changes: [
+      { kind: "Fixed", text: "Sync honesty: category walks that finish with some due categories failed are recorded as 'partial' (new SyncRun status, migration 42) instead of 'success'. Successful categories' records are kept, the resource cursor does not advance, lastSuccessAt stays frozen, and the next clean run resets the error state. Incident derivation and success-rate metrics consume the same outcome, with partials counted separately (partials24h)." },
+      { kind: "Fixed", text: "Queue honesty: final job failures are classified handled vs technical. Handled business outcomes complete without BullMQ retry (replay stays per-resource from Sync Status); technical processor failures retry with the shared policy and are counted separately. System Health shows the split when the API provides it; legacy snapshots keep the split unknown instead of inventing one." },
+      { kind: "Improved", text: "Torn API diagnostics: HTTP errors are read once, bounded and never throw raw. Logs carry category (torn_error/http_403/http_429/http_5xx/invalid_json/…), status, content-type, a ≤512-char redacted body excerpt (API keys, bearer tokens, key=/secret=/password= patterns and emails redacted, including inside persisted Torn error messages) and truncation flags. Retry behaviour is unchanged: the client retries only retryable failures with exponential backoff." },
+      { kind: "Technical", text: "Backups: the production backup script writes backup.meta (format version, timestamp, dump name/size/SHA-256, compose/env basenames, database) next to SHA256SUMS and verifies every backup it creates; --verify re-checks meta, sizes, gzip integrity and checksums read-only (exit 0 = intact). Retention stays conservative: only this script's own pre-<timestamp> directories, deleted only when beyond the newest 14 AND older than 30 days. Corruption detection is not tamper-evidence — store the digest off-host." },
+      { kind: "Technical", text: "Database: migration 20261215130000_syncrun_partial_status widens the SyncRun status CHECK with 'partial' — expand-only (DROP+ADD of the same constraint), applied by the migrate one-shot before api/worker start. Application rollback needs no database restore: 2.16.0 writers only emit the old vocabulary and readers tolerate the new value." },
+      { kind: "Improved", text: "Quality follow-up lands wholesale: strictly stricter TypeScript (unused locals, unchecked indexed access on web), lint warnings 47 → 0, digest-pinned base images with a pruned production stage, decimal-correct percentage rendering (1.005% now rounds to 1.01%), catalogue price sanity against glitch spikes, and a fail-closed GHCR Docker-config selection on deployment hosts (a preseeded wrong DOCKER_CONFIG can no longer silently break private image pulls)." },
+    ],
+  },
+  {
+    version: "2.16.0",
     summary:
       "Full quality remediation: all 58 findings from the 2.15.2 codebase audit are closed. Trading math can no longer present a negative cost basis as known, market movers are re-gated to the evidence rules their caption claims, every read path is bounded with honest disclosure instead of silent partial answers, and the worker/queue layer gained one shared retry factory, dead-letter counting and honest heartbeat semantics. One additive migration (17 CHECK constraints, rehearsed on a production copy). Companion tokens now expire after 90 days by default. Production dependency audit is clean.",
     changes: [

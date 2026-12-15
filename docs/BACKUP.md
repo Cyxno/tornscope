@@ -107,6 +107,53 @@ after verifying the backup (`scripts/backup-prod.sh --verify <dir>`,
 or `sha256sum -c SHA256SUMS` inside that directory for older backups)
 and using the bundled `.env`/compose copies.
 
+### Operational procedure (production, from 2.17.0)
+
+- **When:** (1) a fresh backup is **mandatory before every production
+  deployment or migration** — no verified backup, no migration;
+  (2) additionally on the weekly schedule below.
+- **How (production host):** the script, helper and build-identity lib
+  are installed under `/mnt/cache/appdata/tornscope/scripts/` (the host
+  has no repo checkout). Run with absolute paths, e.g.:
+
+  ```bash
+  BACKUP_ROOT=/mnt/cache/appdata/tornscope/backups \
+  COMPOSE_FILE=/mnt/cache/appdata/tornscope/compose/docker-compose.yml \
+  ENV_FILE=/mnt/cache/appdata/tornscope/compose/.env \
+  bash /mnt/cache/appdata/tornscope/scripts/backup-prod.sh
+  ```
+
+  Use `/mnt/cache/...`, not the `/mnt/user/...` shfs view of the same
+  tree (direct writes, no FUSE overhead). Confirm disk headroom first
+  (`df -h` — dumps are ~24 MB, trivial against current free space).
+- **Verification gate:** the script self-verifies after creation
+  (failure = exit 1, retention skipped, files left for inspection).
+  Independently re-check with `--verify <dir>` and, inside the dir,
+  `sha256sum -c SHA256SUMS` + `gzip -t`. Record `dump_sha256` from
+  `backup.meta` in the release/deployment report — that off-directory
+  copy is what gives the checksum tamper-evidence value.
+- **Failure visibility:** any failure exits non-zero and prints
+  `backup-prod: ERROR: …` (or `verify: FAIL: …`) on stderr. Scheduled
+  runs append both streams to
+  `/mnt/cache/appdata/tornscope/backups/backup-cron.log`; a missing
+  new `pre-…` directory or a non-zero log tail means the backup did
+  **not** happen — never report it as success.
+- **Retention:** defaults above (newest 14 AND older than 30 days;
+  only this script's own `pre-YYYYMMDD-HHMMSS` dirs). Historical
+  hand-made `pre-<version>-…` backups are never deleted by the script.
+- **Schedule (Unraid host):** a `user.scripts` entry
+  (`TornScope backup` under
+  `/boot/config/plugins/user.scripts/scripts/`) runs the same command
+  weekly (Mondays 04:00) via the plugin's cron. The wrapper was tested
+  end-to-end (real backup + verify) before scheduling; if the plugin
+  or cron layer is ever removed, the manual pre-deploy backup remains
+  the hard gate.
+- **Restore:** `--verify` first, then the Restore flow below using the
+  bundled `.env`/compose copies from that backup directory (the
+  `.env` copy carries the encryption key needed to decrypt stored Torn
+  credentials). Rehearse restores on a throwaway database — see
+  *Test your restore*.
+
 ## Resource limits (recommendation only — not enabled by default)
 
 No CPU/memory limits are set in the shipped compose files, deliberately:
