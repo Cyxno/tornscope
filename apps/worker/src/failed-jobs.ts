@@ -70,7 +70,10 @@ export interface FailedJobHandler {
 
 export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHandler {
   const now = deps.now ?? Date.now;
-  let current: FailedJobsSnapshot = { ...EMPTY_FAILED_JOBS_SNAPSHOT };
+  // Buckets start UNKNOWN (null), not zero (m3): hydrating a legacy
+  // pre-split snapshot must never fabricate a known-zero split. A bucket
+  // becomes a number when its class is first recorded after the split.
+  let current: FailedJobsSnapshot = { ...EMPTY_FAILED_JOBS_SNAPSHOT, handledCount: null, technicalCount: null };
   // Review F7: serialize persists so rapidly successive failures cannot
   // complete out of order and let an older snapshot win in Redis.
   let persistChain: Promise<void> = Promise.resolve();
@@ -91,10 +94,12 @@ export function createFailedJobHandler(deps: FailedJobHandlerDeps): FailedJobHan
       count: current.count + 1,
       lastFailedAt: Math.floor(now() / 1000),
       lastError: message.slice(0, 300),
-      // Split buckets count failures since the split landed (F-02); a null
-      // (legacy) bucket starts at 0 for the class first recorded after it.
-      handledCount: (current.handledCount ?? 0) + (failureClass === "handled" ? 1 : 0),
-      technicalCount: (current.technicalCount ?? 0) + (failureClass === "technical" ? 1 : 0),
+      // Split buckets count failures since the split landed (F-02); only
+      // the recorded class's bucket moves — the other stays null (unknown)
+      // until its class is first observed, so legacy totals are never
+      // silently re-attributed (m3).
+      handledCount: failureClass === "handled" ? (current.handledCount ?? 0) + 1 : current.handledCount,
+      technicalCount: failureClass === "technical" ? (current.technicalCount ?? 0) + 1 : current.technicalCount,
     };
     // Structured operator-visible final-failure signal. The job data
     // identifiers are already logged throughout the sync pipeline; the

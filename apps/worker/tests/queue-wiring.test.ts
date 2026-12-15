@@ -110,7 +110,8 @@ describe("failed-job handling (AUD-05)", () => {
       count: 1,
       lastFailedAt: 1_700_000_123,
       lastError: "deadline exceeded",
-      handledCount: 0,
+      // m3: the unobserved class stays null (unknown), never a false zero.
+      handledCount: null,
       technicalCount: 1,
     });
     expect(persisted).toEqual([afterFinal]);
@@ -192,8 +193,23 @@ describe("failed-job handling (AUD-05)", () => {
     );
     expect(handled.count).toBe(1);
     // F-02: handled failures count in the handled bucket only — they
-    // completed in BullMQ and are not failed-set entries.
-    expect(handled).toMatchObject({ handledCount: 1, technicalCount: 0 });
+    // completed in BullMQ and are not failed-set entries. The technical
+    // bucket stays null until a technical failure is observed (m3).
+    expect(handled).toMatchObject({ handledCount: 1, technicalCount: null });
     expect(persisted).toHaveLength(1);
+  });
+
+  it("m3: boot-hydrating a legacy snapshot keeps the split unknown until each class is observed", async () => {
+    const handler = createFailedJobHandler({ persist: async () => undefined, now: () => 1_700_000_000_000 });
+    // Pre-F-02 legacy snapshot: total only, buckets null.
+    handler.hydrate({ count: 24, lastFailedAt: 1_700_000_000, lastError: "legacy", handledCount: null, technicalCount: null });
+    const after = await handler(job({ attemptsMade: 2, attempts: 2 }), new Error("handled after upgrade"), {
+      failureClass: "handled",
+    });
+    // Total advances; technical stays null (24 legacy failures are NOT
+    // retro-attributed), handled counts only post-split observations.
+    expect(after).toMatchObject({ count: 25, handledCount: 1, technicalCount: null });
+    const afterTechnical = await handler(job({ attemptsMade: 2, attempts: 2 }), new Error("technical after upgrade"));
+    expect(afterTechnical).toMatchObject({ count: 26, handledCount: 1, technicalCount: 1 });
   });
 });

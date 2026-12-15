@@ -63,7 +63,7 @@ suite("failed-job handling against real BullMQ/Redis (AUD-05)", () => {
     }
     expect(handler.snapshot().count).toBe(1);
     // F-02: an always-throwing processor is a TECHNICAL BullMQ failure.
-    expect(handler.snapshot()).toMatchObject({ technicalCount: 1, handledCount: 0 });
+    expect(handler.snapshot()).toMatchObject({ technicalCount: 1, handledCount: null });
     expect(handler.snapshot().lastError).toContain("integration boom");
     expect(persisted).toHaveLength(1);
     expect(persisted[0]!.count).toBe(1);

@@ -31,8 +31,10 @@ export const SCHEDULER_TICK_JOB_ID = "scheduler-tick";
  * The one sync-job policy every producer inherits: one retry after a fixed
  * 60s backoff (a sync must not hang forever; Torn pagination is bounded per
  * handler and the runner enforces a hard deadline — see worker deadline.ts),
- * and bounded completed/failed retention so the failed set doubles as the
- * de-facto dead-letter retention (replay procedure: WS9 runbook, AUD-56).
+ * and bounded completed/failed retention. The failed set holds only
+ * TECHNICAL failures (processor threw); handled business failures complete
+ * in BullMQ and are recorded in sync_state/sync_run (replay procedure:
+ * WS9 runbook, AUD-56; classes distinguished since F-02).
  */
 export const SYNC_DEFAULT_JOB_OPTIONS = {
   attempts: 2,
