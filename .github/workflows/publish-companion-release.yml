@@ -99,14 +99,17 @@ jobs:
       - name: Install locked workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build internal workspace packages
+      - name: Build @tornscope/shared workspace package
         # The Companion bundle imports @tornscope/shared, whose dist
         # output does not exist on a clean checkout — building the
         # Companion first fails with esbuild "Could not resolve
         # @tornscope/shared" (same clean-tree lesson as ci.yml).
-        # Build every internal package; pnpm orders them
-        # topologically by their workspace dependencies.
-        run: pnpm --filter './packages/**' build
+        # Build only shared: it is the companion's sole internal
+        # workspace import, and the full packages build needs
+        # db:generate (Prisma) which this workflow does not run.
+        # Proven clean-tree: install -> shared build -> companion
+        # build -> bundle-check, deterministic hash.
+        run: pnpm --filter @tornscope/shared build
 
       - name: Build canonical Companion userscript
         run: pnpm --filter @tornscope/companion build
