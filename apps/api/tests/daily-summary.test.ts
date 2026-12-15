@@ -183,9 +183,14 @@ async function summaryFor(profile: { id: string; timezone?: string }, date?: str
 
 let mainProfile: { id: string; tornId: number };
 
+let dailyCreatedXanaxRow = false;
+
 beforeAll(async () => {
   // The Xanax ledger and travel valuation resolve through the catalog —
-  // tests that add catalog rows clean them up again in afterAll.
+  // tests that add catalog rows clean them up again in afterAll. The 206
+  // row is SHARED (economy/golden/privacy suites use it too): only delete
+  // it in afterAll when this suite created it, never a neighbour's row.
+  dailyCreatedXanaxRow = (await db.tornItemCatalog.findUnique({ where: { itemId: XANAX_ITEM_ID } })) === null;
   await db.tornItemCatalog.createMany({
     data: [
       { itemId: XANAX_ITEM_ID, name: "Xanax", type: "Drug", marketPrice: 45_000n },
@@ -199,7 +204,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [XANAX_ITEM_ID, TEDDY_ITEM_ID] }, name: { in: ["Xanax", "Teddy bear"] } } });
+  await db.tornItemCatalog.deleteMany({ where: { itemId: TEDDY_ITEM_ID, name: "Teddy bear" } });
+  if (dailyCreatedXanaxRow) {
+    await db.tornItemCatalog.deleteMany({ where: { itemId: XANAX_ITEM_ID, name: "Xanax" } });
+  }
   for (const id of cleanupIds.splice(0)) await deleteProfile(id);
 });
 

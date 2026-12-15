@@ -342,7 +342,9 @@ suite("deal finder service", () => {
     await seedSnapshots(OVERFLOW, maxSeries);
     await seedSnapshots(OVERFLOW2, maxSeries);
 
-    const partialOnly = await getOpportunities(userA, { limit: 100, minConfidence: "partial" });
+    // q:"Deal" scopes to this suite's fixtures (see margin-sort note below):
+    // unscoped, parallel suites' gated items can push PARTIAL off page 1.
+    const partialOnly = await getOpportunities(userA, { limit: 100, minConfidence: "partial", q: "Deal" });
     const partialItem = partialOnly.items.find((i) => i.itemId === PARTIAL);
     expect(partialItem).toBeDefined();
     expect(partialItem!.dataConfidence).toBe("partial");
@@ -352,7 +354,7 @@ suite("deal finder service", () => {
     const overflowAnalysis = await getItemAnalysis(userA, OVERFLOW);
     expect(overflowAnalysis.gatesPassed).toBe(true);
     expect(overflowAnalysis.theoreticalNetPct).toBeNull();
-    const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete" });
+    const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete", q: "Deal" });
     expect(completeOnly.items.map((i) => i.itemId)).not.toContain(PARTIAL);
     expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);
 
