@@ -10,23 +10,25 @@ first**; Trading is an additional read-only pillar. No Companion, API route,
 web, migration, schema, dependency or unrelated feature change is included;
 PR #36 validation added only narrow repository/test hardening documented below.
 
-**Final status: APPROVED FOR MERGE (PR #36 cumulative code/PR gate).** The
-final verified code commit is
-`cb056eb70be3561c42c9e02b0c086ee4d53e2739` (`cb056eb`), and PR #36 is open,
-non-draft and unmerged at
-[github.com/Cyxno/tornscope/pull/36](https://github.com/Cyxno/tornscope/pull/36),
-awaiting explicit merge permission. Independent review on `cb056eb` is
-**APPROVED** with no blocking findings. This is **not production readiness or
-production deployment approval**: migration 47 remains **untouched** and
-**awaiting production-copy rehearsal and release-owner approval**; all of its
-production gates remain open. No merge, tag, release, deploy or production
-database change was performed. The independent audit reports
+**Post-merge status: CODE INTEGRATED — RELEASE NOT DEPLOYED.** PR #36 was
+approved for merge and merged into `main` on 2026-12-24T20:31:53Z as GitHub
+merge commit `9bc1d9775c5ae4e1c13f8a1f292814573eb74e4f` (parents `7ee4ae7` +
+`13f3176`; tree `4a9cb1c556a3818aa75cc999dbb3cc9591a05ded`, identical to the
+approved branch HEAD `13f3176b2ff37201a2bffc5e46597d683605972b`). The approved
+code HEAD `cb056eb70be3561c42c9e02b0c086ee4d53e2739` is integrated unchanged
+and independent review on `cb056eb` is **APPROVED**. This is **not production
+readiness or production deployment approval**: migration 47 remains
+**untouched, unexecuted and not released**, awaiting production-copy rehearsal
+and release-owner approval; all of its production gates remain open. No tag,
+GitHub Release, deployment, production database change or migration execution
+was performed. The independent audit reports
 `docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md`,
 `docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md` and
 `docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md` were preserved byte-for-byte
-unchanged (untracked working-tree files, not staged). The full PR validation,
-remediation rounds and final gate evidence are in
-[2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md).
+unchanged (untracked working-tree files, not staged or committed). The full PR
+validation, remediation rounds, merge and post-merge integration evidence are
+in [2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md) and
+[2.18.11-MERGE-AND-INTEGRATION-REPORT.md](roadmap/2.18.11-MERGE-AND-INTEGRATION-REPORT.md).
 
 ## Upgrading
 
@@ -109,7 +111,7 @@ remediation rounds and final gate evidence are in
   independent reviewer's full adversarial suite, single-code-point scan,
   differential corpora and API/audit/leak scenarios are summarized in
   [2.18.11-INDEPENDENT-AUDIT.md](roadmap/2.18.11-INDEPENDENT-AUDIT.md).
-- The seven code commits (`6ac0cc1` through `f19f116`) change only
+- The eight code commits (`6ac0cc1` through `f19f116`) change only
   `packages/analytics/src/ai-analyst.ts`,
   `packages/analytics/tests/ai-analyst.test.ts`,
   `packages/shared/src/ai-analyst.ts`,
@@ -173,6 +175,9 @@ Static checks pass; four complete default-parallel `pnpm test` runs passed on
 skips/reduced workers/serialization/retries). Final GitHub CI:
 **GREEN** — run `51656841103` on `cb056eb` completed success with `audit`, full `verify` (lint/typecheck/Svelte checks/route integrity/tests/coverage/DB-suite assertion/build/Companion harness/compose/preflight/GHCR checks) and `docker` (production image build + smoke/readiness) all green; final docs-only HEAD re-run also confirmed green before delivery.
 
-Final verdict: **APPROVED FOR MERGE** (code/PR gate only; production remains
-**NOT READY**; migration 47 untouched and all production gates open). Full
-details are in [2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md).
+Pre-merge verdict: **APPROVED FOR MERGE**; post-merge status: **MERGED &
+VERIFIED — CODE INTEGRATED, RELEASE NOT DEPLOYED** (production remains
+**NOT READY**; migration 47 untouched, unexecuted and all production gates
+open). Full details are in
+[2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md) and
+[2.18.11-MERGE-AND-INTEGRATION-REPORT.md](roadmap/2.18.11-MERGE-AND-INTEGRATION-REPORT.md).
