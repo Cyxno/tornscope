@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
@@ -232,10 +232,18 @@ suite("2.18.2 Portfolio Intelligence", () => {
           { userId: bigUser.id, type: "withdrawal", itemId: null, quantity: 0, unitPrice: null, fee: 0n, totalValue: 200n, occurredAt: sameTs, createdAt: sameTs, source: "manual" },
         ],
       });
-      const a = await getPortfolioIntelligence(bigUser.id, "30d");
-      const b = await getPortfolioIntelligence(bigUser.id, "30d");
-      expect(a).toEqual(b);
-      expect(a.allocation.cashBalance).toBe(10_300);
+      // Freeze the service clock: `generatedAt` is second-resolution, so two
+      // back-to-back calls crossing a second boundary would otherwise differ.
+      const frozenNow = Date.now();
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(frozenNow);
+      try {
+        const a = await getPortfolioIntelligence(bigUser.id, "30d");
+        const b = await getPortfolioIntelligence(bigUser.id, "30d");
+        expect(a).toEqual(b);
+        expect(a.allocation.cashBalance).toBe(10_300);
+      } finally {
+        nowSpy.mockRestore();
+      }
     } finally {
       await db.tradingTransaction.deleteMany({ where: { userId: bigUser.id } });
       await db.tradingPosition.deleteMany({ where: { userId: bigUser.id } });
