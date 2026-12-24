@@ -7,19 +7,26 @@ responding to all findings in the independent 2.18.10 audit
 additional adversarial findings and independent review-round hardening.
 **Not a feature release.** Product identity remains **Personal Torn Analytics
 first**; Trading is an additional read-only pillar. No Companion, API route,
-worker, web, migration, schema, dependency or unrelated feature change is
-included.
+web, migration, schema, dependency or unrelated feature change is included;
+PR #36 validation added only narrow repository/test hardening documented below.
 
-**Final status: APPROVED FOR NEXT RELEASE REVIEW (code/audit gate).** The final
-code commit is `f19f116ac154ab703cc1c9e4e795fe218ec7839c` (`f19f116`), and the
-independent reviewer verdict on it is **APPROVED** with no blocking findings.
-This is **not production readiness or production deployment approval**:
-migration 47 remains **untouched** and **awaiting production-copy rehearsal and
-release-owner approval**; all of its production gates remain open. No push,
-merge, tag, release, deploy or production database change was performed. The
-independent audit reports `docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md`,
+**Final status: APPROVED FOR MERGE (PR #36 cumulative code/PR gate).** The
+final verified code commit is
+`cb056eb70be3561c42c9e02b0c086ee4d53e2739` (`cb056eb`), and PR #36 is open,
+non-draft and unmerged at
+[github.com/Cyxno/tornscope/pull/36](https://github.com/Cyxno/tornscope/pull/36),
+awaiting explicit merge permission. Independent review on `cb056eb` is
+**APPROVED** with no blocking findings. This is **not production readiness or
+production deployment approval**: migration 47 remains **untouched** and
+**awaiting production-copy rehearsal and release-owner approval**; all of its
+production gates remain open. No merge, tag, release, deploy or production
+database change was performed. The independent audit reports
+`docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md`,
 `docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md` and
-`docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md` were preserved unchanged.
+`docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md` were preserved byte-for-byte
+unchanged (untracked working-tree files, not staged). The full PR validation,
+remediation rounds and final gate evidence are in
+[2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md).
 
 ## Upgrading
 
@@ -64,8 +71,13 @@ independent audit reports `docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md`,
   non-`ok` audit status; all-rejected/empty/error responses still fall back
   deterministically with `provider_error` audit status. The rejection gap and
   disclosure are reserved within the 12-claim cap.
-- No UI, API route, worker, scheduler or database behavior changed outside the
-  AI analyst provider adapter/audit status and shared response metadata.
+- No UI, API route, Companion, migration or schema behavior changed. PR #36
+  validation additionally tightened two cumulative correctness bounds
+  (`completenessPct` capped by the inclusive UTC-day window; portfolio
+  `saleDays30d` excludes future-dated observations) and made
+  `ensureSyncStates` concurrency-safe with an atomic `createMany`
+  skip-duplicates insert. It also repaired shared-DB test isolation in the
+  deal-finder suite without weakening assertions.
 
 ## Findings remediated
 
@@ -133,6 +145,34 @@ Exact commands, database names, timings, commits and residual risks are in
 [2.18.11-FINAL-VERIFICATION.md](roadmap/2.18.11-FINAL-VERIFICATION.md).
 Root cause, implementation and regression-test detail are in
 [2.18.11-REMEDIATION-REPORT.md](roadmap/2.18.11-REMEDIATION-REPORT.md).
-Independent review history, findings and final verdict are in
-[2.18.11-INDEPENDENT-AUDIT.md](roadmap/2.18.11-INDEPENDENT-AUDIT.md) and
-[2.18.10-INDEPENDENT-AUDIT.md](roadmap/2.18.10-INDEPENDENT-AUDIT.md).
+Initial remediation review history and findings are in
+[2.18.11-INDEPENDENT-AUDIT.md](roadmap/2.18.11-INDEPENDENT-AUDIT.md); the
+final PR #36 independent review, re-review rounds and verdict are in
+[2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md). The preserved
+untracked `2.18.10-INDEPENDENT-AUDIT.md` (and `2.18.8`/`2.18.9` reports) remain
+unchanged in the working tree.
+
+## PR #36 validation follow-up (final)
+
+Live PR #36 validation found and fixed a required-CI test-isolation failure and
+two additional validator-contract bypasses, plus two bounded correctness
+issues and a database-init concurrency race. Five additive code/test commits
+followed the initial remediation:
+
+| Commit | Change |
+|---|---|
+| `142e4ac` | Isolate deal-finder opportunity/overview assertions from parallel-suite catalog fixtures (`DFDeal` scoping + deterministic 60-fixture regression test) |
+| `6dfef56` | Reject punctuation-spliced fact tokens (`420,420`, `$420.90d`) and non-decimal compatibility numerics (`$4²⁰`, `$4Ⅳ0`) while keeping fullwidth NFKC values/canonical metadata valid |
+| `d05848f` | Bound backtest `completenessPct` by the inclusive UTC-day window; bound portfolio `saleDays30d` to `observedDay <= now` |
+| `54440e9` | Make `ensureSyncStates` concurrency-safe with atomic `createMany({ skipDuplicates: true })`; add concurrent-call regression test |
+| `cb056eb` | Harden deal-finder regression fixture cleanup and assertions |
+
+Final verified code HEAD: `cb056eb70be3561c42c9e02b0c086ee4d53e2739`.
+Static checks pass; four complete default-parallel `pnpm test` runs passed on
+`cb056eb` in UTC and `Europe/Amsterdam` (252 files / 3,134 tests each, no
+skips/reduced workers/serialization/retries). Final GitHub CI:
+**GREEN** — run `51656841103` on `cb056eb` completed success with `audit`, full `verify` (lint/typecheck/Svelte checks/route integrity/tests/coverage/DB-suite assertion/build/Companion harness/compose/preflight/GHCR checks) and `docker` (production image build + smoke/readiness) all green; final docs-only HEAD re-run also confirmed green before delivery.
+
+Final verdict: **APPROVED FOR MERGE** (code/PR gate only; production remains
+**NOT READY**; migration 47 untouched and all production gates open). Full
+details are in [2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md).
