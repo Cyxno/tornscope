@@ -145,13 +145,18 @@ individual endpoints remain available.
 **UTC storage (2.18.6).** Catalog upserts write `updatedAt` as explicit UTC
 wall time (`CURRENT_TIMESTAMP AT TIME ZONE 'UTC'`) and snapshot-trigger claims,
 finalization, and stale-claim steals write `"updatedAt"` with explicit UTC
-`to_timestamp(...) AT TIME ZONE 'UTC'` values. This keeps timestamps on
-timestamp-without-time-zone columns consistent when a PostgreSQL session uses a
-non-UTC `TimeZone` (for example `Europe/Amsterdam`), instead of letting
-`now()` or bound timestamps shift by the session offset and make freshness or
-stale-claim comparisons wrong. Regression coverage runs the catalog tests under
-a non-UTC session timezone and fixes the clock in the deal-finder boundary and
-snapshot-trigger DB suites (2.18.6).
+`to_timestamp(...) AT TIME ZONE 'UTC'` values. Prisma stores
+timestamp-without-time-zone columns as UTC wall time, while a raw-query JS
+`Date` parameter is bound using the session timezone; Deal Finder's raw
+market-overview bucket and mover-candidate window queries therefore bind
+explicit UTC wall-time literals (`utcWallTimestamp(...)::timestamp`) while its
+ORM queries keep JS `Date` values. This keeps comparisons and freshness/stale
+checks consistent when a PostgreSQL session uses a non-UTC `TimeZone` (for
+example `Europe/Amsterdam`). Regression coverage runs catalog tests under a
+non-UTC session timezone, adds a Deal Finder `SET LOCAL TIME ZONE
+'Europe/Amsterdam'` transaction regression against the real
+`getMarketOverview` service, and fixes the clock/keys in the deal-finder
+boundary and snapshot-trigger DB suites (2.18.6).
 
 **Deal Finder integration.** Distinct observed sale days in the trailing 30d
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,

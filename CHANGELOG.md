@@ -31,9 +31,12 @@ cascade-retention approval, rollback and rehearsal checklist).
   (never a partial average or `NaN`) when any open position's acquisition is
   missing from retained journal history.
 - **Storage/tests (L-3):** catalog upserts and snapshot-trigger raw SQL write
-  explicit UTC wall times; catalog tests cover a non-UTC DB session timezone;
-  deal-finder boundary and snapshot-trigger DB tests use frozen clocks/fixed
-  keys for deterministic parallel runs.
+  explicit UTC wall times, and Deal Finder raw market-overview window SQL binds
+  explicit UTC wall-time literals (instead of session-local JS Date params);
+  catalog tests cover a non-UTC DB session timezone; deal-finder adds a
+  Europe/Amsterdam-session transaction regression plus frozen-clock boundary
+  test, and snapshot-trigger DB tests use fixed days/times/keys for
+  deterministic parallel runs.
 - **Docs:** new release notes, remediation report and final verification
   report; expanded migration 47 guidance; 2.18.5 report/verification addenda;
   updated trading definitions and configuration docs.
