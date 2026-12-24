@@ -62,8 +62,10 @@ Provider mode is **disabled by default**; deterministic grounded synthesis
 works with no provider configured. All four variables are required together
 (`AI_ANALYST_ENABLED` must be exactly `true`, case-sensitive); if any is
 missing when enabled, `GET /api/ai-analyst/status` reports
-`enabled: true, configured: false` with an error string and `POST
-/api/ai-analyst/ask` falls back to deterministic synthesis. A provider
+`enabled: true, configured: false` with `mode: "deterministic"`, and `POST
+/api/ai-analyst/ask` falls back to deterministic synthesis with an explicit
+"Provider configuration invalid" disclosure (the internal error message is not
+returned by the status endpoint). A provider
 configuration or HTTP failure never affects Personal Torn Analytics or the
 rest of the app, and never exposes the API key in logs, API responses or
 `AiAnalystQuery` audit rows (hashed question only).
@@ -71,7 +73,7 @@ rest of the app, and never exposes the API key in logs, API responses or
 | Variable | Default | Validation and behavior |
 | --- | --- | --- |
 | `AI_ANALYST_ENABLED` | unset (`false`) | Only the literal string `true` enables provider mode. |
-| `AI_ANALYST_BASE_URL` | none (required when enabled) | OpenAI-compatible base URL; `/chat/completions` is appended. Must be `https:`; plain `http:` is allowed only for `127.0.0.1`/`localhost`/`::1` when `NODE_ENV !== "production"`. Credentials, query strings, fragments and `.local`/`.internal`/`.localhost` hosts are refused. All DNS answers must be public unicast; private, loopback, link-local, multicast, IPv4-mapped IPv6 private and 6to4/Teredo addresses are blocked. |
+| `AI_ANALYST_BASE_URL` | none (required when enabled) | OpenAI-compatible base URL; `/chat/completions` is appended. Must be `https:`; plain `http:` is allowed only for `127.0.0.1`/`localhost` when `NODE_ENV !== "production"` (bracketed IPv6 literal URLs such as `[::1]` are refused by the loopback check even in development). Credentials, query strings, fragments and `.local`/`.internal`/`.localhost` hosts are refused. All DNS answers must be public unicast; private, loopback, link-local, multicast, IPv4-mapped IPv6 private and 6to4/Teredo addresses are blocked. |
 | `AI_ANALYST_API_KEY` | none (required when enabled) | Sent as `Authorization: Bearer <key>` server-side only; never logged, returned to the client or audited. Use a placeholder in `.env.example`, never a real credential. |
 | `AI_ANALYST_MODEL` | none (required when enabled) | Model identifier in the request body. |
 

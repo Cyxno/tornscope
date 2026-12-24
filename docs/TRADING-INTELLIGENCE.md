@@ -132,6 +132,16 @@ zero-filled. Freshness: `fresh ≤24h`, `aging ≤48h`, `stale >48h`.
 | `sale_price_spike` / `sale_price_drop` | Daily sale average `≥2×` / `≤0.5×` window sale median (≥4 sale days) | anomaly flag |
 | `circulation_change` | First vs last Torn-reported circulation `≥1.5×` / `≤0.5×` (≥2 points) | anomaly flag (not sales volume) |
 
+**Bounded reads & truncation (2.18.5).** `loadMarketInputs` caps catalog at
+2000 items (ordered by circulation desc, marketPrice desc, itemId asc), sale
+observations at the newest 20,000 rows and snapshots at the newest 40,000 rows
+(both newest-first, then reversed to chronological order). Each query takes
+`limit + 1` to detect truncation; exact per-source truncation notes are
+appended to `disclosures` on all four analytics responses and shown in the
+Market panel. `GET /api/trading/market/expansion?window=…&items=50` computes
+all four views from one snapshot (3 DB reads instead of 12); the four
+individual endpoints remain available.
+
 **Deal Finder integration.** Distinct observed sale days in the trailing 30d
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,
 `saleDaysObserved30d / 30 × 6`) plus provenance sources. Until sale history is
@@ -161,16 +171,28 @@ bounded to ≤27 per window.
 
 | Metric | Definition | Provenance |
 |---|---|---|
-| `cashBalance` | cash deposits − withdrawals ± priced buy/sell gross ± fees; null when a priced buy/sell lacks unitPrice | journal `exact` / `unknown` |
+| `cashBalance` | cash deposits − withdrawals ± priced buy/sell gross ± fees; null when a cash deposit/withdrawal has unknown amount or a priced buy/sell lacks unitPrice (never `$0`) | journal `exact` / `unknown` |
 | `investedCost` | sum of known cost basis across open positions; null if any open position has unknown basis | journal `exact` / `unknown` |
 | `unrealizedPnl` | `marketValue − investedCost`; null unless basis and price are known for all open positions | `estimated` |
-| `totalReturn` | `unrealizedPnl + realizedPnl`; null when unrealized is unknown | `estimated` |
-| `hhi` | `∑ (position value / total holdings value)²` over open positions; null if any value unknown | `calculated` |
-| `averageHoldingDays` | cost-weighted days from first acquisition to now | `estimate` |
+| `totalReturn` | `unrealizedPnl + realizedPnl`; null when unrealized is unknown **or** realized P&L is incomplete; not a time-weighted/capital-weighted period return | `estimated` |
+| `roiPct` | `totalReturn ÷ investedCost` of current open holdings; null when either is unavailable | `estimated` |
+| `hhi` | `∑ (position value / total holdings value)²` over open positions on **one consistent valuation basis** (uniform fresh market value, or uniform known cost basis when nothing is priced); always in `[0, 1]`; null for mixed/unknown/zero valuations | `calculated` |
+| `averageHoldingDays` | approximate days since first journal acquisition, weighted by known basis or quantity | `estimate` |
 | `opportunityCost` | median total position ROI vs median gated opportunity ROI | `inferred` |
-| `riskFlags` | concentration ≥25% / HHI ≥0.25, <3 observed sale days/30d, unrealized ≤−30%, unknown basis, stale valuation, tied-up capital | informational evidence |
+| `riskFlags` | concentration ≥25% (share on the consistent basis), <3 observed sale days/30d, unrealized ≤−30%, unknown basis, stale valuation, tied-up capital | informational evidence |
 
-Every response includes `disclosures` stating these definitions and limits.
+Per-position views apply the same rule: `totalReturn`/`totalRoiPct` are null
+when `unrealizedPnl` is unknown **or** `realizedPnlComplete` is false.
+
+Journal replay is bounded to the **newest 2000 transactions** (reversed into
+deterministic `occurredAt, createdAt, id` order); truncation is disclosed with
+the earliest retained timestamp. `equityCurve.totalEquity` is estimated
+holdings market value + known journal cash (null when market value or cash is
+unknown; with partial price coverage `marketValue` and `totalEquity` include
+priced holdings only, disclosed via `coveragePct`), and `allocationChanges`
+does **not** fabricate historical category attribution (Torn publishes no daily
+historical item categories). Every response includes `disclosures` stating
+these definitions and limits.
 
 ## 10. Trading Signals & Backtesting (2.18.3)
 
@@ -189,15 +211,24 @@ numeric evidence, sources, severity and evidence class; capped at 100.
 
 **Backtests** (`POST/GET /api/trading/backtests`,
 `GET /api/trading/backtests/compare`, pure `backtest.ts`): `dip_reversion`,
-`momentum_breakout`, `mean_reversion_sale_confirmed`. Strict no-look-ahead —
-at decision timestamp `t` only observations with `obs.t <= t` are visible;
-symmetric flat `feeBps` assumption on both sides (Torn publishes no fee
-schedule or order book); integer fee flooring; max-holding and as-of
-mark-to-market close; equal-weight buy-and-hold benchmark on the same
+`momentum_breakout`, `mean_reversion_sale_confirmed`. Point-in-time no-look-ahead
+(2.18.5) — at decision timestamp `t` only price observations with `obs.t <= t`
+**and** sale observations with `observedDay <= decisionDay` in the trailing 30
+UTC days are visible; the previous static run-time sale-day count (which let
+future-dated sale observations influence earlier decisions) was removed.
+Missing sale evidence stays `null` and is distinct from explicit no-sale days
+(`salePrice = null`). Sale observations are loaded bounded (≤20,000 rows) and
+with an upper `asOfSec` bound. Equity curves/drawdowns use a bounded 48h stale
+catalog-price mark-to-market fill, an **estimated** value rather than an
+executable fill price; symmetric flat `feeBps` assumption on both sides (Torn
+publishes no fee schedule or order book); integer fee flooring; max-holding and
+as-of mark-to-market close; equal-weight buy-and-hold benchmark on the same
 candidate set. Results are `evidenceClass: "backtest"` only — never paper,
 actual or personal journal trades, never recommendations. Rate-limited to
 20 runs / 10 min / user; ≤1000 observations per simulation; profile-isolated
-run history and comparison (foreign IDs → 404).
+run history and comparison (foreign IDs → 404). Historical signals and
+collection windows filter by `observedDay` (not the shared collection
+`observedAt`), so a single 180-day collection cannot inflate 7d/30d windows.
 
 ## 11. AI Trading Analyst (2.18.4)
 

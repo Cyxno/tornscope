@@ -371,3 +371,20 @@ and v2 Deal Finder filters/sorts (`minNetProfit`, `minRoiPct`, `channel`,
 stays 0 with an explicit reason until real `itemhistory` sale days exist
 (2.18.1). Full formulas, provenance, caps and semantics:
 [TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).
+
+## 12. 2.18.5 corrective patch (API & data boundaries)
+
+Additive migration 47 adds real user FKs with `ON DELETE CASCADE` to
+`TradingBacktestRun` and `AiAnalystQuery`, so profile deletion no longer leaves
+orphaned audit rows. `GET /api/trading/market/expansion?window=30d|90d|180d&items=50`
+returns `{ heatmap, trends, liquidity, anomalies }` from one bounded DB snapshot
+(3 reads instead of 12); the four individual `/api/trading/market/*` endpoints
+remain unchanged. Market responses append explicit truncation disclosures when
+any bounded read (2000 catalog items / 20,000 sale rows / 40,000 snapshots) is
+hit. Portfolio allocation shares/HHI now use one consistent valuation basis,
+journal replay keeps the newest 2000 transactions, and unknown cash amounts
+stay `null`. Backtest sale-day evidence is evaluated point-in-time
+(`observedDay <= decisionDay`). Optional AI provider mode is DNS-pinned with no
+redirects and deterministic fact-grounded claims. See
+[RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md) and
+[TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).

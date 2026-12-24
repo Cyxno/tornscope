@@ -4,6 +4,38 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.5 — Critical Correctness & Security Remediation
+
+Corrective patch for the independent 2.18.x release audit on
+`feat/2.18.x-trading-intelligence` (`2ab99e0`). Fixes all eight mandatory
+findings plus recommended hardening; additive migration 47
+(`20261229120000_trading_intelligence_user_cascades`) adds real user FKs with
+`ON DELETE CASCADE` to `TradingBacktestRun` and `AiAnalystQuery`.
+
+- **Test isolation:** disjoint `992000..992999` catalog ID block and bounded
+  cleanup for the portfolio integration suite.
+- **Portfolio valuation:** one consistent valuation basis for allocation shares
+  and HHI (`0 <= HHI <= 1`), incomplete valuation stays `null`; newest-2000
+  transaction window with deterministic chronological replay and disclosure;
+  unknown cash amounts never become `$0`; `totalReturn` excludes incomplete
+  realized P&L; `totalEquity` includes known cash; no fabricated historical
+  category labels.
+- **Backtests & signals:** point-in-time sale-day evidence
+  (`observedDay <= decisionDay`), `observedDay` window filtering, bounded sale
+  observation reads, explicit 48h stale mark-to-market disclosure.
+- **AI Analyst:** deterministic fact-grounded claim text/evidence class,
+  strict validation of numeric/prose/citation/evidence-class consistency;
+  DNS-pinned SSRF guard with strict IPv4/IPv6 public-unicast allowlist, no
+  redirects, 8s timeout and 64 KiB cap.
+- **Market:** relevance-ordered bounded reads with explicit truncation metadata
+  and disclosures; single-snapshot `GET /api/trading/market/expansion` reduces
+  DB reads from 12 to 3.
+- **Docs:** `AI_ANALYST_*` in `.env.example` and `docs/CONFIGURATION.md`;
+  corrected overstatements in the 2.18.2–2.18.4 release notes and completion
+  report.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.5.md) · [remediation report](docs/roadmap/2.18.5-REMEDIATION-REPORT.md) · [definitions](docs/TRADING-INTELLIGENCE.md) · [migration delta](docs/DATABASE-MIGRATIONS.md).
+
 ## 2.18.4 — AI Trading Analyst
 
 Adds an optional, disabled-by-default provider-independent AI Trading Analyst

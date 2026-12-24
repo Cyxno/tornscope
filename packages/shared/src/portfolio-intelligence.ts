@@ -29,7 +29,11 @@ export interface PortfolioPerformanceView {
     day: string;
     investedCost: number | null;
     marketValue: number | null;
-    /** Estimated holdings market value + known journal cash; null when either is unknown. */
+    /**
+     * Estimated holdings market value + known journal cash; null when market
+     * value or cash is unknown. With partial price coverage, marketValue and
+     * totalEquity include priced holdings only (see coveragePct).
+     */
     totalEquity: number | null;
     /** Cumulative known journal cash up to this day; null if cash is incomplete. */
     cashBalance: number | null;
@@ -90,6 +94,7 @@ export interface PortfolioPositionIntelligenceView {
   unrealizedPct: number | null;
   realizedPnl: number;
   realizedPnlComplete: boolean;
+  /** unrealizedPnl + realizedPnl; null when unrealized is unknown or realized P&L is incomplete. */
   totalReturn: number | null;
   totalRoiPct: number | null;
   holdingDays: number | null;

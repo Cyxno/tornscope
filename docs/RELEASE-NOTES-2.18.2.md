@@ -9,6 +9,13 @@ market valuation is labelled `estimated`.
 **Upgrading:** no database migration; pull the updated images and restart
 api/worker/web. No new environment variables. Application-only rollback.
 
+> **Corrected in 2.18.5:** the original HHI/allocation denominator mixed fresh
+> market values with historical cost bases (HHI could exceed 1), cash amounts
+> of `null` were treated as `$0`, the journal query kept the *oldest* 2000
+> transactions instead of the newest, and `allocationChanges` backfilled
+> today's category labels onto past checkpoints. See
+> [RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md).
+
 ## What changed
 
 ### Pure analytics (`packages/analytics/src/portfolio-intelligence.ts`)

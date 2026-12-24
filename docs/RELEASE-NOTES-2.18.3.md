@@ -10,6 +10,16 @@ trades, and no personal journal entries used as simulated executions.
 table, column, constraint or row is touched. Migrate before starting the new
 API. Rollback is application-only (ADR-0001) — leave the table in place.
 
+> **Corrected in 2.18.5:** "strict no look-ahead" was overstated — the
+> `mean_reversion_sale_confirmed` gate used a static run-time count of sale
+> days, so sale observations dated *after* a historical decision could
+> influence it; historical signals/windows also filtered by collection
+> `observedAt` rather than `observedDay`. 2.18.5 evaluates sale evidence
+> point-in-time (`observedDay <= decisionDay`) and discloses the bounded 48h
+> stale-price mark-to-market fill. `TradingBacktestRun` also gained a real
+> user FK with `ON DELETE CASCADE` (migration 47). See
+> [RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md).
+
 ## What changed
 
 ### Pure analytics
