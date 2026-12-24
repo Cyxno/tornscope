@@ -11,7 +11,8 @@ import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceT
 import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, IntelligenceChannelsSchema, IntelligenceSellPriceBasisSchema, SavedDealCreateInputSchema, SavedDealUpdateInputSchema, TradingPositionUpdateInputSchema, TradingPriceHistoryRangeSchema, TradingPriceTargetCreateInputSchema, TradingPriceTargetUpdateInputSchema, TradingTransactionCreateInputSchema, TradingTransactionTypeSchema, TradingWatchlistCreateInputSchema, TradingWatchlistUpdateInputSchema } from "@tornscope/shared";
 import { getIntelligenceDashboard } from "../services/tradingIntelligence.js";
 import { collectSaleHistory, getMarketAnomalies, getMarketHeatmap, getMarketLiquidity, getMarketTrends } from "../services/marketIntelligence.js";
-import { CollectSaleHistoryInputSchema, MarketWindowSchema } from "@tornscope/shared";
+import { getPortfolioIntelligence } from "../services/portfolioIntelligence.js";
+import { CollectSaleHistoryInputSchema, MarketWindowSchema, PortfolioIntelligenceWindowSchema } from "@tornscope/shared";
 import { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -160,6 +161,14 @@ export function registerTradingRoutes(app: FastifyInstance): void {
   // 2.15.2 Market Overview: global coverage + catalog-wide movers + top signals.
   app.get("/api/trading/market/overview", async (req) => {
     return getMarketOverview(currentUser(req).id);
+  });
+
+  // 2.18.2 Portfolio Intelligence: journal-authoritative as-of replays,
+  // capital allocation, investment analysis and informational risk flags.
+  app.get("/api/trading/portfolio/intelligence", async (req) => {
+    const q = z.object({ window: PortfolioIntelligenceWindowSchema.default("90d") }).safeParse(req.query);
+    if (!q.success) throw errors.validation(q.error.flatten());
+    return getPortfolioIntelligence(currentUser(req).id, q.data.window);
   });
 
   // 2.18.1 Market Intelligence Expansion: window-bounded read endpoints;

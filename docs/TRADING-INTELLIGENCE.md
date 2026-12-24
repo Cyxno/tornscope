@@ -136,3 +136,38 @@ zero-filled. Freshness: `fresh ≤24h`, `aging ≤48h`, `stale >48h`.
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,
 `saleDaysObserved30d / 30 × 6`) plus provenance sources. Until sale history is
 collected the factor stays 0 with an explicit reason.
+
+## 9. Portfolio Intelligence (2.18.2)
+
+No migration. Pure `packages/analytics/src/portfolio-intelligence.ts` over the
+authoritative journal + positions, exposed at
+`GET /api/trading/portfolio/intelligence?window=30d|90d|180d|all` and rendered
+in the Portfolio tab.
+
+**Accounting invariants (unchanged).** `replayItemTransactions` is the single
+replay engine; closed positions (`quantity ≤ 0`) contribute realized P&L only,
+never current invested basis or allocation; unknown basis stays `null`, never
+0; item deposits/withdrawals/adjustments are asset conversions and never
+create cash or realized P&L. Market valuations are `estimated`.
+
+**Strict no look-ahead.** `replayPortfolioAsOf(transactions, prices, asOf)`
+replays only entries with `occurredAt ≤ asOf` and the last price observation
+with `t ≤ asOf` within the 48h freshness bound. A checkpoint with no fresh
+price yields `marketValue: null` (never `$0`); `coveragePct` reports the share
+of open quantity with both known basis and fresh price. Checkpoints are
+bounded to ≤27 per window.
+
+**Definitions.**
+
+| Metric | Definition | Provenance |
+|---|---|---|
+| `cashBalance` | cash deposits − withdrawals ± priced buy/sell gross ± fees; null when a priced buy/sell lacks unitPrice | journal `exact` / `unknown` |
+| `investedCost` | sum of known cost basis across open positions; null if any open position has unknown basis | journal `exact` / `unknown` |
+| `unrealizedPnl` | `marketValue − investedCost`; null unless basis and price are known for all open positions | `estimated` |
+| `totalReturn` | `unrealizedPnl + realizedPnl`; null when unrealized is unknown | `estimated` |
+| `hhi` | `∑ (position value / total holdings value)²` over open positions; null if any value unknown | `calculated` |
+| `averageHoldingDays` | cost-weighted days from first acquisition to now | `estimate` |
+| `opportunityCost` | median total position ROI vs median gated opportunity ROI | `inferred` |
+| `riskFlags` | concentration ≥25% / HHI ≥0.25, <3 observed sale days/30d, unrealized ≤−30%, unknown basis, stale valuation, tied-up capital | informational evidence |
+
+Every response includes `disclosures` stating these definitions and limits.

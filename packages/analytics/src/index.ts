@@ -21,6 +21,7 @@ export * from "./trading.js";
 export * from "./deal-finder.js";
 export * from "./trading-intelligence.js";
 export * from "./market-intelligence.js";
+export * from "./portfolio-intelligence.js";
 export * from "./stat-projection.js";
 export * from "./insights.js";
 export * from "./economy-intelligence.js";

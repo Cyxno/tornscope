@@ -4,6 +4,17 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.2 — Portfolio Intelligence
+
+Adds a read-only Portfolio Intelligence layer over the authoritative journal
+and positions: performance with strict no-look-ahead as-of equity curves,
+capital allocation (journal cash, HHI, category distribution, historical
+checkpoints), investment analysis, informational risk flags, and an explicitly
+inferred opportunity-cost comparison. No migration, no accounting change;
+unknown basis stays unknown and valuations stay `estimated`.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.2.md) · [definitions](docs/TRADING-INTELLIGENCE.md).
+
 ## 2.18.1 — Market Intelligence Expansion
 
 Adds opt-in, bounded collection of real daily sale observations from Torn's

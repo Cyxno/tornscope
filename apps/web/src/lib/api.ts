@@ -71,6 +71,8 @@ import type {
   MarketLiquidityResponse,
   MarketAnomaliesResponse,
   CollectSaleHistoryResponse,
+  PortfolioIntelligenceResponse,
+  PortfolioIntelligenceWindow,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -421,6 +423,10 @@ export const endpoints = {
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
   // ---- 2.18.0 Trading Intelligence ----
+  // ---- 2.18.2 Portfolio Intelligence ----
+  tradingPortfolioIntelligence: (window: PortfolioIntelligenceWindow = "90d") =>
+    api.get<PortfolioIntelligenceResponse>(`/trading/portfolio/intelligence?window=${window}`),
+
   // ---- 2.18.1 Market Intelligence Expansion ----
   tradingMarketHeatmap: (window: MarketWindow) => api.get<MarketHeatmapResponse>(`/trading/market/heatmap?window=${window}`),
   tradingMarketTrends: (window: MarketWindow) => api.get<MarketTrendsResponse>(`/trading/market/trends?window=${window}`),

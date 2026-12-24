@@ -31,6 +31,8 @@
     type MarketLiquidityResponse,
     type MarketAnomaliesResponse,
     type CollectSaleHistoryResponse,
+    type PortfolioIntelligenceResponse,
+    type PortfolioIntelligenceWindow,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -50,6 +52,7 @@
   import MarketOverviewPanel from "$lib/components/trading/MarketOverviewPanel.svelte";
   import IntelligenceDashboardPanel from "$lib/components/trading/IntelligenceDashboardPanel.svelte";
   import MarketExpansionPanel from "$lib/components/trading/MarketExpansionPanel.svelte";
+  import PortfolioIntelligencePanel from "$lib/components/trading/PortfolioIntelligencePanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -138,6 +141,13 @@
   let targetError = $state<string | null>(null);
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
+
+  // Portfolio Intelligence (2.18.2) state.
+  let portfolioIntelWindow = $state<PortfolioIntelligenceWindow>("90d");
+  let portfolioIntel = $state<PortfolioIntelligenceResponse | null>(null);
+  let portfolioIntelLoading = $state(false);
+  let portfolioIntelError = $state<string | null>(null);
+  let portfolioIntelSeq = 0;
 
   // Market Intelligence Expansion (2.18.1) sale-observation state.
   let marketWindow = $state<MarketWindow>("30d");
@@ -453,6 +463,20 @@
     }
   }
 
+  async function loadPortfolioIntelligence() {
+    const seq = ++portfolioIntelSeq;
+    portfolioIntelLoading = true;
+    portfolioIntelError = null;
+    try {
+      const data = await endpoints.tradingPortfolioIntelligence(portfolioIntelWindow);
+      if (seq === portfolioIntelSeq) portfolioIntel = data;
+    } catch (err) {
+      if (seq === portfolioIntelSeq) portfolioIntelError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === portfolioIntelSeq) portfolioIntelLoading = false;
+    }
+  }
+
   async function loadMarketExpansion() {
     const seq = ++marketExpansionSeq;
     marketExpansionLoading = true;
@@ -520,6 +544,7 @@
       void loadMarketExpansion();
     }
     if (tab === "intelligence") void loadIntelligenceDashboard();
+    if (tab === "portfolio") void loadPortfolioIntelligence();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -532,6 +557,7 @@
       if (marketHeatmap == null) void loadMarketExpansion();
     }
     if (next === "intelligence" && intelDashboard == null) void loadIntelligenceDashboard();
+    if (next === "portfolio" && portfolioIntel == null) void loadPortfolioIntelligence();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -546,6 +572,7 @@
     try {
       await fn();
       await loadAll();
+      if (tab === "portfolio") void loadPortfolioIntelligence();
     } catch (err) {
       actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
@@ -562,6 +589,7 @@
       editingTx = null;
       showTxForm = false;
       await loadAll();
+      void loadPortfolioIntelligence();
     } catch (err) {
       actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
@@ -985,6 +1013,14 @@
           <p class="mt-2 text-xs text-fg-faint">* Realized excludes sales whose cost basis was unknown — shown incomplete, never estimated. ~ = valued at the current catalog price.</p>
         {/if}
       </Panel>
+      <PortfolioIntelligencePanel
+        data={portfolioIntel}
+        window={portfolioIntelWindow}
+        loading={portfolioIntelLoading}
+        error={portfolioIntelError}
+        onWindowChange={(w) => { portfolioIntelWindow = w; void loadPortfolioIntelligence(); }}
+        onRetry={() => void loadPortfolioIntelligence()}
+      />
     </div>
   {/if}
 

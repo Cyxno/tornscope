@@ -1,0 +1,144 @@
+import type {
+  PortfolioIntelligenceResponse,
+  PortfolioIntelligenceWindow,
+  TradingTransactionType,
+} from "@tornscope/shared";
+import {
+  buildPortfolioIntelligence,
+  marketMedian,
+  type PortfolioCatalogPricePoint,
+  type PortfolioIntelligencePosition,
+  type PortfolioIntelligenceTx,
+} from "@tornscope/analytics";
+import { getPrismaClient } from "@tornscope/database";
+import { getOpportunities } from "./dealFinder.js";
+import { listPortfolio } from "./trading.js";
+
+/**
+ * 2.18.2 Portfolio Intelligence — bounded service over the authoritative
+ * personal journal + positions + separate observed price/sale series.
+ * Never mutates accounting; no user data leaves the profile scope.
+ */
+const TX_CAP = 2_000;
+const PRICE_ROW_CAP = 40_000;
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const safeNum = (b: bigint | null | undefined): number | null =>
+  b == null || b > MAX_SAFE_BIG || b < -MAX_SAFE_BIG ? null : Number(b);
+
+export async function getPortfolioIntelligence(
+  userId: string,
+  window: PortfolioIntelligenceWindow = "90d"
+): Promise<PortfolioIntelligenceResponse> {
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const spanDays = window === "30d" ? 30 : window === "90d" ? 90 : 180;
+  const since = new Date((nowSec - spanDays * 86_400 - 86_400) * 1000);
+
+  const [portfolio, txRows] = await Promise.all([
+    listPortfolio(userId),
+    db.tradingTransaction.findMany({
+      where: { userId },
+      orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      take: TX_CAP + 1,
+      select: {
+        id: true,
+        type: true,
+        itemId: true,
+        quantity: true,
+        unitPrice: true,
+        fee: true,
+        totalValue: true,
+        occurredAt: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+  const truncated = txRows.length > TX_CAP;
+  const txs: PortfolioIntelligenceTx[] = txRows.slice(0, TX_CAP).map((r) => {
+    const type = r.type as TradingTransactionType;
+    return {
+      id: r.id,
+      type,
+      itemId: r.itemId,
+      quantity: r.quantity,
+      unitPrice: safeNum(r.unitPrice),
+      fee: safeNum(r.fee) ?? 0,
+      amount: r.itemId == null && (type === "deposit" || type === "withdrawal") ? safeNum(r.totalValue) : null,
+      occurredAt: Math.floor(r.occurredAt.getTime() / 1000),
+      createdAt: Math.floor(r.createdAt.getTime() / 1000),
+    };
+  });
+
+  const itemIds = [...new Set(portfolio.positions.map((p) => p.itemId))].sort((a, b) => a - b);
+  const [snapRows, saleDayGroups, circRows, opps] = await Promise.all([
+    itemIds.length > 0
+      ? db.tornItemPriceSnapshot.findMany({
+          where: { itemId: { in: itemIds }, observedAt: { gte: since }, price: { gt: 0 } },
+          orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+          take: PRICE_ROW_CAP,
+          select: { itemId: true, observedAt: true, price: true },
+        })
+      : Promise.resolve([]),
+    itemIds.length > 0
+      ? db.tornItemSaleObservation.groupBy({
+          by: ["itemId"],
+          where: {
+            itemId: { in: itemIds },
+            salePrice: { not: null },
+            observedDay: { gte: new Date((nowSec - 30 * 86_400) * 1000) },
+          },
+          _count: { _all: true },
+        })
+      : Promise.resolve([]),
+    itemIds.length > 0
+      ? db.tornItemCatalog.findMany({ where: { itemId: { in: itemIds } }, select: { itemId: true, circulation: true } })
+      : Promise.resolve([]),
+    getOpportunities(userId, { limit: 100 }),
+  ]);
+
+  const catalogPricesByItem = new Map<number, PortfolioCatalogPricePoint[]>();
+  for (const r of snapRows) {
+    const list = catalogPricesByItem.get(r.itemId) ?? [];
+    const price = safeNum(r.price);
+    if (price != null) list.push({ t: Math.floor(r.observedAt.getTime() / 1000), price });
+    catalogPricesByItem.set(r.itemId, list);
+  }
+  const saleDaysByItem = new Map(saleDayGroups.map((g) => [g.itemId, g._count._all]));
+  const circByItem = new Map(circRows.map((r) => [r.itemId, safeNum(r.circulation)]));
+
+  const positions: PortfolioIntelligencePosition[] = portfolio.positions.map((p) => ({
+    itemId: p.itemId,
+    name: p.name ?? `#${p.itemId}`,
+    category: p.type ?? "Unknown",
+    quantity: p.quantity,
+    totalCostBasis: p.totalCostBasis,
+    costBasisKnown: p.costBasisKnown,
+    marketPrice: p.marketPrice,
+    priceObservedAt: p.priceUpdatedAt,
+    marketValue: p.marketValue,
+    unrealizedPnl: p.unrealizedPnl,
+    unrealizedPct: p.unrealizedPct,
+    realizedPnl: p.realizedPnl,
+    realizedPnlComplete: p.realizedPnlComplete,
+    saleDays30d: saleDaysByItem.get(p.itemId) ?? null,
+    circulationObserved: circByItem.get(p.itemId) ?? null,
+  }));
+
+  const medianOpportunityRoiPct = marketMedian(
+    opps.items
+      .map((o) => o.intelligence?.economics?.roiPct)
+      .filter((v): v is number => v != null)
+  );
+  const result = buildPortfolioIntelligence({
+    transactions: txs,
+    positions,
+    catalogPricesByItem,
+    window,
+    nowSec,
+    opportunityContext: { medianRoiPct: medianOpportunityRoiPct, candidateCount: opps.items.length },
+  });
+  if (truncated) {
+    result.disclosures.push(`Transaction journal truncated at the newest ${TX_CAP} entries; earlier history is excluded from as-of replays.`);
+  }
+  return result;
+}
