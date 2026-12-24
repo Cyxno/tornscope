@@ -1360,6 +1360,28 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       expectRejectedEverywhere(text, `parenthesized compound before token ${JSON.stringify(text)}`);
     }
 
+    for (const text of [
+      "Realized P&L: $420 dozens shares",
+      "Realized P&L: $420 dozens units",
+      "Realized P&L: $420 dozens shares growth",
+      "Realized P&L: $420 scores points",
+      "Realized P&L: $420 scores points growth",
+      "Realized P&L: $420 scores ranks",
+      "Realized P&L: $420 — gross/percentile growth",
+      "Realized P&L: $420 — gross/percentiles",
+      "Realized P&L: $420 — percentile/gross",
+      "Realized P&L: $420 — dozens/scores growth",
+      "Realized P&L: $420 — percentile/s growth",
+      "Realized P&L: $420 — gross/es growth",
+      "Realized P&L: $420 — myriad/s growth",
+      "Realized P&L: $420 — dozens/es growth",
+      "Realized P&L: $420 — scores/es growth",
+      "Realized P&L: $420 — percentile/ranks",
+      "Realized P&L: $420 — gross, percentile growth",
+    ]) {
+      expectRejectedEverywhere(text, `plural/unit-pair context ${JSON.stringify(text)}`);
+    }
+
     // Ambiguous ordinary unit words remain rejected directly after a token
     // in unit/test-style contexts, including when another word follows, while
     // their ordinary-prose collocations below remain valid.
@@ -1441,6 +1463,18 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     expectAcceptedEverywhere("Realized P&L: $420 — gross/net margin improved", "gross slash net in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — gross, net figures", "gross comma net in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — percentile/rank improved", "percentile slash rank in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — percentile/rank growth was steady", "percentile slash rank growth in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — scores/rankings improved", "scores slash rankings in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — scores, especially momentum scores, rose", "scores comma especially in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — score of trades", "score of in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — score of the trades", "score of the in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozen of trades", "dozen of in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozen of these improved", "dozen of these in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 score of trades", "attached score of in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — scores noted", "scores noted in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozens noted", "dozens noted in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozens of shares", "dozens of shares in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — scores of trades", "scores of trades in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — basis (points) may vary", "basis parenthetical may vary");
     expectAcceptedEverywhere("Realized P&L: $420 — per (mille) may vary", "per parenthetical may vary");
     expectAcceptedEverywhere("Realized P&L: $420 — calculated on a monthly basis. Points earned rose", "cross-sentence basis. Points");
