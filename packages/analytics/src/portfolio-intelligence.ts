@@ -253,7 +253,9 @@ export function toPositionIntelligenceView(
   holdingDays: number | null,
   sharePct: number | null
 ): PortfolioPositionIntelligenceView {
-  const totalReturn = pos.unrealizedPnl == null ? null : pos.unrealizedPnl + pos.realizedPnl;
+  // 2.18.5: like the portfolio aggregate, never combine an incomplete realized
+  // P&L into a per-position total return / total ROI.
+  const totalReturn = pos.unrealizedPnl != null && pos.realizedPnlComplete ? pos.unrealizedPnl + pos.realizedPnl : null;
   return {
     itemId: pos.itemId,
     name: pos.name,

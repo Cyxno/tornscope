@@ -163,6 +163,33 @@ describe("portfolio intelligence output (2.18.2)", () => {
     expect(res.allocation.exposureByItem.every((x) => x.sharePct === null)).toBe(true);
     expect(res.riskFlags.some((f) => f.kind === "concentration")).toBe(false);
   });
+
+  it("keeps per-position total return null while realized P&L is incomplete", () => {
+    const input = baseInput();
+    input.positions = [
+      pos(1, { totalCostBasis: 1000, costBasisKnown: true, marketPrice: 700, priceObservedAt: NOW - 3600, marketValue: 1400, unrealizedPnl: 400, realizedPnl: 100, realizedPnlComplete: true }),
+      pos(2, { totalCostBasis: 500, costBasisKnown: true, marketPrice: 300, priceObservedAt: NOW - 3600, marketValue: 600, unrealizedPnl: 100, realizedPnl: 50, realizedPnlComplete: false }),
+    ];
+    const res = buildPortfolioIntelligence(input);
+    const complete = res.investmentAnalysis.bestPerformers.find((p) => p.itemId === 1)!;
+    expect(complete.realizedPnlComplete).toBe(true);
+    expect(complete.totalReturn).toBe(500);
+    expect(complete.totalRoiPct).toBe(50);
+    const incomplete = res.investmentAnalysis.bestPerformers.find((p) => p.itemId === 2);
+    if (incomplete) {
+      expect(incomplete.realizedPnlComplete).toBe(false);
+      expect(incomplete.totalReturn).toBeNull();
+      expect(incomplete.totalRoiPct).toBeNull();
+    } else {
+      // An incomplete position may be filtered out of rankings; either way it
+      // must never surface a fabricated combined total.
+      expect(res.investmentAnalysis.bestPerformers.some((p) => p.itemId === 2 && p.totalReturn != null)).toBe(false);
+    }
+    // Aggregate must also stay null while any realized P&L is incomplete.
+    expect(res.performance.realizedPnlComplete).toBe(false);
+    expect(res.performance.totalReturn).toBeNull();
+    expect(res.performance.roiPct).toBeNull();
+  });
 });
 
 describe("2.18.5 allocation valuation invariants", () => {
