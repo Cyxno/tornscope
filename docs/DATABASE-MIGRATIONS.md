@@ -483,18 +483,119 @@ One additive migration: `20261224120000_trading_intelligence_circulation` (43rd)
 ## 2.18.5 Critical Correctness & Security Remediation migration delta
 
 One additive migration: `20261229120000_trading_intelligence_user_cascades`
-(47th). Adds two real `userId -> User.id` foreign keys with
-`ON DELETE CASCADE ON UPDATE CASCADE` to `TradingBacktestRun` (45th) and
-`AiAnalystQuery` (46th), closing the orphaned-audit-row gap found in the
-2.18.x release audit (previously loose `String` user IDs). No table, column,
-index, constraint removal or row rewrite. **Pre-deploy rehearsal on a
-production copy must verify zero orphan rows** in either table (`SELECT count(*)
-FROM "TradingBacktestRun" t LEFT JOIN "User" u ON u.id = t."userId" WHERE
-u.id IS NULL;` and likewise for `AiAnalystQuery`); the FK addition fails fast
-if orphans exist rather than deleting history. Rollback is application-only
-(ADR-0001): older code tolerates the constraints; do not drop the FKs in a
-rollback step. Pinned by `migration-safety.test.ts` (static SQL/schema pin +
-live cascade-delete proof).
+(47th). Adds two real `userId -> User.id` foreign keys to
+`TradingBacktestRun` (45th) and `AiAnalystQuery` (46th), closing the
+orphaned-audit-row gap found in the 2.18.x release audit (previously loose
+`String` user IDs):
+
+- `TradingBacktestRun_userId_fkey` — `FOREIGN KEY ("userId") REFERENCES
+  "User"("id") ON DELETE CASCADE ON UPDATE CASCADE`.
+- `AiAnalystQuery_userId_fkey` — same definition.
+
+No table, column, index, existing constraint, or row is dropped or rewritten;
+both statements are additive FK constraints. Existing user-owned rows remain
+unchanged and are linked to their existing `User` rows. The earlier
+`(userId, ...)` indexes on both tables already exist, so no new index is
+created.
+
+### Orphan check and remediation (mandatory before deploy)
+
+The FK addition validates existing rows and **fails fast** if any referencing
+row has no matching `"User"` row. It never deletes or rewrites history to make
+validation pass. Pre-deploy rehearsal must count orphans in both tables:
+
+```sql
+SELECT count(*)
+FROM "TradingBacktestRun" t
+LEFT JOIN "User" u ON u.id = t."userId"
+WHERE u.id IS NULL;
+-- must be 0
+
+SELECT count(*)
+FROM "AiAnalystQuery" a
+LEFT JOIN "User" u ON u.id = a."userId"
+WHERE u.id IS NULL;
+-- must be 0
+```
+
+To inspect any non-zero orphans, group by user ID and timestamp before deciding:
+
+```sql
+SELECT t."userId", count(*) AS orphan_rows, min(t."createdAt") AS first_seen, max(t."createdAt") AS last_seen
+FROM "TradingBacktestRun" t
+LEFT JOIN "User" u ON u.id = t."userId"
+WHERE u.id IS NULL
+GROUP BY t."userId"
+ORDER BY orphan_rows DESC;
+
+SELECT a."userId", count(*) AS orphan_rows, min(a."createdAt") AS first_seen, max(a."createdAt") AS last_seen
+FROM "AiAnalystQuery" a
+LEFT JOIN "User" u ON u.id = a."userId"
+WHERE u.id IS NULL
+GROUP BY a."userId"
+ORDER BY orphan_rows DESC;
+```
+
+If either count is non-zero:
+
+1. **Do not deploy migration 47 and do not edit the migration to delete audit
+   rows silently.** The migration has no data-cleanup step by design.
+2. Determine with the release owner whether the orphaned backtest runs and AI
+   audit metadata must be retained, reattached, or may be deleted:
+   - **Retain:** stop the deploy and retain the rows for a separately reviewed
+     data-remediation plan (for example, evidence of deleted profiles or
+     archival export). Migration 47 cannot be applied until every orphan has a
+     valid parent or a new, explicitly reviewed migration removes the FK
+     requirement.
+   - **Delete:** export the exact orphan rows for the audit record, record
+     release-owner approval of the retention decision, and delete only the
+     orphaned rows in a separate, explicit pre-migration remediation step.
+     Re-run both orphan counts and confirm `0` before deploying.
+3. Record the counts, sample orphan IDs, decision, approver, and backup/export
+   reference in the release record. No automatic or scripted orphan deletion
+   is part of 2.18.6.
+
+### Locks, blocking and cascade semantics
+
+`prisma migrate deploy` runs the migration in a transaction. In the local
+PostgreSQL 19 probe, `ALTER TABLE ... ADD CONSTRAINT FOREIGN KEY` acquired
+`SHARE ROW EXCLUSIVE` locks on each referencing audit table and on `"User"`
+(plus row-share/row locks while validating), and held them until transaction
+commit. This blocks concurrent writes (`INSERT`/`UPDATE`/`DELETE`) touching
+`TradingBacktestRun`, `AiAnalystQuery`, and `"User"` for the duration of the
+migration, while plain `SELECT` reads can continue. On other PostgreSQL
+versions or depending on concurrent activity, `ALTER TABLE` may wait for or
+escalate to stronger locks (including `ACCESS EXCLUSIVE` on the audit tables),
+so reads of those tables can also queue. Schedule the deploy with the release
+owner in a low-traffic window; drain or avoid concurrent profile deletion and
+audit-writing activity. FK validation scans each audit table once; migration
+time scales with existing `TradingBacktestRun` and `AiAnalystQuery` row counts,
+so record those counts during rehearsal. If lock acquisition waits or times out
+(for example through an operator/session `lock_timeout`), the migration
+transaction rolls back cleanly and can be retried; do not use `NOT VALID` or
+manual constraint edits outside this reviewed migration.
+
+`ON DELETE CASCADE` changes deletion behavior: after migration 47, deleting a
+`"User"` row also deletes all of that user's `TradingBacktestRun` and
+`AiAnalystQuery` rows in the same transaction. This closes the orphan gap but
+makes deletion of those audit/history rows irreversible and automatic. The
+release owner must explicitly approve this cascade retention policy before
+deploy. `ON UPDATE CASCADE` updates the two `"userId"` columns if a `User.id`
+changes (primary keys are normally immutable). Deleting or updating one audit
+row does not affect a `User` or the other audit table. The migration itself
+does not delete any rows.
+
+### Rollback
+
+Rollback is **application-only** (ADR-0001): revert application code to the
+previous release and leave the two FK constraints in place. Older code
+tolerates them and existing reads/writes continue to work. Database-level
+cascade deletion remains active after an application rollback because the
+constraints remain; old code can again attempt inserting audit rows without a
+DB-enforced parent, which the constraints may reject where relevant. Do not
+drop the constraints during rollback: dropping them would reintroduce the
+orphan gap and requires a separate, reviewed forward migration. Roll forward
+to restore the matching application behavior.
 
 Migration timestamp note: the `20261229...` prefix is a **release-sequence
 ordering marker**, not a scheduled deployment date (the 2.18.x series uses
@@ -502,6 +603,47 @@ ordering marker**, not a scheduled deployment date (the 2.18.x series uses
 It must sort after `20261228120000_ai_analyst_audit` because the two foreign
 keys reference tables created by those earlier migrations; changing it to a
 12/24 timestamp would invert migration order and fail on a clean install.
+Pinned by `migration-safety.test.ts` (static SQL/schema pin + live
+cascade-delete proof).
+
+### Production-copy rehearsal checklist (mandatory; not yet performed)
+
+Migration 47 remains **awaiting production-copy rehearsal and release-owner
+approval** through 2.18.6. Local verification used only a throwaway test
+database and is **not** a production-copy rehearsal. Before any production
+deploy, an authorized reviewer and the release owner must:
+
+1. Restore a recent production backup into an isolated production-copy
+   database (same PostgreSQL major version, no production credentials or
+   traffic). Never run rehearsal or remediation against production directly.
+2. Confirm migration 46 is applied and migration 47 is not; record row counts
+   for `TradingBacktestRun`, `AiAnalystQuery`, and `User`, plus current
+   settings (`TimeZone`, `lock_timeout`, `statement_timeout`).
+3. Run both orphan count queries above on the copy and record the exact
+   results. If non-zero, run the inspection queries and apply the orphan
+   remediation decision process: obtain release-owner retention and deletion
+   approval (or stop), back up/export affected rows, remediate separately, and
+   re-check both counts are `0`.
+4. Obtain and record release-owner approval for (a) orphan handling and
+   (b) the `ON DELETE CASCADE` retention behavior for the two audit tables.
+5. Schedule a low-traffic window; monitor `pg_stat_activity`, `pg_locks`, and
+   blocking sessions during migration; use a session-level `lock_timeout` in
+   the deployment job if available. Run `prisma migrate deploy` against the
+   copy and record wall-clock duration and any lock waits.
+6. Verify success: both constraints exist with `confdeltype = 'c'` and
+   `confupdtype = 'c'`, table row counts are otherwise unchanged, and a second
+   `prisma migrate deploy` is a no-op.
+7. With a disposable test user on the copy, insert one `TradingBacktestRun` and
+   one `AiAnalystQuery`, delete that user, and verify both rows are gone while
+   another user's rows remain. Also verify deleting/updating a single audit row
+   does not affect `User`.
+8. Verify application-only rollback: deploy the previous application version
+   (or exercise the rollback procedure) with constraints still present, confirm
+   reads/writes work, and confirm the constraints were not dropped.
+9. Record the rehearsal transcript, counts, timings, orphan decision, cascade
+   approval, rollback result and release-owner sign-off in the release record.
+   Until all steps are complete, migration 47 is **gated** and 2.18.6 is not
+   production-ready.
 
 ## 2.18.4 AI Trading Analyst migration delta
 

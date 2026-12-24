@@ -388,3 +388,16 @@ stay `null`. Backtest sale-day evidence is evaluated point-in-time
 redirects and deterministic fact-grounded claims. See
 [RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md) and
 [TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).
+
+> **2.18.6 correction:** the independent audit of 2.18.5 concluded NOT APPROVED.
+> Backtest sale evidence shown above as `observedDay <= decisionDay` is
+> superseded by the strictly prior UTC-day window (H-1); signals circulation
+> evidence is newest-first capped (10,000) with `truncation.circulation` metadata
+> and disclosure (M-1); AI counts come from final retained claims (M-2), the
+> validator covers `missing_information` and signed/bare numeric statements
+> (L-1), IPv6 SSRF validation parses canonical bytes (L-2); portfolio
+> `averageHoldingDays` is `null` with disclosure when acquisition history is
+> incomplete (L-4); storage/tests use explicit UTC wall times and frozen clocks
+> (L-3). See [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
+> [TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md). Migration 47 remains gated
+> on production-copy rehearsal and release-owner approval.

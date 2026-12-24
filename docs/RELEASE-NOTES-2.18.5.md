@@ -10,6 +10,22 @@ historical Personal Torn Analytics functionality was changed.
 authorized reviewer signs off and rehearses migration 47 against a production
 copy. No push, tag, merge, release or deploy was performed.
 
+> **2.18.6 post-release audit addendum:** an independent read-only audit of this
+> 2.18.5 branch (code HEAD `4f474fd`, report commit `64707e4`) concluded
+> **NOT APPROVED** and found further issues H-1, M-1, M-2 and L-1 through L-4.
+> The 2.18.5 statements below are historical and superseded where inconsistent;
+> for current behavior see
+> [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
+> [2.18.6-FINAL-VERIFICATION.md](roadmap/2.18.6-FINAL-VERIFICATION.md).
+> Migration 47 remains awaiting production-copy rehearsal and release-owner
+> approval. In particular: backtests now exclude the entire decision UTC day
+> (strictly prior `decisionDay - 30`..`decisionDay - 1`); trading-signal
+> circulation reads are newest-first capped with truncation metadata/disclosure;
+> AI prose validation covers `missing_information` and signed/bare numeric
+> statements, IPv6 checks parse canonical bytes, and portfolio
+> `averageHoldingDays` is `null` with disclosure when acquisition history is
+> incomplete.
+
 ## Upgrading
 
 - One additive migration: `20261229120000_trading_intelligence_user_cascades`

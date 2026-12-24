@@ -19,6 +19,13 @@ API. Rollback is application-only (ADR-0001) — leave the table in place.
 > stale-price mark-to-market fill. `TradingBacktestRun` also gained a real
 > user FK with `ON DELETE CASCADE` (migration 47). See
 > [RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md).
+>
+> **Further corrected in 2.18.6:** a same-day daily sale aggregate could still
+> include sales after an intraday decision; sale evidence now uses only
+> strictly prior UTC days (`decisionDay - 30`..`decisionDay - 1`). Trading-signal
+> circulation evidence is newest-first capped with explicit truncation metadata
+> and disclosure. See [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
+> [2.18.6-FINAL-VERIFICATION.md](roadmap/2.18.6-FINAL-VERIFICATION.md).
 
 ## What changed
 

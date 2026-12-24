@@ -73,7 +73,7 @@ rest of the app, and never exposes the API key in logs, API responses or
 | Variable | Default | Validation and behavior |
 | --- | --- | --- |
 | `AI_ANALYST_ENABLED` | unset (`false`) | Only the literal string `true` enables provider mode. |
-| `AI_ANALYST_BASE_URL` | none (required when enabled) | OpenAI-compatible base URL; `/chat/completions` is appended. Must be `https:`; plain `http:` is allowed only for `127.0.0.1`/`localhost` when `NODE_ENV !== "production"` (bracketed IPv6 literal URLs such as `[::1]` are refused by the loopback check even in development). Credentials, query strings, fragments and `.local`/`.internal`/`.localhost` hosts are refused. All DNS answers must be public unicast; private, loopback, link-local, multicast, IPv4-mapped IPv6 private and 6to4/Teredo addresses are blocked. |
+| `AI_ANALYST_BASE_URL` | none (required when enabled) | OpenAI-compatible base URL; `/chat/completions` is appended. Must be `https:`; plain `http:` is allowed only for `127.0.0.1`/`localhost` when `NODE_ENV !== "production"` (bracketed IPv6 literal URLs such as `[::1]` are refused by the loopback check even in development). Credentials, query strings, fragments and `.local`/`.internal`/`.localhost` hosts are refused. All DNS answers must be public unicast; private, loopback, link-local, multicast, and non-public IPv6 are blocked. 2.18.6 validates IPv6 by parsing to bytes (supporting `::` compression and dotted IPv4 tails): IPv4-mapped addresses check the embedded IPv4, everything outside `2000::/3` is refused, and `2001::/23`, `2001:db8::/32`, `2002::/16` (6to4) and `3fff::/20` (documentation) are blocked. |
 | `AI_ANALYST_API_KEY` | none (required when enabled) | Sent as `Authorization: Bearer <key>` server-side only; never logged, returned to the client or audited. Use a placeholder in `.env.example`, never a real credential. |
 | `AI_ANALYST_MODEL` | none (required when enabled) | Model identifier in the request body. |
 
@@ -85,8 +85,14 @@ followed to a second destination); 8s timeout; 64 KiB response byte cap;
 `temperature: 0`, `max_tokens: 900`, `response_format: { type: "json_object" }`.
 Provider-authored prose and evidence labels are untrusted: claim text and
 `evidenceClass` are deterministically synthesized from the cited read-only tool
-fact, and unsupported currency/percent statements or evidence-class promotion
-are rejected (replaced with explicit `missing_information` gaps).
+fact, and unsupported numeric statements or evidence-class promotion are
+rejected (replaced with explicit `missing_information` gaps). In 2.18.6 this
+validation also covers `missing_information` claims and their canonical
+synthetic gap citation, rejects gap claims citing non-gap facts, strips each
+cited fact's own label/value/source/window/tool/metric tokens from prose, and
+rejects remaining currency, percentage or bare numeric statements including
+signed values. Returned and audited `evidenceCounts`/`evidenceClasses` are
+computed from the final retained claims.
 
 ## Operational
 

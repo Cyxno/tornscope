@@ -4,6 +4,42 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.6 — Final Audit Remediation
+
+Corrective patch on `fix/2.18.6-final-audit-remediation` responding to the
+independent read-only audit of 2.18.5 (`4f474fd` / report `64707e4`), which
+concluded NOT APPROVED. No new migration or schema change; additive migration
+47 remains **awaiting production-copy rehearsal and release-owner approval**
+(see `docs/DATABASE-MIGRATIONS.md` for orphan remediation, lock/blocking,
+cascade-retention approval, rollback and rehearsal checklist).
+
+- **Backtests (H-1):** sale-day evidence now excludes the entire decision UTC
+  day, using exactly `decisionDay - 30` through `decisionDay - 1`; same-day
+  daily aggregates and future rows cannot affect an intraday decision.
+- **Signals (M-1):** circulation history is selected newest-first
+  (`observedDay desc, itemId asc, id asc`, `LIMIT+1`), replayed
+  chronologically, and exposes `truncation.circulation` metadata, disclosure
+  text and a Signals-panel warning instead of silently dropping rows.
+- **AI Analyst (M-2, L-1, L-2):** `evidenceCounts`/audited
+  `evidenceClasses` are computed from final retained claims; validator covers
+  `missing_information` prose/canonical gap citations, rejects gap claims
+  citing non-gap facts and signed currency/percent/bare numeric statements;
+  provider SSRF guard now parses IPv6 canonically to bytes, validates embedded
+  IPv4-mapped addresses and blocks `2000::/3`-outside and reserved ranges
+  (`2001::/23`, `2001:db8::/32`, `2002::/16`, `3fff::/20`).
+- **Portfolio (L-4):** `averageHoldingDays` is `null` with explicit disclosure
+  (never a partial average or `NaN`) when any open position's acquisition is
+  missing from retained journal history.
+- **Storage/tests (L-3):** catalog upserts and snapshot-trigger raw SQL write
+  explicit UTC wall times; catalog tests cover a non-UTC DB session timezone;
+  deal-finder boundary and snapshot-trigger DB tests use frozen clocks/fixed
+  keys for deterministic parallel runs.
+- **Docs:** new release notes, remediation report and final verification
+  report; expanded migration 47 guidance; 2.18.5 report/verification addenda;
+  updated trading definitions and configuration docs.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.6.md) · [remediation report](docs/roadmap/2.18.6-REMEDIATION-REPORT.md) · [verification report](docs/roadmap/2.18.6-FINAL-VERIFICATION.md) · [definitions](docs/TRADING-INTELLIGENCE.md) · [migration delta](docs/DATABASE-MIGRATIONS.md).
+
 ## 2.18.5 — Critical Correctness & Security Remediation
 
 Corrective patch for the independent 2.18.x release audit on

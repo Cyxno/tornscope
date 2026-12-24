@@ -142,6 +142,17 @@ Market panel. `GET /api/trading/market/expansion?window=…&items=50` computes
 all four views from one snapshot (3 DB reads instead of 12); the four
 individual endpoints remain available.
 
+**UTC storage (2.18.6).** Catalog upserts write `updatedAt` as explicit UTC
+wall time (`CURRENT_TIMESTAMP AT TIME ZONE 'UTC'`) and snapshot-trigger claims,
+finalization, and stale-claim steals write `"updatedAt"` with explicit UTC
+`to_timestamp(...) AT TIME ZONE 'UTC'` values. This keeps timestamps on
+timestamp-without-time-zone columns consistent when a PostgreSQL session uses a
+non-UTC `TimeZone` (for example `Europe/Amsterdam`), instead of letting
+`now()` or bound timestamps shift by the session offset and make freshness or
+stale-claim comparisons wrong. Regression coverage runs the catalog tests under
+a non-UTC session timezone and fixes the clock in the deal-finder boundary and
+snapshot-trigger DB suites (2.18.6).
+
 **Deal Finder integration.** Distinct observed sale days in the trailing 30d
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,
 `saleDaysObserved30d / 30 × 6`) plus provenance sources. Until sale history is
@@ -177,7 +188,7 @@ bounded to ≤27 per window.
 | `totalReturn` | `unrealizedPnl + realizedPnl`; null when unrealized is unknown **or** realized P&L is incomplete; not a time-weighted/capital-weighted period return | `estimated` |
 | `roiPct` | `totalReturn ÷ investedCost` of current open holdings; null when either is unavailable | `estimated` |
 | `hhi` | `∑ (position value / total holdings value)²` over open positions on **one consistent valuation basis** (uniform fresh market value, or uniform known cost basis when nothing is priced); always in `[0, 1]`; null for mixed/unknown/zero valuations | `calculated` |
-| `averageHoldingDays` | approximate days since first journal acquisition, weighted by known basis or quantity | `estimate` |
+| `averageHoldingDays` | approximate days since first journal acquisition, weighted by known basis or quantity; `null` (never a partial average or `NaN`) when any open position's acquisition is missing from retained journal history (2.18.6) | `estimate` / unknown |
 | `opportunityCost` | median total position ROI vs median gated opportunity ROI | `inferred` |
 | `riskFlags` | concentration ≥25% (share on the consistent basis), <3 observed sale days/30d, unrealized ≤−30%, unknown basis, stale valuation, tied-up capital | informational evidence |
 
@@ -192,7 +203,12 @@ unknown; with partial price coverage `marketValue` and `totalEquity` include
 priced holdings only, disclosed via `coveragePct`), and `allocationChanges`
 does **not** fabricate historical category attribution (Torn publishes no daily
 historical item categories). Every response includes `disclosures` stating
-these definitions and limits.
+these definitions and limits. **Incomplete holding history (2.18.6):** when
+newest-2000 truncation (or otherwise missing journal history) leaves any open
+position without a determinable first acquisition, `averageHoldingDays` is
+`null` rather than an average over only the known subset or a `NaN`/silently
+missing value; the response discloses that the average holding period is
+unavailable and that no partial-history average is reported.
 
 ## 10. Trading Signals & Backtesting (2.18.3)
 
@@ -208,17 +224,27 @@ volatility expansion), or `inferred_opportunity` (2.18.0 estimated economics
 with explicit fee assumptions). Requires ≥7 distinct days in 30d and a fresh
 (≤48h) observation; absent evidence yields no signal. Every signal states its
 numeric evidence, sources, severity and evidence class; capped at 100.
+Circulation changes use the newest 10,000 circulation-bearing observations
+across all items (`observedDay desc, itemId asc, id asc`, `LIMIT+1`) and are
+replayed chronologically after selection. Every Signals response carries
+`truncation.circulation = { limit, returned, truncated, order }`; when
+`truncated` is true, a disclosure states that earlier 30d circulation
+observations were excluded so circulation-change signals may be incomplete, and
+the Signals panel shows the same truncation warning (2.18.6).
 
 **Backtests** (`POST/GET /api/trading/backtests`,
 `GET /api/trading/backtests/compare`, pure `backtest.ts`): `dip_reversion`,
 `momentum_breakout`, `mean_reversion_sale_confirmed`. Point-in-time no-look-ahead
-(2.18.5) — at decision timestamp `t` only price observations with `obs.t <= t`
-**and** sale observations with `observedDay <= decisionDay` in the trailing 30
-UTC days are visible; the previous static run-time sale-day count (which let
-future-dated sale observations influence earlier decisions) was removed.
-Missing sale evidence stays `null` and is distinct from explicit no-sale days
-(`salePrice = null`). Sale observations are loaded bounded (≤20,000 rows) and
-with an upper `asOfSec` bound. Equity curves/drawdowns use a bounded 48h stale
+(2.18.6) — at decision timestamp `t` only price observations with `obs.t <= t`
+are visible, and sale-day evidence uses only priced sale observations with
+`observedDay` **strictly before** `decisionDay`, in the 30 UTC calendar days
+`decisionDay - 30` through `decisionDay - 1`. Same-day daily sale aggregates
+are excluded because a whole-UTC-day average may include sales occurring after
+an intraday decision; future-dated observations are also excluded. The API
+sale-evidence query bounds are `day(fromSec) - 30d <= observedDay <
+day(asOfSec)`. Missing sale evidence stays `null` and is distinct from explicit
+no-sale days (`salePrice = null`). Sale observations are loaded bounded
+(≤20,000 rows) with the exclusive upper bound above. Equity curves/drawdowns use a bounded 48h stale
 catalog-price mark-to-market fill, an **estimated** value rather than an
 executable fill price; symmetric flat `feeBps` assumption on both sides (Torn
 publishes no fee schedule or order book); integer fee flooring; max-holding and
@@ -254,10 +280,35 @@ source, tool). `draftToClaim` ignores provider-authored prose and evidence
 labels and synthesizes claim text and `evidenceClass` deterministically from
 the cited fact; conflicting numeric values or evidence-class promotion are
 rejected. `validateAnalystAnswer` additionally verifies exact source match,
-evidence-class match, conflicting citations and unsupported currency/percent
+evidence-class match, conflicting citations, and unsupported numeric
 statements in claim prose; output that fails grounding is dropped and replaced
 with an explicit `missing_information` gap. Provider output is an assistive
 summarizer of tool facts, NOT an independent source of financial statements.
+
+**Grounding and audit consistency (2.18.6).** `evidenceCounts` in the returned
+answer is computed from the final retained claims after validation/cleanup, and
+the persisted `AiAnalystQuery.evidenceClasses` audit row uses those same final
+counts (no counts for dropped provider claims and no double-counting after a
+re-push). Deterministic missing-fact gaps use the metric-based reason
+`<metric> is unavailable`. `validateAnalystAnswer` also validates
+`missing_information` claim prose and citations: a synthetic
+`missing_information` citation is valid only on a `missing_information` claim
+with `numericValue = null`, `window = "as_of"`, `source = "none"`, a non-empty
+tool name, and no other citations; a `missing_information` claim may cite only
+gap-class facts, never non-gap real facts, and conflicting gaps are rejected.
+For every claim that cites facts, the validator strips each cited fact's
+label, formatted value, source, window, tool and metric tokens from the prose,
+then rejects any remaining currency (`$`), percent (`%`) or standalone numeric
+token, including signed values such as `$-99999` or `-40%` and bare counts.
+
+**Provider SSRF validation (2.18.6).** IPv6 literals are parsed to bytes
+(canonical support for `::` compression and dotted IPv4 tails) before range
+checks. IPv4-mapped addresses validate their embedded IPv4 against the private
+and reserved ranges. Everything outside `2000::/3` is refused, as are
+`2001::/23` (including Teredo, benchmarking and ORCHID ranges),
+`2001:db8::/32` (documentation), `2002::/16` (6to4) and `3fff::/20`
+(documentation). This closes compressed, zero-padded and non-canonical IPv6
+forms that prefix checks previously missed.
 
 API: `GET /api/ai-analyst/status`, `POST /api/ai-analyst/ask` (20 asks /
 10 min / user). UI: optional Analyst tab with sample questions, citations,
