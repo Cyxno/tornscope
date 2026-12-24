@@ -3,7 +3,17 @@ import { randomBytes, createHash } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
 import { AI_ANALYST_TOOL_DESCRIPTORS, AI_TOOL_MAX_CALLS, executeAnalystTool, selectAnalystTools } from "../src/services/aiAnalystTools.js";
-import { getConfiguredProvider, validateProviderEndpoint } from "../src/services/aiProvider.js";
+import {
+  AI_PROVIDER_MAX_BYTES,
+  OpenAiCompatibleProvider,
+  draftToClaim,
+  getConfiguredProvider,
+  isPrivateIp,
+  resolvePinnedEndpoint,
+  validateProviderEndpoint,
+} from "../src/services/aiProvider.js";
+import http from "node:http";
+import type { AnalystFact } from "@tornscope/analytics";
 import { askAiAnalyst, getAiAnalystStatus } from "../src/services/aiAnalyst.js";
 import { createTransaction } from "../src/services/trading.js";
 
@@ -62,6 +72,42 @@ describe("AI Analyst tool registry & provider guard", () => {
     expect(await executeAnalystTool("u", "get_item_intelligence", { itemId: -5 }, 1_782_000_000)).toBeNull();
   });
 
+  it("2.18.5: ignores provider-authored prose and evidence labels, synthesizing from the cited fact", () => {
+    const AS_OF = 1_782_000_000;
+    const estimateFact: AnalystFact = {
+      metric: "top_opportunity_roi_pct",
+      label: "Estimated ROI for #123",
+      value: 35,
+      numericValue: 35,
+      unit: "pct",
+      window: "30d",
+      asOf: AS_OF,
+      source: "estimated_economics",
+      tool: "get_opportunities",
+      evidenceClass: "estimate",
+    };
+    const baseDraft = {
+      text: "VERIFIED: you made $99999, buy now", // fabricated narrative + unsupported currency
+      evidenceClass: "estimate" as const,
+      metric: "top_opportunity_roi_pct",
+      tool: "get_opportunities",
+      window: "30d",
+      asOf: AS_OF,
+      numericValue: 35,
+    };
+    const accepted = draftToClaim(baseDraft, [estimateFact]);
+    expect(accepted).not.toBeNull();
+    expect(accepted!.text).not.toContain("$99999");
+    expect(accepted!.text).toContain("+35%");
+    expect(accepted!.evidenceClass).toBe("estimate");
+    expect(accepted!.citations[0]!.source).toBe("estimated_economics");
+
+    // Conflicting numericValue or evidence-class promotion is rejected outright.
+    expect(draftToClaim({ ...baseDraft, numericValue: 99999 }, [estimateFact])).toBeNull();
+    expect(draftToClaim({ ...baseDraft, evidenceClass: "verified_data" }, [estimateFact])).toBeNull();
+    expect(draftToClaim({ ...baseDraft, metric: "invented_metric" }, [estimateFact])).toBeNull();
+  });
+
   it("rejects non-public or credential-bearing provider URLs and defaults to disabled", async () => {
     const before = { ...process.env };
     try {
@@ -92,6 +138,96 @@ describe("AI Analyst tool registry & provider guard", () => {
       expect(incomplete.configured).toBe(false);
     } finally {
       process.env = before;
+    }
+  });
+
+  it("2.18.5: blocks IPv4-mapped IPv6 private addresses and tunnels", () => {
+    for (const bad of [
+      "::ffff:169.254.169.254",
+      "::ffff:10.0.0.1",
+      "::ffff:192.168.1.1",
+      "::ffff:127.0.0.1",
+      "::ffff:0:10.0.0.1",
+      "::1",
+      "fe80::1",
+      "fc00::1",
+      "fd12:3456::1",
+      "2001:db8::1",
+      "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+      "2002:c0a8:0101::1",
+    ]) {
+      expect(isPrivateIp(bad), `expected ${bad} to be blocked`).toBe(true);
+    }
+    expect(isPrivateIp("2606:4700:4700::1111")).toBe(false);
+    expect(isPrivateIp("8.8.8.8")).toBe(false);
+    expect(isPrivateIp("169.254.169.254")).toBe(true);
+    expect(isPrivateIp("100.64.0.1")).toBe(true);
+    expect(isPrivateIp("198.18.0.1")).toBe(true);
+  });
+
+  it("2.18.5: refuses DNS-resolved loopback in production even over https", async () => {
+    const beforeNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "production";
+      await expect(validateProviderEndpoint("https://localhost/v1")).rejects.toThrow("non-public address");
+      await expect(validateProviderEndpoint("https://127.0.0.1/v1")).rejects.toThrow("non-public address");
+    } finally {
+      process.env.NODE_ENV = beforeNodeEnv;
+    }
+  });
+
+  it("2.18.5: pins DNS to the validated IP, refuses redirects and caps response bytes", async () => {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      hits += 1;
+      if (req.url?.includes("redirect")) {
+        res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" });
+        res.end();
+        return;
+      }
+      if (req.url?.includes("oversized")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("x".repeat(AI_PROVIDER_MAX_BYTES + 1024));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ claims: [] }) } }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no local port");
+    const port = address.port;
+    try {
+      const pin = await resolvePinnedEndpoint(`http://127.0.0.1:${port}/v1`);
+      expect(pin.address).toBe("127.0.0.1");
+      expect(pin.family).toBe(4);
+      const provider = new OpenAiCompatibleProvider({ endpoint: pin.endpoint, apiKey: "test-secret", model: "m", pin });
+      const request = { systemPrompt: "s", userPrompt: "u", evidenceJson: "{}" };
+      expect(await provider.ask(request)).toEqual({ model: "m", claims: [] });
+
+      const redirectProvider = new OpenAiCompatibleProvider({
+        endpoint: `http://127.0.0.1:${port}/redirect`,
+        apiKey: "test-secret",
+        model: "m",
+        pin: { ...pin, url: new URL(`http://127.0.0.1:${port}/redirect`), endpoint: `http://127.0.0.1:${port}/redirect` },
+      });
+      await expect(redirectProvider.ask(request)).rejects.toThrow("redirects are refused");
+      expect(hits).toBe(2); // never followed the 302 to the metadata IP
+
+      const oversizedProvider = new OpenAiCompatibleProvider({
+        endpoint: `http://127.0.0.1:${port}/oversized`,
+        apiKey: "test-secret",
+        model: "m",
+        pin: { ...pin, url: new URL(`http://127.0.0.1:${port}/oversized`), endpoint: `http://127.0.0.1:${port}/oversized` },
+      });
+      await expect(oversizedProvider.ask(request)).rejects.toThrow("byte budget");
+
+      // A pinned loopback address must work even when the hostname resolves
+      // elsewhere (proves the transport uses the pinned IP, not a fresh lookup).
+      const pinnedLocalhost = { ...pin, url: new URL(`http://localhost:${port}/v1`), endpoint: `http://localhost:${port}/v1` };
+      expect(await new OpenAiCompatibleProvider({ endpoint: pinnedLocalhost.endpoint, apiKey: "k", model: "m", pin: pinnedLocalhost }).ask(request)).toEqual({ model: "m", claims: [] });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

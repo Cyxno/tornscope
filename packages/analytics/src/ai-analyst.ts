@@ -80,9 +80,17 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
   };
 }
 
+const MONEY_OR_PERCENT = /(?:[$]\s?[\d,]+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?\s*%)/g;
+
 /**
- * Validate that every numeric claim matches an exact numeric fact from the
- * cited tool, and that every citation resolves to a real tool fact.
+ * 2.18.5: full grounding contract. Every material claim must:
+ *  - cite a real tool fact with matching tool, metric, window, asOf and source;
+ *  - carry the exact evidenceClass of its cited fact (no estimate promotion);
+ *  - have no conflicting citations;
+ *  - have a numericValue that exactly matches a cited fact; and
+ *  - contain NO currency or percentage statement in its prose that does not
+ *    exactly correspond to a cited fact's formatted value.
+ * A valid citation can never legitimize unrelated fabricated narrative.
  */
 export function validateAnalystAnswer(
   claims: readonly AnalystClaim[],
@@ -99,27 +107,46 @@ export function validateAnalystAnswer(
   }
   const violations: string[] = [];
   for (const c of claims) {
-    if (c.citations.length === 0) violations.push("Claim has no citations");
+    if (c.citations.length === 0) {
+      violations.push("Claim has no citations");
+      continue;
+    }
+    const matchedFacts: AnalystFact[] = [];
     for (const cite of c.citations) {
       // An explicit gap marker is not backed by a tool fact by design.
       if (c.evidenceClass === "missing_information" && cite.metric === "missing_information" && c.numericValue == null) continue;
-      const matches = factIndex.get(`${cite.tool}::${cite.metric}`);
-      if (!matches || !matches.some((f) => f.asOf === cite.asOf && f.window === cite.window)) {
+      const matches = (factIndex.get(`${cite.tool}::${cite.metric}`) ?? []).filter(
+        (f) => f.asOf === cite.asOf && f.window === cite.window && f.source === cite.source
+      );
+      if (matches.length === 0) {
         violations.push(`Unresolved citation: ${cite.tool}::${cite.metric}`);
+      } else {
+        matchedFacts.push(...matches);
       }
     }
     if (c.numericValue != null) {
-      const grounded = c.citations.some((cite) =>
-        (factIndex.get(`${cite.tool}::${cite.metric}`) ?? []).some((f) => {
-          const n = f.numericValue ?? (typeof f.value === "number" ? f.value : null);
-          return n != null && Math.abs(n - c.numericValue!) <= 1e-6;
-        })
-      );
+      const grounded = matchedFacts.some((f) => {
+        const n = f.numericValue ?? (typeof f.value === "number" ? f.value : null);
+        return n != null && Math.abs(n - c.numericValue!) <= 1e-6;
+      });
       if (!grounded) violations.push(`Ungrounded numeric claim: ${c.numericValue}`);
     }
-    // missing_information claims may have null value but must never carry a number.
-    if (c.evidenceClass === "missing_information" && c.numericValue != null) {
-      violations.push("missing_information claim carries a numeric value");
+    if (c.evidenceClass === "missing_information") {
+      if (c.numericValue != null) violations.push("missing_information claim carries a numeric value");
+    } else if (matchedFacts.length > 0) {
+      // No evidence-class promotion: a claim may never be stronger than its fact.
+      if (!matchedFacts.every((f) => f.evidenceClass === c.evidenceClass)) {
+        violations.push(`Evidence class mismatch: ${c.evidenceClass}`);
+      }
+      // Multiple citations must agree on the underlying fact.
+      const values = new Set(matchedFacts.map((f) => `${f.value}|${f.evidenceClass}|${f.source}`));
+      if (values.size > 1) violations.push("Conflicting citations");
+      // Strip the exact formatted value of each cited fact; any remaining
+      // currency or percentage statement in the prose is unsupported.
+      let prose = c.text;
+      for (const f of matchedFacts) prose = prose.replaceAll(formatFactValue(f), "");
+      if (MONEY_OR_PERCENT.test(prose)) violations.push("Unsupported numeric statement in claim text");
+      MONEY_OR_PERCENT.lastIndex = 0;
     }
   }
   return { grounded: violations.length === 0, violations };

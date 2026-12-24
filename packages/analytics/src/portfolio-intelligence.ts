@@ -504,7 +504,7 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
         : "Opportunity-cost comparison unavailable: requires both known personal ROI and gated opportunity context. No inference is made.",
   };
 
-  const disclosures = [...PORTFOLIO_INTELLIGENCE_DISCLOSURES];
+  const disclosures: string[] = [...PORTFOLIO_INTELLIGENCE_DISCLOSURES];
   if (!finalCash.complete) {
     disclosures.push("Journal cash reconstruction is incomplete because a cash deposit or withdrawal has an unknown amount; cashBalance and totalCapital stay null, never $0.");
   }

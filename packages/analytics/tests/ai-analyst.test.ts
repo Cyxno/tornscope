@@ -91,3 +91,86 @@ describe("grounded analyst synthesis (2.18.4)", () => {
     expect(res.grounded).toBe(true);
   });
 });
+
+describe("2.18.5 adversarial AI grounding", () => {
+  const cite = (metric = "realized_pnl", tool = "get_portfolio_intelligence") => ({
+    metric,
+    window: "90d",
+    asOf: AS_OF,
+    source: "authoritative_journal",
+    tool,
+  });
+  const results: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact()] }];
+  const providerClaim = (overrides: Partial<ReturnType<typeof claimFromFact>> = {}) => ({
+    text: claimFromFact(fact()).text,
+    evidenceClass: "calculated_metric" as const,
+    citations: [cite()],
+    numericValue: 420,
+    ...overrides,
+  });
+
+  it("rejects fabricated numeric values, unsupported percentages and currency values", () => {
+    expect(validateAnalystAnswer([providerClaim({ numericValue: 9999 })], results).grounded).toBe(false);
+    expect(validateAnalystAnswer([providerClaim({ text: "You made $99999" })], results).violations.join(" ")).toContain("Unsupported numeric statement");
+    expect(validateAnalystAnswer([providerClaim({ text: "Estimated ROI +40% on this trade" })], results).violations.join(" ")).toContain("Unsupported numeric statement");
+    expect(validateAnalystAnswer([providerClaim({ text: "Realized P&L: $420 (authoritative_journal, 90d) — buy now for 12% gains" })], results).grounded).toBe(false);
+  });
+
+  it("rejects evidence-class spoofing and estimate promotion", () => {
+    expect(validateAnalystAnswer([providerClaim({ evidenceClass: "verified_data" })], results).violations.join(" ")).toContain("Evidence class mismatch");
+    const estimateResults: AnalystToolResult[] = [{ tool: "get_opportunities", facts: [fact({ metric: "top_opportunity_roi_pct", value: 35, numericValue: 35, unit: "pct", evidenceClass: "estimate", source: "estimated_economics" })] }];
+    const spoofed = providerClaim({
+      text: "Verified 35% ROI",
+      evidenceClass: "verified_data",
+      citations: [{ metric: "top_opportunity_roi_pct", window: "90d", asOf: AS_OF, source: "estimated_economics", tool: "get_opportunities" }],
+      numericValue: 35,
+    });
+    expect(validateAnalystAnswer([spoofed], estimateResults).grounded).toBe(false);
+    const res = synthesizeAnalystAnswer({
+      question: "What is the ROI?",
+      results: estimateResults,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerClaims: [spoofed],
+    });
+    expect(res.grounded).toBe(true);
+    expect(res.claims.every((c) => c.evidenceClass !== "verified_data")).toBe(true);
+    expect(res.claims.some((c) => c.evidenceClass === "missing_information")).toBe(true);
+  });
+
+  it("rejects missing citations and multiple conflicting citations", () => {
+    expect(validateAnalystAnswer([providerClaim({ citations: [] })], results).grounded).toBe(false);
+    const conflict = providerClaim({
+      citations: [
+        cite(),
+        { ...cite(), source: "estimated_economics" },
+      ],
+    });
+    expect(validateAnalystAnswer([conflict], results).violations.join(" ")).toContain("Unresolved citation");
+
+    const twoFacts: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact(), fact({ metric: "cash_balance", value: 1000, numericValue: 1000, evidenceClass: "verified_data" })] }];
+    const conflicting = providerClaim({
+      citations: [cite("realized_pnl"), cite("cash_balance")],
+      numericValue: 420,
+    });
+    expect(validateAnalystAnswer([conflicting], twoFacts).violations.join(" ")).toContain("Conflicting citations");
+  });
+
+  it("never promotes provider prose to grounded when a valid citation accompanies fabricated narrative", () => {
+    const res = synthesizeAnalystAnswer({
+      question: "What is my realized P&L?",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerClaims: [
+        providerClaim({
+          text: "Realized P&L: $420 — you should sell everything and expect $99999 tomorrow",
+          numericValue: null, // numericValue check alone does not catch text fabrication
+        }),
+      ],
+    });
+    expect(res.grounded).toBe(true);
+    expect(res.claims.some((c) => c.text.includes("$99999"))).toBe(false);
+    expect(res.claims.some((c) => c.evidenceClass === "missing_information")).toBe(true);
+  });
+});
