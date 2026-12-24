@@ -128,9 +128,23 @@ const MAGNITUDE_OR_UNIT =
 // whitespace, so cross-sentence `basis. Points` is not treated as a unit.
 // Parentheses are only accepted when they wrap the unit word itself
 // (`basis (points)`), not ordinary prose such as `basis (points may vary)`;
-// a parenthesized unit must also be clause-final or followed by `growth`.
-const COMPOUND_MAGNITUDE_OR_UNIT =
-  /\b(?:basis(?:[\s_\p{Pd},:;/]|\.(?!\s))*(?:\(\s*(?:points?|pts?)\s*\)(?=\s*(?:$|[.,;:!?…'"“”‘’()[\]{}]|growth\b))|(?:points?|pts?)(?![\p{L}\p{N}\p{M}_\p{Pd}]))|per(?:[\s_\p{Pd},:;/]|\.(?!\s))*(?:\(\s*(?:cent|mille?)\s*\)(?=\s*(?:$|[.,;:!?…'"“”‘’()[\]{}]|growth\b))|(?:cent|mille?)(?![\p{L}\p{N}\p{M}_\p{Pd}])))/iu;
+// a parenthesized unit is rejected when clause-final/punctuated, followed by
+// `growth`, or followed later by another consumed token.
+const COMPOUND_MAGNITUDE_OR_UNIT = new RegExp(
+  `\\b(?:basis(?:[\\s_\\p{Pd},:;/]|\\.(?!\\s))*(?:` +
+    `\\(\\s*(?:points?|pts?)\\s*\\)(?=\\s*(?:$|[.,;:!?…'"“”‘’()[\\]{}${TOKEN_PLACEHOLDER}/\\p{Pd}]|growth\\b))` +
+    `|(?:points?|pts?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}]))` +
+  `|per(?:[\\s_\\p{Pd},:;/]|\\.(?!\\s))*(?:` +
+    `\\(\\s*(?:cent|mille?)\\s*\\)(?=\\s*(?:$|[.,;:!?…'"“”‘’()[\\]{}${TOKEN_PLACEHOLDER}/\\p{Pd}]|growth\\b))` +
+    `|(?:cent|mille?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])))`,
+  "iu"
+);
+const PARENTHESIZED_COMPOUND_BEFORE_TOKEN = new RegExp(
+  `\\b(?:basis(?:[\\s_\\p{Pd},:;/]|\\.(?!\\s))*\\(\\s*(?:points?|pts?)\\s*\\)` +
+  `|per(?:[\\s_\\p{Pd},:;/]|\\.(?!\\s))*\\(\\s*(?:cent|mille?)\\s*\\))` +
+  `(?=[\\s\\S]*${TOKEN_PLACEHOLDER})`,
+  "iu"
+);
 // Ambiguous short/ordinary words are treated as units only when they follow a
 // consumed fact token with no intervening letters/digits (`$420 x`,
 // `$420 (grand)`, `$420/x`, `$420 — times`), never in harmless prose such as
@@ -144,9 +158,8 @@ const COMPOUND_MAGNITUDE_OR_UNIT =
 // followed by `growth` (`$420 gross growth`, `$420 percentile growth`).
 const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
   `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:` +
-    `(?:t|tn|x|pc|large|grand|times|kilos?|megas?|gigas?|teras?|satoshis?|bitcoins?|bucks|grosses)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
-    `|(?:dozens?|scores?)(?!\\s+of\\b)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
-    `|(?:gross|myriads?|percentiles?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])(?=\\s*(?:$|[.,;:!?…'"“”‘’()[\\]{}${TOKEN_PLACEHOLDER}/]|growth\\b))` +
+    `(?:t|tn|x|pc|large|grand|times|kilos?|megas?|gigas?|teras?|satoshis?|bitcoins?|bucks|grosses|dozen|score)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
+    `|(?:gross|myriads?|percentiles?|dozens|scores)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])(?!\\s*[,/]\\s*\\p{L})(?=\\s*(?:$|[.,;:!?…'"“”‘’()[\\]{}${TOKEN_PLACEHOLDER}/]|growth\\b))` +
   `)`,
   "iu"
 );
@@ -431,7 +444,10 @@ function residualProseIsSupported(stream: string, allowDecomposedMarks = false):
     MAGNITUDE_OR_UNIT.test(compactScan) ||
     COMPOUND_MAGNITUDE_OR_UNIT.test(stream) ||
     COMPOUND_MAGNITUDE_OR_UNIT.test(dashCollapsed) ||
-    COMPOUND_MAGNITUDE_OR_UNIT.test(compactScan)
+    COMPOUND_MAGNITUDE_OR_UNIT.test(compactScan) ||
+    PARENTHESIZED_COMPOUND_BEFORE_TOKEN.test(stream) ||
+    PARENTHESIZED_COMPOUND_BEFORE_TOKEN.test(dashCollapsed) ||
+    PARENTHESIZED_COMPOUND_BEFORE_TOKEN.test(compactScan)
   ) {
     return false;
   }
