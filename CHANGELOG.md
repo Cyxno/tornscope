@@ -34,9 +34,10 @@ cascade-retention approval, rollback and rehearsal checklist).
   explicit UTC wall times, and Deal Finder raw market-overview window SQL binds
   explicit UTC wall-time literals (instead of session-local JS Date params);
   catalog tests cover a non-UTC DB session timezone; deal-finder adds a
-  Europe/Amsterdam-session transaction regression plus frozen-clock boundary
-  test, and snapshot-trigger DB tests use fixed days/times/keys for
-  deterministic parallel runs.
+  Europe/Amsterdam-session transaction regression and isolates its
+  coverage-bucket probes (including the exact 30d boundary) in repeatable-read
+  transactions with a frozen clock; snapshot-trigger DB tests use fixed
+  days/times/keys for deterministic parallel runs.
 - **Docs:** new release notes, remediation report and final verification
   report; expanded migration 47 guidance; 2.18.5 report/verification addenda;
   updated trading definitions and configuration docs.

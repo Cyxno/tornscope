@@ -155,8 +155,9 @@ checks consistent when a PostgreSQL session uses a non-UTC `TimeZone` (for
 example `Europe/Amsterdam`). Regression coverage runs catalog tests under a
 non-UTC session timezone, adds a Deal Finder `SET LOCAL TIME ZONE
 'Europe/Amsterdam'` transaction regression against the real
-`getMarketOverview` service, and fixes the clock/keys in the deal-finder
-boundary and snapshot-trigger DB suites (2.18.6).
+`getMarketOverview` service, isolates Deal Finder coverage-bucket boundary
+probes in repeatable-read transactions with a frozen clock, and fixes the
+keys in the snapshot-trigger DB suite (2.18.6).
 
 **Deal Finder integration.** Distinct observed sale days in the trailing 30d
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,

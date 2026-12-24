@@ -397,8 +397,9 @@ redirects and deterministic fact-grounded claims. See
 > validator covers `missing_information` and signed/bare numeric statements
 > (L-1), IPv6 SSRF validation parses canonical bytes (L-2); portfolio
 > `averageHoldingDays` is `null` with disclosure when acquisition history is
-> incomplete (L-4); storage/tests use explicit UTC wall times and frozen clocks,
-> including Deal Finder raw market-overview window literals under non-UTC DB
-> sessions (L-3). See [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
+> incomplete (L-4); storage/tests use explicit UTC wall times, frozen clocks and
+> isolated repeatable-read bucket probes, including Deal Finder raw
+> market-overview window literals under non-UTC DB sessions (L-3). See
+> [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
 > [TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md). Migration 47 remains gated
 > on production-copy rehearsal and release-owner approval.
