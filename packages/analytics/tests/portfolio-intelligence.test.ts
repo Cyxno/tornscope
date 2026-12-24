@@ -156,5 +156,153 @@ describe("portfolio intelligence output (2.18.2)", () => {
     expect(res.riskFlags.some((f) => f.kind === "stale_valuation" && f.itemId === 1)).toBe(true);
     expect(res.riskFlags.some((f) => f.kind === "large_unrealized_loss" && f.itemId === 2)).toBe(true);
     expect(res.performance.unpricedPositions).toBe(1);
+    // 2.18.5: mixed priced/unpriced must never produce shares or HHI.
+    expect(res.allocation.valuationBasis).toBeNull();
+    expect(res.allocation.valuationComplete).toBe(false);
+    expect(res.allocation.hhi).toBeNull();
+    expect(res.allocation.exposureByItem.every((x) => x.sharePct === null)).toBe(true);
+    expect(res.riskFlags.some((f) => f.kind === "concentration")).toBe(false);
+  });
+});
+
+describe("2.18.5 allocation valuation invariants", () => {
+  const emptyInput = (positions: PortfolioIntelligencePosition[]): PortfolioIntelligenceInput => ({
+    transactions: [],
+    positions,
+    catalogPricesByItem: new Map(),
+    window: "90d",
+    nowSec: NOW,
+  });
+  const priced = (itemId: number, marketValue: number, totalCostBasis: number, category = "Plushie") =>
+    pos(itemId, {
+      category,
+      quantity: 1,
+      totalCostBasis,
+      marketPrice: marketValue,
+      priceObservedAt: NOW - 3600,
+      marketValue,
+      unrealizedPnl: marketValue - totalCostBasis,
+      unrealizedPct: totalCostBasis > 0 ? Math.round(((marketValue - totalCostBasis) / totalCostBasis) * 100) : null,
+      realizedPnl: 0,
+      saleDays30d: 10,
+    });
+  const unpriced = (itemId: number, totalCostBasis: number | null, category = "Flower") =>
+    pos(itemId, {
+      category,
+      quantity: 1,
+      totalCostBasis,
+      costBasisKnown: totalCostBasis != null,
+      marketPrice: null,
+      priceObservedAt: null,
+      marketValue: null,
+      unrealizedPnl: null,
+      unrealizedPct: null,
+      realizedPnl: 0,
+      saleDays30d: 10,
+    });
+
+  it("all positions priced: shares reconcile to 100% and 0 <= HHI <= 1 with unequal values", () => {
+    const res = buildPortfolioIntelligence(emptyInput([priced(1, 100, 80), priced(2, 300, 200), priced(3, 600, 400)]));
+    expect(res.allocation.valuationBasis).toBe("market_value");
+    expect(res.allocation.valuationComplete).toBe(true);
+    const sum = res.allocation.exposureByItem.reduce((s, x) => s + (x.sharePct ?? 0), 0);
+    expect(sum).toBeCloseTo(100, 1);
+    expect(res.allocation.hhi).toBe(0.46); // 0.1^2 + 0.3^2 + 0.6^2
+    expect(res.allocation.hhi!).toBeGreaterThanOrEqual(0);
+    expect(res.allocation.hhi!).toBeLessThanOrEqual(1);
+    expect(res.allocation.categories.reduce((s, c) => s + (c.sharePct ?? 0), 0)).toBeCloseTo(100, 1);
+  });
+
+  it("single priced position yields HHI 1 and 100% share; all unpriced with known basis uses cost-basis basis", () => {
+    const single = buildPortfolioIntelligence(emptyInput([priced(1, 500, 400)]));
+    expect(single.allocation.hhi).toBe(1);
+    expect(single.allocation.exposureByItem[0]!.sharePct).toBe(100);
+
+    const unpricedKnown = buildPortfolioIntelligence(emptyInput([unpriced(1, 100), unpriced(2, 300)]));
+    expect(unpricedKnown.allocation.valuationBasis).toBe("cost_basis");
+    expect(unpricedKnown.allocation.valuationComplete).toBe(true);
+    expect(unpricedKnown.allocation.hhi).toBe(0.63); // round2(0.25^2 + 0.75^2 = 0.625)
+    expect(unpricedKnown.allocation.exposureByItem.reduce((s, x) => s + (x.sharePct ?? 0), 0)).toBeCloseTo(100, 1);
+    expect(unpricedKnown.allocation.exposureByItem.every((x) => x.marketValue === null)).toBe(true);
+  });
+
+  it("mixed priced/unpriced or unknown basis never mix denominators (no HHI = 2)", () => {
+    const mixed = buildPortfolioIntelligence(emptyInput([priced(1, 100, 100), unpriced(2, 100)]));
+    expect(mixed.allocation.valuationBasis).toBeNull();
+    expect(mixed.allocation.valuationComplete).toBe(false);
+    expect(mixed.allocation.hhi).toBeNull();
+    expect(mixed.allocation.exposureByItem).toEqual([]); // no consistent ranking basis
+    expect(mixed.allocation.categories.every((c) => c.sharePct === null)).toBe(true);
+    expect(mixed.riskFlags.some((f) => f.kind === "concentration")).toBe(false);
+    expect(mixed.disclosures.join(" ")).toContain("no incompatible valuation bases are combined");
+
+    const unknownBasis = buildPortfolioIntelligence(emptyInput([priced(1, 100, 100), unpriced(2, null)]));
+    expect(unknownBasis.allocation.hhi).toBeNull();
+    expect(unknownBasis.allocation.valuationComplete).toBe(false);
+
+    const allUnknown = buildPortfolioIntelligence(emptyInput([unpriced(1, null), unpriced(2, null)]));
+    expect(allUnknown.allocation.valuationBasis).toBeNull();
+    expect(allUnknown.allocation.hhi).toBeNull();
+  });
+
+  it("zero-value positions produce null shares and HHI rather than NaN or division by zero", () => {
+    const zero = buildPortfolioIntelligence(emptyInput([priced(1, 0, 0), priced(2, 0, 0)]));
+    expect(zero.allocation.valuationBasis).toBe("market_value");
+    expect(zero.allocation.valuationComplete).toBe(false);
+    expect(zero.allocation.hhi).toBeNull();
+    expect(zero.allocation.exposureByItem.every((x) => x.sharePct === null)).toBe(true);
+
+    const empty = buildPortfolioIntelligence(emptyInput([]));
+    expect(empty.allocation.hhi).toBeNull();
+    expect(empty.allocation.valuationComplete).toBe(false);
+  });
+
+  it("no historical category attribution is fabricated from current labels", () => {
+    const res = buildPortfolioIntelligence(emptyInput([priced(1, 100, 100, "Plushie")]));
+    expect(res.allocation.allocationChanges.every((c) => c.topCategory === null && c.topCategorySharePct === null)).toBe(true);
+    expect(res.disclosures.join(" ")).toContain("Historical category attribution is unavailable");
+  });
+});
+
+describe("2.18.5 cash amount completeness", () => {
+  const cashTx = (id: string, type: "deposit" | "withdrawal", amount: number | null, occurredAt = ago(10)): PortfolioIntelligenceTx => ({
+    id,
+    type,
+    itemId: null,
+    quantity: 0,
+    unitPrice: null,
+    fee: 0,
+    amount,
+    occurredAt,
+    createdAt: occurredAt + 1,
+  });
+
+  it("known deposits and withdrawals reconstruct exact cash", () => {
+    expect(cashFlowAsOf([cashTx("d", "deposit", 5000), cashTx("w", "withdrawal", 1200)], NOW)).toEqual({ cash: 3800, complete: true });
+    // As-of reconstruction excludes later transactions.
+    expect(cashFlowAsOf([cashTx("d", "deposit", 5000, ago(20)), cashTx("w", "withdrawal", 1200, ago(2))], ago(10))).toEqual({ cash: 5000, complete: true });
+  });
+
+  it("missing deposit or withdrawal amount leaves cash unknown, never 0", () => {
+    for (const tx of [cashTx("d", "deposit", null), cashTx("w", "withdrawal", null)]) {
+      expect(cashFlowAsOf([tx], NOW)).toEqual({ cash: null, complete: false });
+    }
+    expect(cashFlowAsOf([cashTx("d", "deposit", 5000), cashTx("d2", "deposit", null)], NOW)).toEqual({ cash: null, complete: false });
+    expect(cashFlowAsOf([cashTx("d", "deposit", 5000), cashTx("w", "withdrawal", null, ago(2))], ago(10))).toEqual({ cash: 5000, complete: true });
+    expect(cashFlowAsOf([cashTx("d", "deposit", 5000), cashTx("w", "withdrawal", null, ago(2))], NOW)).toEqual({ cash: null, complete: false });
+  });
+
+  it("incomplete cash propagates into portfolio disclosure and totalCapital", () => {
+    const res = buildPortfolioIntelligence({
+      transactions: [cashTx("d", "deposit", 5000), cashTx("w", "withdrawal", null)],
+      positions: [],
+      catalogPricesByItem: new Map(),
+      window: "90d",
+      nowSec: NOW,
+    });
+    expect(res.allocation.cashBalance).toBeNull();
+    expect(res.allocation.cashComplete).toBe(false);
+    expect(res.allocation.totalCapital).toBeNull();
+    expect(res.disclosures.join(" ")).toContain("never $0");
   });
 });

@@ -55,14 +55,15 @@
   <div class="mt-4">
     <Notice tone="info">
       Journal cash <strong>{money(data.allocation.cashBalance)}</strong>
-      {data.allocation.cashComplete ? "(known cash flows)" : "(incomplete — a priced buy/sell has no unit price)"} ·
-      concentration HHI <strong>{data.allocation.hhi ?? "—"}</strong> ·
+      {data.allocation.cashComplete ? "(known cash flows)" : "(incomplete — unknown cash amount or priced buy/sell unit price)"} ·
+      concentration HHI <strong>{data.allocation.hhi ?? "—"}</strong>
+      {#if data.allocation.valuationBasis}({data.allocation.valuationBasis === "cost_basis" ? "cost-basis basis" : "market-value basis"}){/if} ·
       {data.investmentAnalysis.opportunityCost.statement}
     </Notice>
   </div>
 
   <div class="mt-6 grid gap-6 lg:grid-cols-2">
-    <Panel title="Capital allocation" caption="Current exposure by category (share of priced value or known basis)">
+    <Panel title="Capital allocation" caption={data.allocation.valuationComplete ? `Current exposure on a consistent ${data.allocation.valuationBasis === "cost_basis" ? "known cost-basis" : "estimated market-value"} basis` : "Current exposure — shares unavailable with incomplete valuation"}>
       {#if data.allocation.categories.length === 0}
         <StateMessage state="empty" compact title="No allocations yet" />
       {:else}
@@ -85,8 +86,7 @@
       {/if}
       {#if data.allocation.allocationChanges.length > 0}
         <p class="mt-2 text-xs text-fg-faint">
-          Historical checkpoints: {data.allocation.allocationChanges.length} as-of point(s);
-          latest top category {data.allocation.allocationChanges[data.allocation.allocationChanges.length - 1]?.topCategory ?? "—"}.
+          Historical checkpoints: {data.allocation.allocationChanges.length} as-of point(s). Historical category attribution is unavailable (Torn has no daily historical item categories); today's labels are never backfilled onto past days.
         </p>
       {/if}
     </Panel>

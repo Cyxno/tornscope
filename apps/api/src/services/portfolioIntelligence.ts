@@ -36,9 +36,12 @@ export async function getPortfolioIntelligence(
 
   const [portfolio, txRows] = await Promise.all([
     listPortfolio(userId),
+    // 2.18.5: select the NEWEST bounded window, then reverse into deterministic
+    // chronological replay order (occurredAt, createdAt, id). The previous
+    // ascending take kept the OLDEST rows and silently dropped recent activity.
     db.tradingTransaction.findMany({
       where: { userId },
-      orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: TX_CAP + 1,
       select: {
         id: true,
@@ -54,7 +57,8 @@ export async function getPortfolioIntelligence(
     }),
   ]);
   const truncated = txRows.length > TX_CAP;
-  const txs: PortfolioIntelligenceTx[] = txRows.slice(0, TX_CAP).map((r) => {
+  const retained = txRows.slice(0, TX_CAP).reverse();
+  const txs: PortfolioIntelligenceTx[] = retained.map((r) => {
     const type = r.type as TradingTransactionType;
     return {
       id: r.id,
@@ -137,8 +141,11 @@ export async function getPortfolioIntelligence(
     nowSec,
     opportunityContext: { medianRoiPct: medianOpportunityRoiPct, candidateCount: opps.items.length },
   });
-  if (truncated) {
-    result.disclosures.push(`Transaction journal truncated at the newest ${TX_CAP} entries; earlier history is excluded from as-of replays.`);
+  if (truncated && retained.length > 0) {
+    const earliest = retained[0]!.occurredAt.toISOString();
+    result.disclosures.push(
+      `Transaction journal truncated to the newest ${TX_CAP} entries (earliest retained ${earliest}); earlier history is excluded from cash reconstruction and as-of replays, so historical coverage is incomplete.`
+    );
   }
   return result;
 }

@@ -107,10 +107,17 @@ export function cashFlowAsOf(transactions: readonly PortfolioIntelligenceTx[], a
     const gross = tx.unitPrice != null && tx.quantity > 0 ? tx.quantity * tx.unitPrice : null;
     switch (tx.type) {
       case "deposit":
-        if (tx.itemId == null) cash += (tx.amount ?? 0) - tx.fee;
+        if (tx.itemId == null) {
+          // 2.18.5: an unknown cash amount stays unknown — never silently $0.
+          if (tx.amount == null) complete = false;
+          else cash += tx.amount - tx.fee;
+        }
         break;
       case "withdrawal":
-        if (tx.itemId == null) cash -= (tx.amount ?? 0) + tx.fee;
+        if (tx.itemId == null) {
+          if (tx.amount == null) complete = false;
+          else cash -= tx.amount + tx.fee;
+        }
         break;
       case "buy":
         if (gross == null) complete = false;
@@ -304,7 +311,8 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
   const unrealizedPnl = investedComplete && pricedPositions === open.length && open.length > 0
     ? marketValue - investedCost
     : null;
-  const totalReturn = unrealizedPnl == null ? null : unrealizedPnl + realizedPnl;
+  // 2.18.5: never combine an incomplete realized P&L into totalReturn or ROI.
+  const totalReturn = unrealizedPnl != null && realizedPnlComplete ? unrealizedPnl + realizedPnl : null;
   const roiPct = totalReturn != null && investedCost > 0 ? pctChange(totalReturn, investedCost) : null;
   const held = open;
   const holdingByItem = holdingDaysByItem(transactions, open, nowSec);
@@ -316,8 +324,8 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
     day: portfolioDayKey(s.t),
     investedCost: s.investedCost,
     marketValue: s.marketValue,
-    // Known-basis + estimated market equity; null when either side is unknown.
-    totalEquity: s.investedCost != null && s.marketValue != null ? s.marketValue : null,
+    // Estimated holdings market value + known journal cash; null when either is unknown.
+    totalEquity: s.marketValue != null && s.cashBalance != null ? s.marketValue + s.cashBalance : null,
     cashBalance: s.cashBalance,
     coveragePct: s.totalQuantity > 0
       ? round1((Math.min(s.knownBasisQuantity, s.pricedQuantity) / s.totalQuantity) * 100)
@@ -327,24 +335,49 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
   const finalCash = cashFlowAsOf(sortTradingTransactions(transactions), nowSec);
   const investedCapital = investedComplete ? investedCost : null;
   const totalCapital = investedCapital != null && finalCash.cash != null ? investedCapital + finalCash.cash : null;
-  const denom = marketValue > 0 ? marketValue : investedCost;
-  const shares = open.map((p) => {
-    const value = p.marketValue ?? (p.costBasisKnown ? p.totalCostBasis : null);
-    return { pos: p, value, sharePct: value != null && denom > 0 ? round2((value / denom) * 100) : null };
-  });
-  const hhi = denom > 0 && shares.every((s) => s.value != null)
-    ? round2(shares.reduce((s, x) => s + (x.value! / denom) ** 2, 0))
-    : null;
 
-  const categoryMap = new Map<string, { invested: number; investedComplete: boolean; marketValue: number; priced: boolean; count: number }>();
-  for (const p of open) {
-    const c = categoryMap.get(p.category) ?? { invested: 0, investedComplete: true, marketValue: 0, priced: true, count: 0 };
+  // 2.18.5: ONE consistent valuation basis for all shares and HHI. Mixing
+  // market values of priced positions with historical cost bases of unpriced
+  // positions in the same numerator/denominator produced impossible HHI > 1
+  // and shares that did not reconcile to 100%.
+  const allPriced = open.length > 0 && pricedPositions === open.length;
+  const allCostBasisKnown = open.length > 0 && investedComplete;
+  const valuationBasis: PortfolioAllocationView["valuationBasis"] = allPriced
+    ? "market_value"
+    : pricedPositions === 0 && allCostBasisKnown
+      ? "cost_basis"
+      : null;
+  const basisValue = (p: PortfolioIntelligencePosition): number | null => {
+    if (valuationBasis === "market_value") return p.marketValue;
+    if (valuationBasis === "cost_basis") return p.costBasisKnown ? p.totalCostBasis : null;
+    return null;
+  };
+  const denom = valuationBasis === "market_value"
+    ? marketValue
+    : valuationBasis === "cost_basis"
+      ? investedCost
+      : 0;
+  const valuationComplete = valuationBasis != null && denom > 0;
+  const shares = open.map((p) => {
+    const value = basisValue(p);
+    return { pos: p, value, sharePct: valuationComplete && value != null ? round2((value / denom) * 100) : null };
+  });
+  const rawHhi = valuationComplete
+    ? shares.reduce((s, x) => s + ((x.value! / denom) ** 2), 0)
+    : null;
+  // Mathematical invariant: 0 <= HHI <= 1 for non-negative shares summing to 1.
+  const hhi = rawHhi == null ? null : Math.min(1, Math.max(0, round2(rawHhi)));
+
+  const categoryMap = new Map<string, { invested: number; investedComplete: boolean; marketValue: number; priced: boolean; basisValue: number; count: number }>();
+  for (const { pos, value } of shares) {
+    const c = categoryMap.get(pos.category) ?? { invested: 0, investedComplete: true, marketValue: 0, priced: true, basisValue: 0, count: 0 };
     c.count += 1;
-    if (p.costBasisKnown && p.totalCostBasis != null) c.invested += p.totalCostBasis;
+    if (pos.costBasisKnown && pos.totalCostBasis != null) c.invested += pos.totalCostBasis;
     else c.investedComplete = false;
-    if (p.marketValue != null) c.marketValue += p.marketValue;
+    if (pos.marketValue != null) c.marketValue += pos.marketValue;
     else c.priced = false;
-    categoryMap.set(p.category, c);
+    if (value != null) c.basisValue += value;
+    categoryMap.set(pos.category, c);
   }
   const categories: PortfolioAllocationView["categories"] = [...categoryMap]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -352,7 +385,7 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
       category,
       invested: c.investedComplete ? c.invested : null,
       marketValue: c.priced ? c.marketValue : null,
-      sharePct: c.priced && denom > 0 ? round2((c.marketValue / denom) * 100) : null,
+      sharePct: valuationComplete ? round2((c.basisValue / denom) * 100) : null,
       positionCount: c.count,
     }));
 
@@ -375,23 +408,25 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
       sharePct,
     }));
 
+  // 2.18.5: Torn's catalog has no historical category per day. Never apply
+  // today's category labels to past checkpoints as if they were historically
+  // known; report cash share only when priced holdings are fully observed.
   const allocationChanges = snapshots.map((s) => {
-    const catTotals = new Map<string, number>();
-    let total = 0;
+    let pricedTotal = 0;
+    let allPricedAtCheckpoint = s.totalQuantity > 0 && s.pricedQuantity === s.totalQuantity;
     for (const [itemId, qty] of s.quantityByItem) {
       const p = priceAsOf(catalogPricesByItem.get(itemId), s.t);
-      if (p.price == null || !p.fresh) continue;
-      const cat = open.find((x) => x.itemId === itemId)?.category ?? "Unknown";
-      const v = qty * p.price;
-      catTotals.set(cat, (catTotals.get(cat) ?? 0) + v);
-      total += v;
+      if (p.price == null || !p.fresh) {
+        allPricedAtCheckpoint = false;
+        continue;
+      }
+      pricedTotal += qty * p.price;
     }
-    const top = [...catTotals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] ?? null;
-    const cashTotal = s.cashBalance != null && s.cashBalance > 0 ? total + s.cashBalance : null;
+    const cashTotal = allPricedAtCheckpoint && s.cashBalance != null ? pricedTotal + s.cashBalance : null;
     return {
       day: portfolioDayKey(s.t),
-      topCategory: top ? top[0] : null,
-      topCategorySharePct: top && total > 0 ? round2((top[1] / total) * 100) : null,
+      topCategory: null,
+      topCategorySharePct: null,
       cashPctOfTotal: cashTotal != null && cashTotal > 0 ? round2((s.cashBalance! / cashTotal) * 100) : null,
     };
   });
@@ -403,7 +438,7 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
         kind: "concentration",
         severity: sharePct >= 50 ? "high" : "medium",
         itemId: pos.itemId,
-        evidence: `${pos.name} represents ${sharePct}% of current ${denom > 0 ? "holdings value" : "cost basis"}`,
+        evidence: `${pos.name} represents ${sharePct}% of current ${valuationBasis === "cost_basis" ? "known cost basis" : "estimated market value"}`,
       });
     }
     if (pos.quantity > 0 && (pos.saleDays30d == null || pos.saleDays30d < 3)) {
@@ -469,6 +504,18 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
         : "Opportunity-cost comparison unavailable: requires both known personal ROI and gated opportunity context. No inference is made.",
   };
 
+  const disclosures = [...PORTFOLIO_INTELLIGENCE_DISCLOSURES];
+  if (!finalCash.complete) {
+    disclosures.push("Journal cash reconstruction is incomplete because a cash deposit or withdrawal has an unknown amount; cashBalance and totalCapital stay null, never $0.");
+  }
+  if (!valuationComplete) {
+    disclosures.push(
+      open.length === 0
+        ? "No open positions; allocation shares and HHI are unavailable."
+        : "Allocation shares and HHI are unavailable because holdings have mixed priced/unpriced valuations, unknown cost basis or zero total value; no incompatible valuation bases are combined."
+    );
+  }
+
   return {
     window,
     generatedAt: nowSec * 1000,
@@ -491,6 +538,8 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
       cashComplete: finalCash.complete,
       investedCapital,
       totalCapital,
+      valuationBasis,
+      valuationComplete,
       hhi,
       categories,
       exposureByItem,
@@ -504,6 +553,6 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
       opportunityCost,
     },
     riskFlags,
-    disclosures: [...PORTFOLIO_INTELLIGENCE_DISCLOSURES],
+    disclosures,
   };
 }

@@ -12,8 +12,13 @@ export interface PortfolioPerformanceView {
   unrealizedPnl: number | null;
   realizedPnl: number;
   realizedPnlComplete: boolean;
-  /** realizedPnl + unrealizedPnl; null when unrealized is unknown. */
+  /**
+   * Current estimated unrealized P&L on open holdings + cumulative realized P&L
+   * from the complete journal. Null when unrealized P&L or realized history is
+   * incomplete. NOT a time-weighted or capital-weighted period return.
+   */
   totalReturn: number | null;
+  /** totalReturn ÷ current known investedCost of open holdings; null when either is unavailable. */
   roiPct: number | null;
   pricedPositions: number;
   unknownBasisPositions: number;
@@ -24,6 +29,7 @@ export interface PortfolioPerformanceView {
     day: string;
     investedCost: number | null;
     marketValue: number | null;
+    /** Estimated holdings market value + known journal cash; null when either is unknown. */
     totalEquity: number | null;
     /** Cumulative known journal cash up to this day; null if cash is incomplete. */
     cashBalance: number | null;
@@ -38,7 +44,11 @@ export interface PortfolioAllocationView {
   cashComplete: boolean;
   investedCapital: number | null;
   totalCapital: number | null;
-  /** Herfindahl–Hirschman concentration index over current holdings (0..1). */
+  /** Consistent basis used for shares/HHI: uniform fresh market value, uniform known cost basis, or null (incomplete). */
+  valuationBasis: "market_value" | "cost_basis" | null;
+  /** True only when every open holding is valued on the same basis with a positive denominator. */
+  valuationComplete: boolean;
+  /** Herfindahl–Hirschman concentration index over current holdings, always in [0, 1], or null when valuation is incomplete. */
   hhi: number | null;
   categories: Array<{
     category: string;
@@ -55,11 +65,16 @@ export interface PortfolioAllocationView {
     marketValue: number | null;
     sharePct: number | null;
   }>;
-  /** Explicit category/allocation change checkpoints derived from as-of replays. */
+  /**
+   * Explicit allocation checkpoints derived from as-of replays. Historical
+   * category attribution is intentionally unavailable (Torn's catalog has no
+   * historical category per day), so topCategory/topCategorySharePct are null.
+   */
   allocationChanges: Array<{
     day: string;
     topCategory: string | null;
     topCategorySharePct: number | null;
+    /** Cash ÷ (priced holdings market value + cash) when both are known; else null. */
     cashPctOfTotal: number | null;
   }>;
 }
@@ -118,7 +133,9 @@ export const PORTFOLIO_INTELLIGENCE_DISCLOSURES = [
   "The personal transaction ledger is the sole source of truth; an item's position is its deterministic replay (occurredAt, createdAt, id), never a market estimate.",
   "Unknown cost basis stays unknown (null), never 0; incomplete realized P&L is flagged realizedPnlComplete=false.",
   "Market valuations use Torn's reported catalog/observed prices and are always 'estimated' — never an executable sale price, sales volume or guaranteed fill.",
-  "Cash figures reconstruct only the journal's own cash deposit/withdrawal and priced buy/sell flows; item deposits, withdrawals and adjustments are asset conversions, never cash movements or losses.",
-  "Historical equity and allocation points replay only transactions and price observations at or before each as-of day (strict no look-ahead); unpriced holdings are excluded from the priced marketValue and disclosed via coveragePct.",
-  "Holding periods and opportunity-cost comparisons are informative estimates/inferences, not recommendations or realized performance guarantees.",
+  "Cash figures reconstruct only the journal's own cash deposit/withdrawal and priced buy/sell flows; item deposits, withdrawals and adjustments are asset conversions, never cash movements or losses. A cash deposit/withdrawal with an unknown amount leaves cashBalance null and cashComplete=false; it is never treated as $0.",
+  "Historical equity and allocation points replay only transactions and price observations at or before each as-of day (strict no look-ahead); unpriced holdings are excluded from the priced marketValue and disclosed via coveragePct. Historical category attribution is unavailable and never backfilled with today's category labels.",
+  "Allocation shares and HHI use one consistent valuation basis (uniform fresh market value or, when no holding is priced, uniform known cost basis); mixed priced/unpriced or unknown-basis holdings yield null shares and HHI rather than combining incompatible bases.",
+  "totalReturn = current estimated unrealized P&L on open holdings + cumulative realized P&L from the complete journal; roiPct divides that by the current known invested cost of open holdings. It is not a time-weighted or capital-weighted period return.",
+  "Holding periods are approximate days since each item's first journal acquisition (weighted across positions by known basis or quantity); opportunity-cost comparisons are informative inferences, not recommendations or realized performance guarantees.",
 ] as const;
