@@ -36,7 +36,8 @@ cascade-retention approval, rollback and rehearsal checklist).
   catalog tests cover a non-UTC DB session timezone; deal-finder adds a
   Europe/Amsterdam-session transaction regression and isolates its
   coverage-bucket probes (including the exact 30d boundary) in repeatable-read
-  transactions with a frozen clock; snapshot-trigger DB tests use fixed
+  transactions with a frozen clock; economy `compare=prev` tests freeze the
+  clock across baseline/current reads; snapshot-trigger DB tests use fixed
   days/times/keys for deterministic parallel runs.
 - **Docs:** new release notes, remediation report and final verification
   report; expanded migration 47 guidance; 2.18.5 report/verification addenda;

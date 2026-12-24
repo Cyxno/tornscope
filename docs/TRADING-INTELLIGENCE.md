@@ -156,8 +156,9 @@ example `Europe/Amsterdam`). Regression coverage runs catalog tests under a
 non-UTC session timezone, adds a Deal Finder `SET LOCAL TIME ZONE
 'Europe/Amsterdam'` transaction regression against the real
 `getMarketOverview` service, isolates Deal Finder coverage-bucket boundary
-probes in repeatable-read transactions with a frozen clock, and fixes the
-keys in the snapshot-trigger DB suite (2.18.6).
+probes in repeatable-read transactions with a frozen clock; it also freezes the
+clock across economy compare baseline/current reads and fixes the keys in the
+snapshot-trigger DB suite (2.18.6).
 
 **Deal Finder integration.** Distinct observed sale days in the trailing 30d
 feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,
