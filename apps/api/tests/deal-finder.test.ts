@@ -16,9 +16,10 @@ import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceT
 /**
  * Deal Finder service suite (2.14.2). Real PostgreSQL when TEST_DATABASE_URL
  * is set. Reserved catalog id ranges (980xxx correctness, 984000+ perf,
- * 989xxx P1-1 buckets) — disjoint from the companion suite's 982xxx range:
- * all files share one test DB and run in parallel, so cleanup here must
- * only ever delete this file's own ranges (post-merge CI race, 2026-12-14).
+ * 989xxx P1-1 buckets, 983xxx cross-suite isolation regression) — disjoint
+ * from the companion suite's 982xxx range: all files share one test DB and
+ * run in parallel, so cleanup here must only ever delete this file's own
+ * ranges (post-merge CI race, 2026-12-14).
  * Everything cleaned up afterwards. Gates are the point of this suite:
  * thin/stale/unpriced items must NEVER surface as opportunities.
  */
@@ -192,8 +193,9 @@ afterAll(async () => {
   // Own ranges only: correctness 980xxx, perf PERF_BASE…, P1-1 buckets 989xxx.
   // (The previous blanket 980000–983000 also deleted the companion suite's
   // 982xxx fixtures when files ran in parallel — post-merge CI failure.)
-  await db.tornItemPriceSnapshot.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 986_000, lt: 987_000 } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
-  await db.tornItemCatalog.deleteMany({ where: { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 986_000, lt: 987_000 } }, { itemId: { gte: 989_000, lt: 990_000 } }] } }).catch(() => undefined);
+  const ownedRanges = { OR: [{ itemId: { gte: 980_000, lt: 981_000 } }, { itemId: { gte: 983_000, lt: 983_060 } }, { itemId: { gte: PERF_BASE, lt: PERF_BASE + PERF_COUNT } }, { itemId: { gte: 986_000, lt: 987_000 } }, { itemId: { gte: 989_000, lt: 990_000 } }] };
+  await db.tornItemPriceSnapshot.deleteMany({ where: ownedRanges }).catch(() => undefined);
+  await db.tornItemCatalog.deleteMany({ where: ownedRanges }).catch(() => undefined);
   await db.$disconnect();
 });
 
@@ -473,7 +475,7 @@ suite("deal finder service", () => {
     expect(mover!.change7dPct).toBeLessThan(0);
     expect(mover!.points7d).toBeGreaterThanOrEqual(7);
     // Global top-5 ranking can include concurrent suites' fixtures; DIPPER
-    // (score 100) is still this suite's guaranteed top-ranked signal.
+    // (opportunityScore 96) is still this suite's guaranteed top-ranked signal.
     expect(overview.topSignals.map((s) => s.itemId)).toContain(980_005);
     expect(overview.topSignals[0]!.opportunityScore).toBeGreaterThan(0);
     // AUD-17/AUD-46 additive DTO fields are always present on the overview.
@@ -910,12 +912,13 @@ suite("deal finder service", () => {
         };
       })
     );
-    await db.tornItemCatalog.createMany({ data: foreignRows, skipDuplicates: true });
-    await db.tornItemPriceSnapshot.createMany({ data: foreignSnapshots, skipDuplicates: true });
     try {
+      await db.tornItemCatalog.createMany({ data: foreignRows, skipDuplicates: true });
+      await db.tornItemPriceSnapshot.createMany({ data: foreignSnapshots, skipDuplicates: true });
       const scoped = await getOpportunities(userA, { limit: 50, q: "DFDeal" });
       const ids = scoped.items.map((i) => i.itemId);
       expect(ids).toContain(STRONG);
+      expect(ids).toContain(980_005);
       expect(ids.every((id) => [STRONG, 980_005, 980_006, 980_007, 980_008].includes(id))).toBe(true);
       expect(scoped.nextCursor).toBeNull();
     } finally {
