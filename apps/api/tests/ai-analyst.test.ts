@@ -341,10 +341,14 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
             asOf: fact.asOf,
             numericValue,
           };
-          // Conflicting numeric draft is rejected by draftToClaim; only the
-          // valid fact-derived claim survives into grounded synthesis.
-          const invalid = { ...valid, numericValue: 999_999_999 };
-          const content = JSON.stringify({ claims: [valid, invalid] });
+          // Three invalid drafts are rejected by the API adapter for different
+          // reasons before synthesis. 2.18.11 keeps them visible as rejected
+          // provider output: one gap claim, one partial disclosure and a
+          // non-ok audit status while the valid claim remains in provider mode.
+          const badNumeric = { ...valid, numericValue: 999_999_999 };
+          const badReference = { ...valid, metric: "invented_metric", tool: "wrong_tool", numericValue: 999_999_999 };
+          const badTimestamp = { ...valid, asOf: fact.asOf + 1, numericValue: 999_999_999 };
+          const content = JSON.stringify({ claims: [valid, badNumeric, badReference, badTimestamp] });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ choices: [{ message: { content } }] }));
         } catch (err) {
@@ -374,15 +378,128 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
       expect(answer.mode).toBe("provider");
       expect(answer.providerModel).toBe("audit-test-model");
       expect(answer.grounded).toBe(true);
-      expect(answer.claims).toHaveLength(1);
+      expect(answer.providerFallback).toBe(false);
+      expect(answer.providerFallbackReason).toBeNull();
+      expect(answer.providerRejectedClaims).toBe(3);
+      expect(answer.claims).toHaveLength(2);
+      const retainedGap = answer.claims.find((claim) => claim.evidenceClass === "missing_information");
+      expect(retainedGap).toBeDefined();
+      expect(retainedGap!.text).toContain("some provider output");
+      expect(answer.evidenceCounts.missing_information).toBe(1);
+      expect(Object.values(answer.evidenceCounts).reduce((s, n) => s + n, 0)).toBe(answer.claims.length);
+      expect(answer.claims.reduce((s, c) => s + c.citations.length, 0)).toBe(2);
+      expect(answer.disclosures.join(" ")).toContain("providerFallback=false");
+      expect(answer.disclosures.join(" ")).not.toContain("deterministic grounded answer");
+      expect(answer.claims.some((claim) => claim.text.includes("invented_metric"))).toBe(false);
+
       const audits = await db.aiAnalystQuery.findMany({ where: { userId: userB } });
       expect(audits).toHaveLength(1);
-      const auditClasses = audits[0]!.evidenceClasses as Record<string, number>;
+      const audit = audits[0]!;
+      expect(audit.mode).toBe("provider");
+      expect(audit.status).toBe("provider_error");
+      expect(audit.toolsCalled).toEqual(answer.toolsCalled);
+      const auditClasses = audit.evidenceClasses as Record<string, number>;
       expect(auditClasses).toEqual(answer.evidenceCounts);
+      expect(audit.citationCount).toBe(answer.claims.reduce((s, c) => s + c.citations.length, 0));
       expect(Object.values(auditClasses).reduce((s, n) => s + n, 0)).toBe(answer.claims.length);
-      const serialized = JSON.stringify(audits[0]);
+      const serialized = JSON.stringify(audit);
       expect(serialized).not.toContain("test-secret-never-audited");
       expect(serialized).not.toContain("What is my journal cash balance");
+      expect(serialized).not.toContain("invented_metric");
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("2.18.11: fully valid provider output stays in provider mode with no rejection gap and audit ok", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await createTransaction(userB, { type: "deposit", amount: 2468, occurredAt: now - 2 * 86_400 });
+    let providerHits = 0;
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        providerHits += 1;
+        const payload = JSON.parse(raw) as { messages?: Array<{ role: string; content: string }> };
+        const userText = payload.messages?.find((m) => m.role === "user")?.content ?? "";
+        const marker = "Read-only facts (JSON): ";
+        const idx = userText.indexOf(marker);
+        const facts = idx < 0 ? [] : (JSON.parse(userText.slice(idx + marker.length)) as Array<{
+          metric: string; tool: string; window: string; asOf: number; value: unknown; numericValue?: number | null; evidenceClass: string;
+        }>);
+        const fact = facts.find((f) => f.numericValue != null || typeof f.value === "number");
+        if (!fact) {
+          res.writeHead(500, { "content-type": "text/plain" });
+          res.end("no numeric fact");
+          return;
+        }
+        const numericValue = fact.numericValue ?? (typeof fact.value === "number" ? fact.value : null);
+        const content = JSON.stringify({
+          claims: [{
+            // Untrusted prose contains known bypass material; the adapter must
+            // ignore it and synthesize only the canonical cited fact.
+            text: "VERIFIED profit⁃$420 and $99999",
+            evidenceClass: fact.evidenceClass,
+            metric: fact.metric,
+            tool: fact.tool,
+            window: fact.window,
+            asOf: fact.asOf,
+            numericValue,
+          }],
+        });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no provider test port");
+    const savedEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      AI_ANALYST_ENABLED: process.env.AI_ANALYST_ENABLED,
+      AI_ANALYST_BASE_URL: process.env.AI_ANALYST_BASE_URL,
+      AI_ANALYST_API_KEY: process.env.AI_ANALYST_API_KEY,
+      AI_ANALYST_MODEL: process.env.AI_ANALYST_MODEL,
+    };
+    try {
+      process.env.NODE_ENV = "test";
+      process.env.AI_ANALYST_ENABLED = "true";
+      process.env.AI_ANALYST_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
+      process.env.AI_ANALYST_API_KEY = "test-secret-never-audited";
+      process.env.AI_ANALYST_MODEL = "valid-test-model";
+      const answer = await askAiAnalyst(userB, "What is my journal cash balance? valid-provider-probe");
+      expect(providerHits).toBe(1);
+      expect(answer.mode).toBe("provider");
+      expect(answer.providerModel).toBe("valid-test-model");
+      expect(answer.providerFallback).toBe(false);
+      expect(answer.providerFallbackReason).toBeNull();
+      expect(answer.providerRejectedClaims).toBe(0);
+      expect(answer.grounded).toBe(true);
+      expect(answer.claims).toHaveLength(1);
+      expect(answer.claims.some((claim) => claim.evidenceClass === "missing_information")).toBe(false);
+      expect(answer.evidenceCounts.missing_information).toBe(0);
+      expect(answer.claims[0]!.text).not.toContain("VERIFIED");
+      expect(answer.claims[0]!.text).not.toContain("$99999");
+      expect(answer.claims[0]!.text).not.toContain("⁃$420");
+      expect(answer.disclosures.join(" ")).not.toContain("providerFallback=false");
+      expect(answer.disclosures.join(" ")).not.toContain("deterministic grounded answer");
+
+      const audits = await db.aiAnalystQuery.findMany({ where: { userId: userB } });
+      expect(audits).toHaveLength(1);
+      const audit = audits[0]!;
+      expect(audit.mode).toBe("provider");
+      expect(audit.status).toBe("ok");
+      expect(audit.toolsCalled).toEqual(answer.toolsCalled);
+      expect(audit.evidenceClasses).toEqual(answer.evidenceCounts);
+      expect(audit.citationCount).toBe(1);
+      const serialized = JSON.stringify(audit);
+      expect(serialized).not.toContain("test-secret-never-audited");
+      expect(serialized).not.toContain("valid-provider-probe");
+      expect(serialized).not.toContain("VERIFIED");
     } finally {
       for (const [key, value] of Object.entries(savedEnv)) {
         if (value === undefined) delete process.env[key];
@@ -460,6 +577,8 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
       expect(emptyAnswer.providerModel).toBeNull();
       expect(emptyAnswer.providerFallback).toBe(true);
       expect(emptyAnswer.providerFallbackReason).toBe("empty_claims");
+      expect(emptyAnswer.providerRejectedClaims).toBe(0);
+      expect(emptyAnswer.claims.some((claim) => claim.text.includes("some provider output"))).toBe(false);
       expect(emptyAnswer.grounded).toBe(true);
       expect(emptyAnswer.disclosures.join(" ")).toContain("deterministic grounded answer");
       await auditOf(emptyAnswer, 1);
@@ -469,7 +588,11 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
       expect(rejectedAnswer.providerModel).toBeNull();
       expect(rejectedAnswer.providerFallback).toBe(true);
       expect(rejectedAnswer.providerFallbackReason).toBe("rejected_claims");
+      expect(rejectedAnswer.providerRejectedClaims).toBe(1);
       expect(rejectedAnswer.grounded).toBe(true);
+      const rejectionGaps = rejectedAnswer.claims.filter((claim) => claim.text.includes("some provider output"));
+      expect(rejectionGaps).toHaveLength(1);
+      expect(rejectionGaps[0]!.evidenceClass).toBe("missing_information");
       expect(rejectedAnswer.disclosures.join(" ")).toContain("deterministic grounded answer");
       expect(providerHits).toBe(2);
       await auditOf(rejectedAnswer, 2);

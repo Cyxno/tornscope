@@ -87,90 +87,328 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
 // hidden after letters/underscores (`profit99999`, `USD99999`, `_99999`),
 // scientific notation (`$420e9`), and magnitude-scaled values (`$420 million`)
 // regardless of token boundary or Unicode digit system.
-// 2.18.10: NFKC-normalize both prose and allowed tokens before matching so
-// compatibility forms (superscript/small/fullwidth signs and digits) collapse
-// onto canonical characters. Residual prose is then token-boundary checked for
-// ANY Unicode number, currency/percent symbol, sign/dash variant, math/modifier
-// symbol or unit word.
+//
+// 2.18.11: Unicode categories alone (2.18.8's `\p{N}`, 2.18.10's `\p{S}` /
+// `\p{Pd}`) are not a sufficient contract. NFKC can collapse a Roman/Hangzhou
+// numeral (`\p{Nl}`), currency sign (`\p{Sc}`) or modifier symbol into letters
+// or space+combining mark, while Po/Sk/Cf/Mn characters are outside those
+// classes entirely. Validation therefore uses an explicit residual-prose
+// contract on BOTH the raw and NFKC-normalized text, with token stripping
+// mapped back to raw graphemes:
+//  - invisible/control/format/private/unknown (`\p{C}`) characters are never
+//    allowed anywhere, including inside a supposedly matching token;
+//  - an exact allowlisted token may be consumed in an NFKC-compatible form
+//    only when the whole normalized grapheme span equals the normalized token
+//    and token boundaries are safe;
+//  - every non-token code point must be a Unicode letter, explicit harmless
+//    prose punctuation/whitespace, or an explicitly positioned dash;
+//  - residual numbers/symbols/marks are rejected in their raw form (so a
+//    compatibility character cannot normalize into innocent-looking letters),
+//    and the normalized residual is checked again;
+//  - dashes are allowed only word-internally (`non-cash`, `non‑cash`,
+//    `non–cash`), as a spaced em/en-dash between content, or as an em-dash
+//    separating a cited token from an adjacent word (`$420—non-cash`,
+//    `adjustment—$420`). Trailing, leading, token-to-token and sign-like
+//    dash placements remain rejected.
+// Private-use sentinel kept by validation itself; raw input may never contain
+// \p{C} (including private-use characters), so it cannot be smuggled in.
+const TOKEN_PLACEHOLDER = "\uE000";
 const NUMERIC_MARKER = /[\p{N}\p{Sc}%‰‱]/u;
-// After stripping cited tokens, the ONLY permitted dash-like characters are an
-// ASCII hyphen strictly between two letters (`non-cash`) and the typographic em
-// dash as prose punctuation. Every remaining symbol (`\p{S}` — includes ASCII
-// and Unicode plus/minus, `±`, `∓`, heavy signs, `^`, `~`, `<`, `>`, `=`,
-// `×`, `÷`, `√`, arrows and modifier/letterlike signs) and every remaining dash
-// (`\p{Pd}` — includes en/em/typographic/fullwidth dashes and hyphens) is
-// rejected. This closes attached, whitespace-separated and arbitrary Unicode
-// operator variants without enumerating every code point.
-const UNSUPPORTED_SYMBOL_OR_DASH = /[\p{S}\p{Pd}]/u;
-const WORD_INTERNAL_HYPHEN = /(?<=\p{L})-(?=\p{L})/gu;
-const PROSE_EM_DASH = /\u2014/g;
-// Tokens are stripped only when bounded on both sides by characters that are
-// NOT letters/numbers/combining marks/underscores/symbols/dashes. An attached
-// or symbol-adjacent token therefore stays in place and is rejected by the
-// numeric-marker/symbol checks instead of legitimizing the surrounding prose.
-const TOKEN_BOUNDARY_BLOCK = "\\p{L}\\p{N}\\p{M}_\\p{S}\\p{Pd}";
-const MAGNITUDE_OR_UNIT = /\b(?:(?:thousand|million|billion|trillion|hundred)s?|bn|mn|k|m|b|usd|eur|gbp|coins?|dollars?|percent|pct)\b/iu;
+// 2.18.11: residual prose is deliberately limited to ordinary Latin-script
+// letter forms, not every Unicode letter. Non-Latin Lo fillers (Hangul
+// fillers/CJK), Lm modifier operators (U+02C6, tatweel) and compatibility
+// letters were able to break the magnitude/unit word scan or masquerade as
+// operators. Exact cited tokens still accept their own NFKC-compatible forms.
+const MAGNITUDE_OR_UNIT =
+  /\b(?:(?:thousand|thousandfold|million|billion|trillion|hundred)s?|bn|mn|mm|mmm|k|m|b|mil|mio|mrd|miljoen|miljard|usd|eur|gbp|euros?|pounds?|yen|cents?|coins?|dollars?|percent(?:s|age|ages)?|pct|bps?|basis\s+points?|per\s+cent|procent|pourcent|prozent|porcentaje)\b/iu;
+// Ambiguous short/ordinary words are treated as units only immediately after
+// a consumed fact token (`$420 x`, `$420 T`, `$420 times`, ...), never anywhere
+// in harmless prose such as "at times" or "don't".
+const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
+  `${TOKEN_PLACEHOLDER}(?:\\s*[\\p{Pd}\\p{S}]\\s*|\\s+)(?:t|tn|x|pc|large|grand|times)\\b`,
+  "iu"
+);
+const WORD_INTERNAL_DASH = /(?<=\p{L})\p{Pd}(?=\p{L})/gu;
+const TOKEN_BOUNDARY_BLOCK = /[\p{L}\p{N}\p{M}_\p{S}\p{Pd}]/u;
+const UNICODE_CONTROL = /\p{C}/u;
+const UNICODE_LATIN_LETTER = /^(?=\p{L})(?!\p{Lm})\p{Script=Latin}$/u;
+const UNICODE_MARK = /^\p{M}$/u;
+const UNICODE_SPACE_SEPARATOR = /^\p{Zs}$/u;
+const UNICODE_DASH = /^\p{Pd}$/u;
+const EM_DASH = "\u2014";
+const EN_DASH = "\u2013";
+const ALLOWED_PROSE_PUNCTUATION = new Set([
+  ".", ",", ";", ":", "!", "?", "(", ")", "[", "]", "{", "}", "'", "\"", "/", "\\", "&", "@", "#", "_",
+  "\u2018", "\u2019", "\u201C", "\u201D", "\u2026",
+]);
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+interface NormalizedGrapheme {
+  raw: string;
+  normalized: string;
+  start: number;
+  end: number;
+}
+
+interface ResidualProse {
+  raw: string;
+  normalized: string;
+}
 
 function normalizeValidationText(value: string): string {
   return value.normalize("NFKC");
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function isUnicodeLetter(char: string): boolean {
+  return char.length > 0 && UNICODE_LATIN_LETTER.test(char);
+}
+
+function isUnicodeWhitespace(char: string): boolean {
+  return char === "\t" || char === "\n" || char === "\r" || (char.length > 0 && UNICODE_SPACE_SEPARATOR.test(char));
+}
+
+function isDashCharacter(char: string): boolean {
+  return char === "-" || (char.length > 0 && UNICODE_DASH.test(char));
+}
+
+function containsForbiddenControlCharacter(value: string): boolean {
+  for (const char of value) {
+    if (UNICODE_CONTROL.test(char) && char !== "\t" && char !== "\n" && char !== "\r") return true;
+  }
+  return false;
+}
+
+function codePointBefore(value: string, index: number): string {
+  if (index <= 0) return "";
+  let cursor = index - 1;
+  const low = value.charCodeAt(cursor);
+  if (low >= 0xdc00 && low <= 0xdfff && cursor > 0) {
+    const high = value.charCodeAt(cursor - 1);
+    if (high >= 0xd800 && high <= 0xdbff) cursor -= 1;
+  }
+  const codePoint = value.codePointAt(cursor);
+  return codePoint == null ? "" : String.fromCodePoint(codePoint);
+}
+
+function codePointAfter(value: string, index: number): string {
+  if (index >= value.length) return "";
+  const codePoint = value.codePointAt(index);
+  return codePoint == null ? "" : String.fromCodePoint(codePoint);
+}
+
+function isAllowedTokenBoundary(char: string): boolean {
+  // An em-dash adjacent to a token is kept for contextual validation below;
+  // every other letter/number/mark/underscore/symbol/dash still blocks
+  // stripping so signs/operators cannot legitimize a token.
+  return char === "" || char === EM_DASH || !TOKEN_BOUNDARY_BLOCK.test(char);
 }
 
 /**
- * Strip exact allowlisted tokens only when they stand as whole tokens, after
- * NFKC normalization. A token directly adjacent to a letter/digit/combining
- * mark/underscore, OR directly adjacent to any symbol/dash character, is NOT
- * stripped: token stripping can then never legitimize a signed or attached
- * numeric expression (e.g. `-$420`, `profit-$420`, `⁺$420`, `profit^$420`).
- * The unstripped digits/currency/sign/symbol are rejected by residual checks.
+ * NFKC-normalize a claim while retaining a grapheme-level mapping back to the
+ * raw source. If ICU composition would combine across grapheme boundaries
+ * (so provenance cannot be mapped unambiguously), the claim is rejected by
+ * the caller rather than validated on an ambiguous normalized string.
  */
-function stripAllowedTokens(prose: string, tokens: readonly string[]): string {
-  let out = normalizeValidationText(prose);
-  const unique = [
+function normalizeWithProvenance(value: string): { normalizedText: string; graphemes: NormalizedGrapheme[] } | null {
+  const normalizedText = normalizeValidationText(value);
+  const graphemes: NormalizedGrapheme[] = [];
+  let built = "";
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(value)) {
+    const normalized = normalizeValidationText(segment);
+    // A character that disappears under NFKC could hide inside a token or
+    // boundary; never accept such a unit.
+    if (normalized.length === 0) return null;
+    graphemes.push({ raw: segment, normalized, start: built.length, end: built.length + normalized.length });
+    built += normalized;
+  }
+  if (built !== normalizedText) return null;
+  return { normalizedText, graphemes };
+}
+
+/**
+ * Strip exact allowlisted tokens from NFKC-normalized prose, returning both
+ * the raw and normalized residual streams with a single placeholder per
+ * consumed token. Tokens are consumed only at grapheme and safe-token
+ * boundaries; attached signs/operators/numerals/letters keep the token in
+ * place so residual validation rejects them.
+ */
+function stripAllowedTokensWithProvenance(prose: string, tokens: readonly string[]): ResidualProse | null {
+  const parsed = normalizeWithProvenance(prose);
+  if (!parsed) return null;
+  const { normalizedText, graphemes } = parsed;
+  const endToIndex = new Map(graphemes.map((grapheme, index) => [grapheme.end, index + 1]));
+  const normalizedTokens = [
     ...new Set(
       tokens
         .map((token) => normalizeValidationText(token))
         .filter((token) => token.length > 0)
     ),
   ].sort((a, b) => b.length - a.length);
-  for (const token of unique) {
-    const bounded = new RegExp(
-      `(?<![${TOKEN_BOUNDARY_BLOCK}])${escapeRegExp(token)}(?![${TOKEN_BOUNDARY_BLOCK}])`,
-      "gu"
-    );
-    out = out.replace(bounded, " ");
+
+  let raw = "";
+  let normalized = "";
+  let index = 0;
+  while (index < graphemes.length) {
+    const grapheme = graphemes[index];
+    if (!grapheme) break;
+    let consumedTo: number | null = null;
+    for (const token of normalizedTokens) {
+      if (!normalizedText.startsWith(token, grapheme.start)) continue;
+      const end = grapheme.start + token.length;
+      const candidate = endToIndex.get(end);
+      if (candidate === undefined) continue;
+      const before = codePointBefore(normalizedText, grapheme.start);
+      const after = codePointAfter(normalizedText, end);
+      if (isAllowedTokenBoundary(before) && isAllowedTokenBoundary(after)) {
+        consumedTo = candidate;
+        break;
+      }
+    }
+    if (consumedTo !== null) {
+      raw += TOKEN_PLACEHOLDER;
+      normalized += TOKEN_PLACEHOLDER;
+      index = consumedTo;
+    } else {
+      raw += grapheme.raw;
+      normalized += grapheme.normalized;
+      index += 1;
+    }
   }
-  return out;
+  return { raw, normalized };
 }
 
-function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
-  return stripAllowedTokens(prose, [
+function factAllowedTokens(fact: AnalystFact): string[] {
+  return [
     formatFactValue(fact),
     fact.label,
     fact.source,
     fact.window,
     fact.tool,
     fact.metric,
-  ]);
+  ];
 }
 
-function hasUnsupportedNumericStatement(prose: string): boolean {
-  // 2.18.6/2.18.8/2.18.9/2.18.10: full residual-prose check after exact token
-  // stripping. NFKC normalization plus a single structured scan rejects:
-  // any Unicode number/currency/percent character, magnitude/unit suffix
-  // words, and every symbol or dash outside a word-internal ASCII hyphen or
-  // the em-dash punctuation character. This closes attached/Unicode sign and
-  // operator forms (`profit-$420`, `⁺$420`, `‐$420`, `–$420`, `±$420`,
-  // `profit^$420`, `profit➖$420`) without weakening valid exact cited facts,
-  // percentages, decimals, gap prose or metric IDs.
-  const normalized = normalizeValidationText(prose);
-  if (MAGNITUDE_OR_UNIT.test(normalized)) return true;
-  if (NUMERIC_MARKER.test(normalized)) return true;
-  const withoutAllowedDashes = normalized.replace(WORD_INTERNAL_HYPHEN, " ").replace(PROSE_EM_DASH, " ");
-  return UNSUPPORTED_SYMBOL_OR_DASH.test(withoutAllowedDashes);
+function factsAllowedTokens(facts: readonly AnalystFact[]): string[] {
+  return facts.flatMap(factAllowedTokens);
+}
+
+function isAllowedResidualCharacter(char: string): boolean {
+  return (
+    char === TOKEN_PLACEHOLDER ||
+    isUnicodeLetter(char) ||
+    isUnicodeWhitespace(char) ||
+    ALLOWED_PROSE_PUNCTUATION.has(char) ||
+    isDashCharacter(char)
+  );
+}
+
+/**
+ * Strict residual-prose check. No numeric/symbol/control character is allowed
+ * outside exact consumed fact tokens. Dashes are contextual: word internal, a
+ * spaced em/en-dash between content, or an em-dash directly between a cited
+ * token and adjacent word/token. Magnitude/unit words remain rejected so an
+ * exact token cannot be rescaled or reinterpreted.
+ *
+ * `allowDecomposedMarks` is used only for the RAW residual: a combining mark
+ * attached to a letter may be a decomposed accent (NFD `cafe\u0301`) that the
+ * normalized check sees as `é`. Any mark that survives NFKC is still rejected
+ * by the normalized residual scan, as are marks after whitespace/symbols.
+ */
+function residualProseIsSupported(stream: string, allowDecomposedMarks = false): boolean {
+  const chars = Array.from(stream);
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+    if (char === undefined) continue;
+    if (!isAllowedResidualCharacter(char)) {
+      if (allowDecomposedMarks && UNICODE_MARK.test(char)) {
+        const previous = chars[index - 1] ?? "";
+        // A mark is only provisionally accepted as part of a letter/mark
+        // cluster; the normalized scan must then show that NFKC composed it
+        // into letters.
+        let clusterStart = index - 1;
+        while (clusterStart >= 0) {
+          const candidate = chars[clusterStart];
+          if (candidate !== undefined && UNICODE_MARK.test(candidate)) {
+            clusterStart -= 1;
+            continue;
+          }
+          break;
+        }
+        const base = chars[clusterStart] ?? "";
+        if (clusterStart !== index - 1 && isUnicodeLetter(base)) continue;
+        if (previous !== "" && isUnicodeLetter(previous)) continue;
+      }
+      return false;
+    }
+    // 2.18.11: a single exact token wrapped in parentheses is rejected. In
+    // financial prose `($420)` / `($-420)` is accounting notation for a
+    // negative amount; stripping the token would silently discard that sign.
+    // Canonical metadata parentheses contain multiple tokens (`(source, window)`)
+    // and remain accepted.
+    if (char === "(") {
+      let inner = index + 1;
+      while (inner < chars.length && isUnicodeWhitespace(chars[inner] ?? "")) inner += 1;
+      if (chars[inner] === TOKEN_PLACEHOLDER) {
+        let close = inner + 1;
+        while (close < chars.length && isUnicodeWhitespace(chars[close] ?? "")) close += 1;
+        if (chars[close] === ")") return false;
+      }
+    }
+  }
+  const previousIsLetter = (index: number): boolean => {
+    let cursor = index - 1;
+    while (cursor >= 0) {
+      const candidate = chars[cursor];
+      if (candidate !== undefined && UNICODE_MARK.test(candidate)) {
+        cursor -= 1;
+        continue;
+      }
+      return candidate !== undefined && isUnicodeLetter(candidate);
+    }
+    return false;
+  };
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+    if (char === undefined || !isDashCharacter(char)) continue;
+    const previous = chars[index - 1] ?? "";
+    const next = chars[index + 1] ?? "";
+    const previousLetter = previousIsLetter(index);
+    if (previousLetter && isUnicodeLetter(next)) continue;
+    if (
+      char === EM_DASH &&
+      ((previousLetter && (next === TOKEN_PLACEHOLDER || isUnicodeLetter(next))) ||
+        (previous === TOKEN_PLACEHOLDER && next === TOKEN_PLACEHOLDER) ||
+        (previous === TOKEN_PLACEHOLDER && isUnicodeLetter(next)))
+    ) {
+      continue;
+    }
+    if ((char === EM_DASH || char === EN_DASH) && isUnicodeWhitespace(previous) && isUnicodeWhitespace(next)) {
+      const hasContentBefore = chars.slice(0, index).some((c) => isUnicodeLetter(c) || c === TOKEN_PLACEHOLDER);
+      const hasContentAfter = chars.slice(index + 1).some((c) => isUnicodeLetter(c) || c === TOKEN_PLACEHOLDER);
+      if (hasContentBefore && hasContentAfter) continue;
+    }
+    return false;
+  }
+  // Word-internal dashes (`mil-lion`, `per—cent`) are prose-hyphens, but they
+  // must not break recognition of a magnitude/unit word during this scan.
+  const unitScanStream = stream.replace(WORD_INTERNAL_DASH, "");
+  if (MAGNITUDE_OR_UNIT.test(unitScanStream) || ADJACENT_AMBIGUOUS_UNIT.test(unitScanStream)) return false;
+  return !NUMERIC_MARKER.test(stream);
+}
+
+function hasUnsupportedNumericStatement(prose: string, allowedTokens: readonly string[] = []): boolean {
+  if (containsForbiddenControlCharacter(prose)) return true;
+  const residual = stripAllowedTokensWithProvenance(prose, allowedTokens);
+  if (!residual) return true;
+  // Raw residual catches characters that NFKC would turn into innocent-looking
+  // letters/space/combining marks (Roman/Hangzhou numerals, currency signs,
+  // modifier symbols, combining minus...). Normalized residual catches any
+  // dangerous expansion/contraction after normalization and any mark that did
+  // not compose into an ordinary letter.
+  return (
+    !residualProseIsSupported(residual.raw, true) ||
+    !residualProseIsSupported(residual.normalized)
+  );
 }
 
 /**
@@ -259,10 +497,13 @@ export function validateAnalystAnswer(
         if (values.size > 1) violations.push("Conflicting citations");
       }
       // Prose is validated for missing_information claims too (both cited
-      // missing facts and the synthetic gap marker).
+      // missing facts and the synthetic gap marker). Strip all allowed tokens
+      // in one pass so provenance is mapped once, then validate raw+normalized
+      // residual prose together.
       let prose = c.text;
+      let allowedTokens: string[] = [];
       if (matchedFacts.length > 0) {
-        for (const f of matchedFacts) prose = stripAllowedFactTokens(prose, f);
+        allowedTokens = factsAllowedTokens(matchedFacts);
       } else if (syntheticGapCitation) {
         const prefix = "Missing information: ";
         const suffix = ". No value is estimated or substituted.";
@@ -271,11 +512,11 @@ export function validateAnalystAnswer(
         } else {
           prose = prose.slice(prefix.length, prose.length - suffix.length);
         }
+        allowedTokens = knownMetricIdentifiers;
       }
-      if (matchedFacts.length === 0 && syntheticGapCitation) {
-        prose = stripAllowedTokens(prose, knownMetricIdentifiers);
+      if (hasUnsupportedNumericStatement(prose, allowedTokens)) {
+        violations.push("Unsupported numeric statement in claim text");
       }
-      if (hasUnsupportedNumericStatement(prose)) violations.push("Unsupported numeric statement in claim text");
     } else if (matchedFacts.length > 0) {
       // No evidence-class promotion: a claim may never be stronger than its fact.
       if (!matchedFacts.every((f) => f.evidenceClass === c.evidenceClass)) {
@@ -286,9 +527,9 @@ export function validateAnalystAnswer(
       if (values.size > 1) violations.push("Conflicting citations");
       // Strip each cited fact's own label/value/citation metadata; any
       // remaining currency, percentage or bare numeric statement is unsupported.
-      let prose = c.text;
-      for (const f of matchedFacts) prose = stripAllowedFactTokens(prose, f);
-      if (hasUnsupportedNumericStatement(prose)) violations.push("Unsupported numeric statement in claim text");
+      if (hasUnsupportedNumericStatement(c.text, factsAllowedTokens(matchedFacts))) {
+        violations.push("Unsupported numeric statement in claim text");
+      }
     }
   }
   return { grounded: violations.length === 0, violations };
@@ -303,6 +544,13 @@ export interface SynthesizeInput {
   /** Optional externally authored claims (provider mode); always validated. */
   providerClaims?: readonly AnalystClaim[];
   /**
+   * 2.18.11: total provider claim drafts attempted by the caller. The API
+   * adapter rejects ungrounded/invalid drafts while converting provider
+   * output; passing the original draft count lets synthesis add the partial
+   * rejection disclosure and account for rejections exactly once.
+   */
+  providerAttemptedClaims?: number;
+  /**
    * 2.18.7: explicit fallback reason when the caller already fell back from a
    * provider failure/empty/rejected response to deterministic synthesis.
    */
@@ -314,6 +562,8 @@ const FALLBACK_DISCLOSURES: Record<AnalystProviderFallbackReason, string> = {
   empty_claims: "Provider returned no claims — deterministic grounded answer returned instead (providerFallback=true).",
   rejected_claims: "Provider claims were all rejected by grounding validation — deterministic grounded answer returned instead (providerFallback=true).",
 };
+const PARTIAL_REJECTION_DISCLOSURE =
+  "Some provider output was rejected by grounding validation and removed — retained claims are grounded in read-only facts (providerFallback=false).";
 
 /** Deterministic grounded answer; provider claims, if given, must pass the same validator. */
 export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
@@ -321,12 +571,12 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
   const facts = results.flatMap((r) => r.facts);
   const claims: AnalystClaim[] = [];
 
-  const push = (claim: AnalystClaim) => {
-    if (claims.length >= MAX_CLAIMS) return;
+  const push = (claim: AnalystClaim, limit = MAX_CLAIMS) => {
+    if (claims.length >= Math.min(limit, MAX_CLAIMS)) return;
     claims.push(claim);
   };
 
-  const pushDeterministicClaims = () => {
+  const pushDeterministicClaims = (limit = MAX_CLAIMS) => {
     // Prefer question-relevant facts, then exact/calculated over estimates.
     const tokens = question.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
     const score = (f: AnalystFact): number => {
@@ -344,37 +594,49 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
     const sorted = [...facts].sort((a, b) =>
       score(b) - score(a) || rank[a.evidenceClass] - rank[b.evidenceClass] || a.metric.localeCompare(b.metric)
     );
+    const effectiveLimit = Math.min(limit, MAX_CLAIMS);
     for (const f of sorted) {
-      if (claims.length >= MAX_CLAIMS) break;
+      if (claims.length >= effectiveLimit) break;
       if (f.value == null && f.evidenceClass !== "missing_information") {
-        push(missingInformationClaim(`${f.metric} is unavailable`, f.asOf, f.tool));
+        push(missingInformationClaim(`${f.metric} is unavailable`, f.asOf, f.tool), effectiveLimit);
         continue;
       }
-      push(claimFromFact(f));
+      push(claimFromFact(f), effectiveLimit);
     }
   };
 
+  const PROVIDER_REJECTION_GAP = "some provider output failed grounding validation and was removed";
   let providerClaimsRetained = false;
   let providerFallback = false;
   let providerFallbackReason: AnalystProviderFallbackReason | null = input.providerFallbackReason ?? null;
+  let providerRejectedClaims = 0;
   if (input.mode === "provider") {
     const attempted = input.providerClaims ?? [];
+    const requestedCount = input.providerAttemptedClaims ?? attempted.length;
+    const attemptedCount = Math.max(
+      attempted.length,
+      Number.isFinite(requestedCount) ? Math.max(0, Math.trunc(requestedCount)) : 0
+    );
     const valid = attempted.filter((c) => validateAnalystAnswer([c], results).grounded);
+    providerRejectedClaims = attemptedCount - valid.length;
+    // Reserve one final slot for the rejection disclosure whenever any
+    // provider draft was rejected; otherwise a full deterministic fallback
+    // (12 claims) would silently drop the mandatory missing_information gap.
+    const rejectionGap =
+      providerRejectedClaims > 0 ? missingInformationClaim(PROVIDER_REJECTION_GAP, asOfSec) : null;
     if (valid.length > 0) {
       providerClaimsRetained = true;
-      for (const c of valid) push(c);
-      if (valid.length < attempted.length) {
-        push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
-      }
+      const limit = rejectionGap ? MAX_CLAIMS - 1 : MAX_CLAIMS;
+      for (const c of valid) push(c, limit);
+      if (rejectionGap) push(rejectionGap);
     } else {
       // 2.18.7: empty or fully rejected provider claims are a deterministic
       // fallback, never mode "provider".
       providerFallback = true;
-      providerFallbackReason = attempted.length > 0 ? "rejected_claims" : (providerFallbackReason ?? "empty_claims");
-      pushDeterministicClaims();
-      if (attempted.length > 0) {
-        push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
-      }
+      providerFallbackReason = attemptedCount > 0 ? "rejected_claims" : (providerFallbackReason ?? "empty_claims");
+      const limit = rejectionGap ? MAX_CLAIMS - 1 : MAX_CLAIMS;
+      pushDeterministicClaims(limit);
+      if (rejectionGap) push(rejectionGap);
     }
   } else {
     providerFallback = input.providerFallbackReason != null;
@@ -406,8 +668,10 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
     asOfSec,
     providerFallback,
     providerFallbackReason: providerFallback ? providerFallbackReason : null,
+    providerRejectedClaims,
     disclosures: [
       ...AI_ANALYST_DISCLOSURES,
+      ...(providerClaimsRetained && providerRejectedClaims > 0 ? [PARTIAL_REJECTION_DISCLOSURE] : []),
       ...(providerFallback && providerFallbackReason ? [FALLBACK_DISCLOSURES[providerFallbackReason]] : []),
     ],
     grounded: validateAnalystAnswer(claims, results).grounded,

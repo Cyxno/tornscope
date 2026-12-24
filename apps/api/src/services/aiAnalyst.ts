@@ -80,33 +80,26 @@ export async function askAiAnalyst(userId: string, question: string): Promise<An
         userPrompt: `Question: ${question}\nRead-only facts (JSON): ${JSON.stringify(allFacts)}`,
         evidenceJson: JSON.stringify(allFacts),
       });
+      // 2.18.11: adapter-level rejection is reported by count to synthesis
+      // instead of being pre-decided here. Synthesis validates retained claims,
+      // adds one partial/complete rejection gap claim and chooses fallback
+      // metadata in one place, exactly like a direct synthesizeAnalystAnswer
+      // call with the original provider claim count.
       const claims: AnalystClaim[] = response.claims
         .map((draft) => draftToClaim(draft, allFacts))
         .filter((c): c is AnalystClaim => c != null);
-      // 2.18.7: empty or fully rejected provider claims are a deterministic
-      // fallback; mode stays "provider" only when provider claims survive.
-      const fallbackReason =
-        response.claims.length === 0 ? "empty_claims" : claims.length === 0 ? "rejected_claims" : null;
-      if (fallbackReason) {
-        providerFailed = true;
-        answer = synthesizeAnalystAnswer({
-          question,
-          results,
-          asOfSec,
-          mode: "deterministic",
-          providerFallbackReason: fallbackReason,
-        });
-      } else {
-        answer = synthesizeAnalystAnswer({
-          question,
-          results,
-          asOfSec,
-          mode: "provider",
-          providerModel: response.model,
-          providerClaims: claims,
-        });
-        providerFailed = answer.providerFallback;
-      }
+      answer = synthesizeAnalystAnswer({
+        question,
+        results,
+        asOfSec,
+        mode: "provider",
+        providerModel: response.model,
+        providerClaims: claims,
+        providerAttemptedClaims: response.claims.length,
+      });
+      // Partial rejection keeps provider mode (providerFallback=false) but is
+      // still an abnormal provider output and must not be audited as `ok`.
+      providerFailed = answer.providerFallback || answer.providerRejectedClaims > 0;
     } catch {
       providerFailed = true;
       answer = synthesizeAnalystAnswer({

@@ -49,6 +49,12 @@ export interface AnalystAnswer {
   providerFallback: boolean;
   /** Explicit fallback metadata; null when no fallback occurred. */
   providerFallbackReason: AnalystProviderFallbackReason | null;
+  /**
+   * 2.18.11: number of attempted provider claims rejected by adapter or
+   * grounding validation, including partial rejection while provider mode is
+   * still retained. Zero when no provider claims were attempted/rejected.
+   */
+  providerRejectedClaims: number;
   disclosures: string[];
   grounded: boolean;
 }
