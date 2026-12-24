@@ -10,6 +10,8 @@ import { createSavedDeal, deleteSavedDeal, getItemAnalysis, getMarketOverview, g
 import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceTarget, deleteTransaction, deleteWatchlistItem, getItemIntelligence, getItemPriceHistory, getTradingOverview, listPortfolio, listPriceTargets, listTransactions, listWatchlist, searchTradingCatalog, updatePositionNote, updatePriceTarget, updateTransaction, updateWatchlistItem } from "../services/trading.js";
 import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, IntelligenceChannelsSchema, IntelligenceSellPriceBasisSchema, SavedDealCreateInputSchema, SavedDealUpdateInputSchema, TradingPositionUpdateInputSchema, TradingPriceHistoryRangeSchema, TradingPriceTargetCreateInputSchema, TradingPriceTargetUpdateInputSchema, TradingTransactionCreateInputSchema, TradingTransactionTypeSchema, TradingWatchlistCreateInputSchema, TradingWatchlistUpdateInputSchema } from "@tornscope/shared";
 import { getIntelligenceDashboard } from "../services/tradingIntelligence.js";
+import { collectSaleHistory, getMarketAnomalies, getMarketHeatmap, getMarketLiquidity, getMarketTrends } from "../services/marketIntelligence.js";
+import { CollectSaleHistoryInputSchema, MarketWindowSchema } from "@tornscope/shared";
 import { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -158,6 +160,31 @@ export function registerTradingRoutes(app: FastifyInstance): void {
   // 2.15.2 Market Overview: global coverage + catalog-wide movers + top signals.
   app.get("/api/trading/market/overview", async (req) => {
     return getMarketOverview(currentUser(req).id);
+  });
+
+  // 2.18.1 Market Intelligence Expansion: window-bounded read endpoints;
+  // unsupported windows are disclosed, never extrapolated. All market
+  // observations are global data (no user identifiers in any response).
+  const windowQuery = (req: FastifyRequest): import("@tornscope/shared").MarketWindow => {
+    const q = z.object({ window: MarketWindowSchema.default("30d") }).safeParse(req.query);
+    if (!q.success) throw errors.validation(q.error.flatten());
+    return q.data.window;
+  };
+
+  app.get("/api/trading/market/heatmap", async (req) => getMarketHeatmap(windowQuery(req)));
+  app.get("/api/trading/market/trends", async (req) => getMarketTrends(windowQuery(req)));
+  app.get("/api/trading/market/liquidity", async (req) => {
+    const q = z.object({ window: MarketWindowSchema.default("30d"), items: z.coerce.number().int().min(1).max(200).default(50) }).safeParse(req.query);
+    if (!q.success) throw errors.validation(q.error.flatten());
+    return getMarketLiquidity(q.data.window, q.data.items);
+  });
+  app.get("/api/trading/market/anomalies", async (req) => getMarketAnomalies(windowQuery(req)));
+
+  // Opt-in, explicitly user-triggered Torn itemhistory collection (<=5 items).
+  app.post("/api/trading/market/collect-sale-history", async (req) => {
+    const body = CollectSaleHistoryInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return collectSaleHistory(currentUser(req).id, body.data);
   });
 
   // 2.18.0 Trading Intelligence: additive filters/options on the same

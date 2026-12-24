@@ -98,3 +98,41 @@ reports `fresh` (≤24h), `aging` (≤48h), `stale` (>48h) or `unknown`.
 `circulation BIGINT` to `TornItemCatalog` and `TornItemPriceSnapshot` —
 metadata-only expand-only change (ADR-0001), no row rewrite, no new Torn
 requests. Documented in `docs/DATABASE-MIGRATIONS.md`.
+
+## 8. Market Intelligence Expansion (2.18.1)
+
+**Sources (never mixed).** `TornItemSaleObservation` stores real daily average
+sale prices from Torn's public `/market/{id}/itemhistory` (Unstable) with
+`source = "market_itemhistory_daily_average"`. `TornItemPriceSnapshot` keeps
+Torn's reported `market_price` from `/torn/items?cat=All`. A `NULL` `salePrice`
+is an explicit no-sales-that-day observation, never `$0` and never missing.
+
+**Collection discipline.** Opt-in user action only (`POST
+/api/trading/market/collect-sale-history`), ≤5 catalog IDs per call, 6 calls /
+10 min / user, 24h per-item cache, per-item single-flight, server-side stored
+key only, isolated per-item errors, `skipDuplicates` (first observation wins).
+Zero scheduled Torn requests.
+
+**Windows & coverage.** Exact UTC trailing `7d / 30d / 90d / 180d`. A window
+is `supported` only when observations reach back to its start (≤2d slack) and
+distinct observed days ≥ 3 / 7 / 14 / 21 respectively. Otherwise
+`unsupportedReason` is returned verbatim; nothing is extrapolated or
+zero-filled. Freshness: `fresh ≤24h`, `aging ≤48h`, `stale >48h`.
+
+**Definitions.**
+
+| Metric | Formula | Provenance |
+|---|---|---|
+| `activityDensityPct` | `observed sale days ÷ (items × window days) × 100` (observation density, **not** sales volume) | `observed` |
+| `medianSalePrice` | Median of non-null observed daily sale averages in the cell/day | `observed` |
+| `change7dSalePct` | Median of last-7d daily sale medians vs prior-7d, % change | `observed` |
+| `change7dCatalogPct` | First vs last observed catalog-price median in window, % change | `observed` |
+| `inferredDaysToSell` | `observed days ÷ sale days` (requires ≥3 sale days) | `estimate` |
+| `misleading_catalog_price` | `catalog market_price / median observed sale price ≥ 3` or `≤ 1/3` (≥3 sale days) | anomaly flag with exact evidence |
+| `sale_price_spike` / `sale_price_drop` | Daily sale average `≥2×` / `≤0.5×` window sale median (≥4 sale days) | anomaly flag |
+| `circulation_change` | First vs last Torn-reported circulation `≥1.5×` / `≤0.5×` (≥2 points) | anomaly flag (not sales volume) |
+
+**Deal Finder integration.** Distinct observed sale days in the trailing 30d
+feed `saleDaysObserved30d` and the `sellingActivity` factor (up to 6 points,
+`saleDaysObserved30d / 30 × 6`) plus provenance sources. Until sale history is
+collected the factor stays 0 with an explicit reason.

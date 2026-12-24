@@ -65,6 +65,12 @@ import type {
   TradingPriceHistoryRange,
   TradingOpportunitiesResponse,
   IntelligenceDashboard,
+  MarketWindow,
+  MarketHeatmapResponse,
+  MarketTrendsResponse,
+  MarketLiquidityResponse,
+  MarketAnomaliesResponse,
+  CollectSaleHistoryResponse,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -415,6 +421,15 @@ export const endpoints = {
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
   // ---- 2.18.0 Trading Intelligence ----
+  // ---- 2.18.1 Market Intelligence Expansion ----
+  tradingMarketHeatmap: (window: MarketWindow) => api.get<MarketHeatmapResponse>(`/trading/market/heatmap?window=${window}`),
+  tradingMarketTrends: (window: MarketWindow) => api.get<MarketTrendsResponse>(`/trading/market/trends?window=${window}`),
+  tradingMarketLiquidity: (window: MarketWindow, items = 50) =>
+    api.get<MarketLiquidityResponse>(`/trading/market/liquidity?window=${window}&items=${items}`),
+  tradingMarketAnomalies: (window: MarketWindow) => api.get<MarketAnomaliesResponse>(`/trading/market/anomalies?window=${window}`),
+  tradingCollectSaleHistory: (itemIds: number[]) =>
+    api.post<CollectSaleHistoryResponse>("/trading/market/collect-sale-history", { itemIds }),
+
   tradingIntelligenceDashboard: (opts: {
     channel?: string;
     quantity?: number;

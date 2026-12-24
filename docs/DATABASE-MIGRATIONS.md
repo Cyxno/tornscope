@@ -479,3 +479,7 @@ SHARE ROW EXCLUSIVE for the validating scan.
 ## 2.18.0 Trading Intelligence migration delta
 
 One additive migration: `20261224120000_trading_intelligence_circulation` (43rd). Adds nullable `circulation BIGINT` to `TornItemCatalog` and `TornItemPriceSnapshot`, capturing Torn's real `/torn/items?cat=All` circulation from the existing daily catalog sync (zero marginal Torn API calls). No row is rewritten, no index or constraint is changed; pre-2.18.0 rows read as unknown (`null`), never `0`. Both columns are metadata-only `ADD COLUMN` (brief ACCESS EXCLUSIVE metadata lock, no table rewrite). Rollback is application-only (ADR-0001): older code ignores the new columns; do not drop them during rollback.
+
+## 2.18.1 Market Intelligence Expansion migration delta
+
+One additive migration: `20261225120000_market_sale_observations` (44th). Creates `TornItemSaleObservation` (plus one unique and two non-unique indexes) for real daily sale observations from Torn's public `/market/{id}/itemhistory` (Unstable, opt-in, bounded, 24h-cached). `salePrice BIGINT` is nullable: `NULL` is an explicit "no sales that day" observation, never a $0 sale. No existing table, column, constraint or row is touched; collection is explicit user action only, never background-polled. Rollback is application-only (ADR-0001): older code ignores the new table; do not drop it during rollback.

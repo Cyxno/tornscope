@@ -351,6 +351,7 @@ export function buildOpportunityIntelligence(input: OpportunityIntelligenceInput
       tier: liquidityTier,
       circulationObserved,
       circulationSource,
+      saleDaysObserved30d: input.saleDaysObserved30d ?? null,
       basis: basisParts.join("; "),
     },
     freshness: {

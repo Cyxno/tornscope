@@ -74,6 +74,8 @@ export interface OpportunityIntelligence {
     /** Real Torn circulation count when reported; null when unknown. */
     circulationObserved: number | null;
     circulationSource: string | null;
+    /** Real observed sale days in 30d from 2.18.1 itemhistory (null until collected). */
+    saleDaysObserved30d: number | null;
     /** Exact basis of the tier — observation evidence, never sales volume. */
     basis: string;
   };

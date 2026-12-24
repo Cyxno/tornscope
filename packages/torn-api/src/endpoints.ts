@@ -308,6 +308,28 @@ export const TornItemSchema = loose({
 });
 export type TornItem = z.infer<typeof TornItemSchema>;
 
+/**
+ * 2.18.1: /market/{id}/itemhistory (Unstable, public). One entry per UTC day
+ * with a nullable `price` — `null` is Torn's real "no sales that day"
+ * observation, NEVER a $0 sale and NEVER a missing value. `circulation` is
+ * likewise nullable. Defensive `unknown` on both numbers so one malformed
+ * entry never aborts a whole response; the service validates each value.
+ */
+export const TornItemHistoryEntrySchema = loose({
+  timestamp: z.number(),
+  price: z.unknown().nullable().optional(),
+  circulation: z.unknown().nullable().optional(),
+});
+export type TornItemHistoryEntry = z.infer<typeof TornItemHistoryEntrySchema>;
+
+export const TornItemHistorySchema = loose({
+  itemhistory: z.array(TornItemHistoryEntrySchema).default([]),
+  limit: z.number().optional(),
+  from: z.number().optional(),
+  to: z.number().optional(),
+});
+export type TornItemHistory = z.infer<typeof TornItemHistorySchema>;
+
 /* ------------------------------------------------------------------------ */
 /* Merits & stocks (v2 user + torn selections; spec 6.13.5)                  */
 /* ------------------------------------------------------------------------ */
@@ -785,6 +807,23 @@ export class TornEndpoints {
   /** Public item catalog including market prices (used for resale estimates). */
   tornItems(cat: string = "All"): Promise<TornItem[]> {
     return this.client.get("/torn/items", { cat }, z.object({ items: z.array(TornItemSchema) }).transform((r) => r.items));
+  }
+
+  /**
+   * 2.18.1: public daily sale history for ONE item (Torn marks this endpoint
+   * Unstable). Bounded `limit` (<=1000) and optional unix-second `from`/`to`.
+   * Callers MUST keep collection opt-in, user-triggered, cached and rate-limited.
+   */
+  itemHistory(itemId: number, opts: { limit?: number; from?: number; to?: number } = {}): Promise<TornItemHistory> {
+    return this.client.get(
+      `/market/${itemId}/itemhistory`,
+      {
+        limit: opts.limit ?? 1000,
+        from: opts.from,
+        to: opts.to,
+      },
+      TornItemHistorySchema
+    );
   }
 
   tornLogCategories(): Promise<TornLogCategory[]> {

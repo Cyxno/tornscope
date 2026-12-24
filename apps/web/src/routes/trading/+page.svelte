@@ -25,6 +25,12 @@
     type TradingWatchlistItemView,
     type MarketOverviewResponse,
     type IntelligenceDashboard,
+    type MarketWindow,
+    type MarketHeatmapResponse,
+    type MarketTrendsResponse,
+    type MarketLiquidityResponse,
+    type MarketAnomaliesResponse,
+    type CollectSaleHistoryResponse,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -43,6 +49,7 @@
   import SavedDealsPanel from "$lib/components/trading/SavedDealsPanel.svelte";
   import MarketOverviewPanel from "$lib/components/trading/MarketOverviewPanel.svelte";
   import IntelligenceDashboardPanel from "$lib/components/trading/IntelligenceDashboardPanel.svelte";
+  import MarketExpansionPanel from "$lib/components/trading/MarketExpansionPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -131,6 +138,19 @@
   let targetError = $state<string | null>(null);
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
+
+  // Market Intelligence Expansion (2.18.1) sale-observation state.
+  let marketWindow = $state<MarketWindow>("30d");
+  let marketHeatmap = $state<MarketHeatmapResponse | null>(null);
+  let marketTrends = $state<MarketTrendsResponse | null>(null);
+  let marketLiquidity = $state<MarketLiquidityResponse | null>(null);
+  let marketAnomalies = $state<MarketAnomaliesResponse | null>(null);
+  let marketExpansionLoading = $state(false);
+  let marketExpansionError = $state<string | null>(null);
+  let marketExpansionSeq = 0;
+  let collectingSales = $state(false);
+  let collectSaleResult = $state<CollectSaleHistoryResponse | null>(null);
+  let collectSaleError = $state<string | null>(null);
 
   // Market Intelligence (2.14.1) price-history state.
   let priceRange = $state<TradingPriceHistoryRange>("30d");
@@ -433,6 +453,44 @@
     }
   }
 
+  async function loadMarketExpansion() {
+    const seq = ++marketExpansionSeq;
+    marketExpansionLoading = true;
+    marketExpansionError = null;
+    try {
+      const [heatmap, trends, liquidity, anomalies] = await Promise.all([
+        endpoints.tradingMarketHeatmap(marketWindow),
+        endpoints.tradingMarketTrends(marketWindow),
+        endpoints.tradingMarketLiquidity(marketWindow),
+        endpoints.tradingMarketAnomalies(marketWindow),
+      ]);
+      if (seq === marketExpansionSeq) {
+        marketHeatmap = heatmap;
+        marketTrends = trends;
+        marketLiquidity = liquidity;
+        marketAnomalies = anomalies;
+      }
+    } catch (err) {
+      if (seq === marketExpansionSeq) marketExpansionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === marketExpansionSeq) marketExpansionLoading = false;
+    }
+  }
+
+  async function collectSaleHistory(itemIds: number[]) {
+    collectingSales = true;
+    collectSaleError = null;
+    collectSaleResult = null;
+    try {
+      collectSaleResult = await endpoints.tradingCollectSaleHistory(itemIds);
+      await loadMarketExpansion();
+    } catch (err) {
+      collectSaleError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      collectingSales = false;
+    }
+  }
+
   async function loadIntelligenceDashboard() {
     const seq = ++intelSeq;
     intelLoading = true;
@@ -457,7 +515,10 @@
     itemId = parseItemId(window.location.search);
     void loadAll();
     if (tab === "deals") void loadOpportunities(true);
-    if (tab === "market") void loadMarketOverview();
+    if (tab === "market") {
+      void loadMarketOverview();
+      void loadMarketExpansion();
+    }
     if (tab === "intelligence") void loadIntelligenceDashboard();
   });
 
@@ -466,7 +527,10 @@
     if (item != null) itemId = item;
     if (next === "item" && itemId != null) void loadIntel(itemId);
     if (next === "deals" && opps.length === 0) void loadOpportunities(true);
-    if (next === "market" && marketOverview == null) void loadMarketOverview();
+    if (next === "market") {
+      if (marketOverview == null) void loadMarketOverview();
+      if (marketHeatmap == null) void loadMarketExpansion();
+    }
     if (next === "intelligence" && intelDashboard == null) void loadIntelligenceDashboard();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
@@ -759,6 +823,21 @@
 
   {#if tab === "market"}
     <MarketOverviewPanel data={marketOverview} loading={marketLoading} error={marketError} onRetry={() => void loadMarketOverview()} />
+    <MarketExpansionPanel
+      window={marketWindow}
+      coverage={marketHeatmap?.coverage ?? null}
+      heatmap={marketHeatmap}
+      trends={marketTrends}
+      liquidity={marketLiquidity}
+      anomalies={marketAnomalies}
+      loading={marketExpansionLoading}
+      error={marketExpansionError}
+      collecting={collectingSales}
+      collectResult={collectSaleResult}
+      collectError={collectSaleError}
+      onWindowChange={(w) => { marketWindow = w; void loadMarketExpansion(); }}
+      onCollect={(ids) => void collectSaleHistory(ids)}
+    />
   {/if}
 
   {#if tab === "watchlist"}

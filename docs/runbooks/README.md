@@ -13,6 +13,21 @@ branch state (see [docs/audits/2.16.0-remediation-manifest.md](../audits/2.16.0-
 | [master-key-rotation.md](master-key-rotation.md) | Rotating `API_KEY_ENCRYPTION_KEY` (decrypt-all / re-encrypt) |
 | [prod-rehearsal-check-migration.md](prod-rehearsal-check-migration.md) | Required rehearsal before the DB CHECK-constraints migration (AUD-26) |
 
+## 2.18.1 expand-only migration 44 (`20261225120000_market_sale_observations`)
+
+Creates `TornItemSaleObservation` plus three indexes (no existing object is
+touched). No CHECK rehearsal needed. Verify afterwards:
+
+```sql
+SELECT count(*) FROM "TornItemSaleObservation";
+SELECT count(*) FROM "TornItemSaleObservation" WHERE "salePrice" IS NULL;
+```
+
+Both start at 0 and grow only when a user explicitly calls
+`POST /api/trading/market/collect-sale-history` (≤5 items/call, 6 calls/10min/user,
+24h per-item cache). `salePrice IS NULL` is Torn's real "no sales that day",
+never `$0`. Rollback is application-only (ADR-0001): leave the table in place.
+
 ## 2.18.0 expand-only migration 43 (`20261224120000_trading_intelligence_circulation`)
 
 No rehearsal of CHECK violations is needed: the migration only executes two

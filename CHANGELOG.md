@@ -4,6 +4,18 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.1 — Market Intelligence Expansion
+
+Adds opt-in, bounded collection of real daily sale observations from Torn's
+public `/market/{id}/itemhistory` (Unstable) into a separate table with
+explicit no-sale days (`salePrice = NULL`), expand-only migration 44, and
+window-bounded (`7d`/`30d`/`90d`/`180d`) category heatmap, trends, liquidity
+and anomalies APIs with supported/freshness/coverage disclosures. Real sale
+days feed the 2.18.0 selling-activity factor; no automatic polling, no
+invented volume or order book.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.1.md) · [definitions](docs/TRADING-INTELLIGENCE.md) · [migration delta](docs/DATABASE-MIGRATIONS.md).
+
 ## 2.18.0 — Trading Intelligence Foundation
 
 Additive Trading Intelligence layer on the existing Deal Finder observation

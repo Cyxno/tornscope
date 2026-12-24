@@ -158,6 +158,7 @@ export function buildIntelligenceForItem(
         })
       : null;
   const circulationObserved = catalog?.circulation != null && catalog.circulation >= 0n ? num(catalog.circulation) : null;
+  const saleDaysObserved30d = opts.saleDaysByItem?.get(catalog?.itemId ?? -1) ?? null;
   return buildOpportunityIntelligence({
     summary,
     economics,
@@ -167,7 +168,10 @@ export function buildIntelligenceForItem(
     circulationObserved,
     circulationSource: circulationObserved != null ? "torn_items_market_price" : null,
     volatility7dCv: coefficientOfVariation(p7.map((p) => p.price)),
-    saleDaysObserved30d: opts.saleDaysByItem?.get(catalog?.itemId ?? -1) ?? null,
+    saleDaysObserved30d,
+    sources: saleDaysObserved30d != null
+      ? ["torn_items_market_price", "TornItemPriceSnapshot", "market_itemhistory_daily_average"]
+      : ["torn_items_market_price", "TornItemPriceSnapshot"],
     nowSec,
   });
 }
@@ -202,6 +206,9 @@ export interface DealScanData {
   catalog: Map<number, CatalogRow>;
   pointsByItem: Map<number, TradingPricePoint[]>;
   lastByItem: Map<number, Date | null>;
+  /** 2.18.1: distinct observed sale days in the exact trailing 30d per item
+   *  (real /market/{id}/itemhistory observations with a non-null price). */
+  saleDaysByItem: Map<number, number>;
 }
 
 let scanCache: { expiresAt: number; promise: Promise<DealScanData> } | null = null;
@@ -223,9 +230,9 @@ export async function loadDealScan(nowMs: number): Promise<DealScanData> {
       select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
     });
     const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
-    if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map() };
+    if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map(), saleDaysByItem: new Map() };
     const candidateIds = catalogRows.map((r) => r.itemId);
-    const [snapRows, lastGroups] = await Promise.all([
+    const [snapRows, lastGroups, saleDayGroups] = await Promise.all([
       db.tornItemPriceSnapshot.findMany({
         where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
         orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
@@ -242,15 +249,28 @@ export async function loadDealScan(nowMs: number): Promise<DealScanData> {
         where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
         _max: { observedAt: true },
       }),
+      // 2.18.1: real sale-day observations (never mixed with price snapshots).
+      // One row per (itemId, observedDay, source), so counting rows with a
+      // non-null price is exactly the distinct observed sale-day count.
+      db.tornItemSaleObservation.groupBy({
+        by: ["itemId"],
+        where: {
+          itemId: { in: candidateIds },
+          observedDay: { gte: new Date(since30), lte: new Date(untilFuture) },
+          salePrice: { not: null },
+        },
+        _count: { _all: true },
+      }),
     ]);
     const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+    const saleDaysByItem = new Map(saleDayGroups.map((g) => [g.itemId, g._count._all]));
     const pointsByItem = new Map<number, TradingPricePoint[]>();
     for (const row of snapRows) {
       const list = pointsByItem.get(row.itemId) ?? [];
       list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
       pointsByItem.set(row.itemId, list);
     }
-    return { catalog, pointsByItem, lastByItem };
+    return { catalog, pointsByItem, lastByItem, saleDaysByItem };
   })();
   // Evict on failure so the next caller retries instead of caching a rejection.
   promise.catch(() => {
@@ -395,7 +415,7 @@ export async function getOpportunities(
       summary,
       pointsByItem.get(itemId) ?? [],
       nowSec,
-      filters
+      { ...filters, saleDaysByItem: scan.saleDaysByItem }
     );
     if (filters.minNetProfit != null && (intelligence.economics?.netProfit == null || intelligence.economics.netProfit < filters.minNetProfit)) continue;
     if (filters.minRoiPct != null && (intelligence.economics?.roiPct == null || intelligence.economics.roiPct < filters.minRoiPct)) continue;
@@ -616,7 +636,8 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
 
 export async function getItemAnalysis(userId: string, itemId: number): Promise<DealItemAnalysis> {
   const db = getPrismaClient();
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   const [catRow, snapDesc, posRow, targetRows, watchRow] = await Promise.all([
     db.tornItemCatalog.findUnique({ where: { itemId }, select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true } }),
     db.tornItemPriceSnapshot.findMany({
@@ -695,7 +716,19 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   }));
 
   const window7 = summarizeWindow7(p7);
-  const intelligence = buildIntelligenceForItem(catRow ?? undefined, summary, points, nowSec, {});
+  const saleRows = await db.tornItemSaleObservation.findMany({
+    where: {
+      itemId,
+      salePrice: { not: null },
+      observedDay: { gte: new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000), lte: new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000) },
+    },
+    select: { observedDay: true },
+    take: 400,
+  });
+  const saleDays = new Set(saleRows.map((r) => r.observedDay.getTime())).size;
+  const intelligence = buildIntelligenceForItem(catRow ?? undefined, summary, points, nowSec, {
+    saleDaysByItem: new Map([[itemId, saleDays]]),
+  });
   const base = toEvaluationView(
     itemId,
     catRow ?? undefined,
