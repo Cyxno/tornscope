@@ -1,11 +1,10 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, type Prisma } from "@tornscope/database";
 import {
   defaultDeps,
   maybeEnsureDailyCatalogSnapshot,
@@ -27,8 +26,14 @@ const dbUrl = process.env.TEST_DATABASE_URL ?? "";
 const suite = dbUrl ? describe : describe.skip;
 const db = getPrismaClient();
 
+// 2.18.6: fixed UTC day and exact-key cleanup. Earlier tests used the real
+// clock and deleted ALL snapshot_ensure:* rows, racing snapshot-retention's
+// 2099 fixtures in the shared parallel test DB. Fixed TEST_NOW + TEST_KEY
+// isolates this suite without weakening claim/stale-race assertions.
+const TEST_NOW = new Date("2088-03-15T12:00:00.000Z");
 const dayKeyFor = (d: Date) => `snapshot_ensure:${utcDayStart(d).toISOString().slice(0, 10)}`;
-const TODAY_KEY = dayKeyFor(new Date());
+const TODAY_KEY = dayKeyFor(TEST_NOW);
+const NOW_OPTS = { now: TEST_NOW };
 
 function stubbedDeps(): SnapshotTriggerDeps {
   return {
@@ -39,7 +44,17 @@ function stubbedDeps(): SnapshotTriggerDeps {
 }
 
 async function clearDayRows(): Promise<void> {
-  await db.appSetting.deleteMany({ where: { key: { startsWith: "snapshot_ensure:" } } });
+  await db.appSetting.deleteMany({ where: { userId: "", key: TODAY_KEY } });
+}
+
+async function seedClaim(value: Prisma.InputJsonValue, updatedAt: Date): Promise<void> {
+  // Prisma writes DateTime params as UTC wall time; production raw SQL was
+  // hardened the same way (to_timestamp(...) AT TIME ZONE 'UTC').
+  await db.appSetting.upsert({
+    where: { userId_key: { userId: "", key: TODAY_KEY } },
+    create: { userId: "", key: TODAY_KEY, value, updatedAt },
+    update: { value, updatedAt },
+  });
 }
 
 function countingQueue(counter: { n: number }) {
@@ -67,7 +82,7 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
     await clearDayRows();
     const counter = { n: 0 };
     const results = await Promise.all(
-      Array.from({ length: 5 }, () => maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps()))
+      Array.from({ length: 5 }, () => maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps(), NOW_OPTS))
     );
     expect(counter.n).toBe(1);
     expect(results.filter((r) => r.enqueued)).toHaveLength(1);
@@ -76,26 +91,20 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
 
   it("fresh claim by a dead worker goes stale and is stolen after the TTL", async () => {
     await clearDayRows();
-    const aged = new Date(Date.now() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
-    await db.$executeRaw`
-      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
-      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY},
-        ${JSON.stringify({ state: "claimed", attemptId: "dead-worker", updatedAt: aged.toISOString() })}::jsonb, ${aged})`;
+    const aged = new Date(TEST_NOW.getTime() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
+    await seedClaim({ state: "claimed", attemptId: "dead-worker", updatedAt: aged.toISOString() }, aged);
     const counter = { n: 0 };
-    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps(), NOW_OPTS);
     expect(res.enqueued).toBe(true);
     expect(counter.n).toBe(1);
   });
 
   it("fresh claim by another worker is respected (held, no enqueue)", async () => {
     await clearDayRows();
-    const now = new Date();
-    await db.$executeRaw`
-      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
-      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY},
-        ${JSON.stringify({ state: "claimed", attemptId: "other-worker", updatedAt: now.toISOString() })}::jsonb, ${now})`;
+    const now = new Date(TEST_NOW.getTime() - 30_000);
+    await seedClaim({ state: "claimed", attemptId: "other-worker", updatedAt: now.toISOString() }, now);
     const counter = { n: 0 };
-    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps(), NOW_OPTS);
     expect(res.enqueued).toBe(false);
     expect(res.reason).toBe("already-attempted");
     expect(counter.n).toBe(0);
@@ -103,14 +112,10 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
 
   it("an aged claim finalized to done (same attemptId) is never stolen (re-review M1)", async () => {
     await clearDayRows();
-    const aged = new Date(Date.now() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
-    const rowId = randomUUID().replace(/-/g, "");
-    await db.$executeRaw`
-      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
-      VALUES (${rowId}, '', ${TODAY_KEY},
-        ${JSON.stringify({ state: "done", attemptId: "finisher", updatedAt: aged.toISOString() })}::jsonb, ${aged})`;
+    const aged = new Date(TEST_NOW.getTime() - SNAPSHOT_CLAIM_TTL_MS - 60_000);
+    await seedClaim({ state: "done", attemptId: "finisher", updatedAt: aged.toISOString() }, aged);
     const counter = { n: 0 };
-    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps(), NOW_OPTS);
     expect(res.enqueued).toBe(false);
     expect(res.reason).toBe("already-attempted");
     expect(counter.n).toBe(0);
@@ -118,11 +123,9 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
 
   it("legacy boolean flag row counts as done (pre-claim format)", async () => {
     await clearDayRows();
-    await db.$executeRaw`
-      INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
-      VALUES (${randomUUID().replace(/-/g, "")}, '', ${TODAY_KEY}, 'true'::jsonb, now())`;
+    await seedClaim(true, new Date(TEST_NOW.getTime() - SNAPSHOT_CLAIM_TTL_MS - 60_000));
     const counter = { n: 0 };
-    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps());
+    const res = await maybeEnsureDailyCatalogSnapshot(countingQueue(counter) as never, stubbedDeps(), NOW_OPTS);
     expect(res.enqueued).toBe(false);
     expect(res.reason).toBe("already-attempted");
     expect(counter.n).toBe(0);
@@ -142,7 +145,7 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
         `import { defaultDeps, maybeEnsureDailyCatalogSnapshot } from ${JSON.stringify(triggerAbs)};`,
         `const deps = { ...defaultDeps(), snapshotsToday: async () => 0, firstCredentialUserId: async () => "user-stub" };`,
         `const queue = { add: async () => { appendFileSync(process.env.SMOKE_EVENTS, "x\\n"); return { id: "j" }; } };`,
-        `const res = await maybeEnsureDailyCatalogSnapshot(queue, deps);`,
+        `const res = await maybeEnsureDailyCatalogSnapshot(queue, deps, { now: new Date(process.env.TEST_NOW_ISO) });`,
         `process.stdout.write("\\n" + JSON.stringify(res) + "\\n");`,
         ``,
       ].join("\n")
@@ -154,7 +157,7 @@ suite("snapshot trigger atomic claim (real PostgreSQL)", () => {
           runChild(process.execPath, ["--import", "tsx", runner], {
             cwd: process.cwd(),
             timeout: 60_000,
-            env: { ...process.env, SMOKE_EVENTS: eventsFile },
+            env: { ...process.env, SMOKE_EVENTS: eventsFile, TEST_NOW_ISO: TEST_NOW.toISOString() },
           }).then((r) => {
             // Child stdout interleaves pino log lines with our result JSON
             // (log lines can glue directly onto the JSON without a newline).

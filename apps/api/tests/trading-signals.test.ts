@@ -259,6 +259,139 @@ suite("2.18.3 Trading Signals & Backtesting", () => {
     expect(past.metrics).toEqual(pastExpected.metrics);
   });
 
+  it("2.18.6: excludes same-day sale aggregates and includes exactly day -30 in backtests", async () => {
+    const latest = await db.tornItemPriceSnapshot.findFirst({
+      where: { itemId: ITEM_A },
+      orderBy: { observedAt: "desc" },
+      select: { observedAt: true },
+    });
+    expect(latest).not.toBeNull();
+    // Include the newest snapshot instant without truncating milliseconds.
+    const asOfSec = Math.ceil(latest!.observedAt.getTime() / 1000);
+    const decisionDay = utcDay(new Date(asOfSec * 1000));
+    const params = {
+      strategy: "mean_reversion_sale_confirmed" as const,
+      window: "30d" as const,
+      asOfSec,
+      capital: 10_000,
+      sizingPct: 25,
+      feeBps: 500,
+      maxHoldingDays: 14,
+      entryDipPct: 15,
+      exitGainPct: 10,
+      breakoutPct: 10,
+      stopLossPct: 10,
+      takeProfitPct: 20,
+      minSaleDays: 1,
+      itemIds: [ITEM_A],
+    };
+    const observation = (observedDay: Date) => ({
+      itemId: ITEM_A,
+      observedDay,
+      observedAt: new Date(),
+      salePrice: 900n,
+      circulation: 5000n,
+      source: "market_itemhistory_daily_average",
+      quality: "observed",
+    });
+    // Same-day daily aggregate may include sales after the intraday decision:
+    // it must not open any sale-confirmed entry.
+    await db.tornItemSaleObservation.create({ data: observation(decisionDay) });
+    expect((await createBacktest(userA, params)).metrics.trades).toBe(0);
+
+    // A strictly prior day is visible.
+    await db.tornItemSaleObservation.deleteMany({ where: { itemId: ITEM_A } });
+    await db.tornItemSaleObservation.create({
+      data: observation(new Date(decisionDay.getTime() - DAY_MS)),
+    });
+    expect((await createBacktest(userA, params)).metrics.trades).toBeGreaterThan(0);
+
+    // Exactly decisionDay - 30 is inside the 30-day strictly-prior window and
+    // must not be dropped by a timestamp-based query lower bound.
+    await db.tornItemSaleObservation.deleteMany({ where: { itemId: ITEM_A } });
+    await db.tornItemSaleObservation.create({
+      data: observation(new Date(decisionDay.getTime() - 30 * DAY_MS)),
+    });
+    expect((await createBacktest(userA, params)).metrics.trades).toBeGreaterThan(0);
+  });
+
+  it("2.18.6: bounds circulation evidence to newest 10,000 rows with truncation metadata and no low-id bias", async () => {
+    const TRUNC_HIGH = BASE + 999; // 991999, highest reserved id in this suite
+    const FILL_BASE = BASE + 200;
+    const FILL_COUNT = 400;
+    try {
+      await seedSeries(TRUNC_HIGH, "ZTSQ-High", 800n);
+      const now = Date.now();
+      let batch: Array<{
+        itemId: number; observedDay: Date; observedAt: Date; salePrice: bigint; circulation: bigint; source: string; quality: string;
+      }> = [];
+      for (let k = 0; k < FILL_COUNT; k += 1) {
+        const itemId = FILL_BASE + k;
+        for (let d = 0; d < 30; d += 1) {
+          batch.push({
+            itemId,
+            observedDay: utcDay(new Date(now - d * DAY_MS)),
+            observedAt: new Date(now),
+            salePrice: 900n,
+            circulation: 1000n,
+            source: "market_itemhistory_daily_average",
+            quality: "observed",
+          });
+        }
+        if (batch.length >= 600) {
+          await db.tornItemSaleObservation.createMany({ data: batch });
+          batch = [];
+        }
+      }
+      if (batch.length > 0) await db.tornItemSaleObservation.createMany({ data: batch });
+      // High-id item has the newest two observation days: a low-itemId-biased
+      // ascending read over the 12,000 filler rows would exclude it entirely.
+      await db.tornItemSaleObservation.createMany({
+        data: [
+          {
+            itemId: TRUNC_HIGH,
+            observedDay: utcDay(new Date(now - DAY_MS)),
+            observedAt: new Date(now),
+            salePrice: 900n,
+            circulation: 1000n,
+            source: "market_itemhistory_daily_average",
+            quality: "observed",
+          },
+          {
+            itemId: TRUNC_HIGH,
+            observedDay: utcDay(new Date(now)),
+            observedAt: new Date(now),
+            salePrice: 900n,
+            circulation: 5000n,
+            source: "market_itemhistory_daily_average",
+            quality: "observed",
+          },
+        ],
+      });
+      clearDealFinderCaches();
+      const res = await getTradingSignals(userA);
+      expect(res.truncation).toEqual({
+        circulation: {
+          limit: 10_000,
+          returned: 10_000,
+          truncated: true,
+          order: "observedDay desc, itemId asc, id asc",
+        },
+      });
+      expect(res.disclosures.join(" ")).toContain("Circulation observations were truncated to the newest 10000 rows");
+      expect(res.disclosures.join(" ")).toContain("earlier circulation observations in the 30d window are excluded");
+      const circ = res.signals.find((s) => s.itemId === TRUNC_HIGH && s.kind === "circulation_change");
+      expect(circ).toBeDefined();
+      expect(circ?.referenceValue).toBe(1000);
+      expect(circ?.observedValue).toBe(5000);
+    } finally {
+      await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: FILL_BASE, lt: FILL_BASE + FILL_COUNT } } }).catch(() => undefined);
+      await db.tornItemSaleObservation.deleteMany({ where: { itemId: TRUNC_HIGH } }).catch(() => undefined);
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: TRUNC_HIGH } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: TRUNC_HIGH } }).catch(() => undefined);
+    }
+  }, 120_000);
+
   it("rejects future asOfSec, unknown items and invalid HTTP payloads", async () => {
     await expect(
       createBacktest(userA, {

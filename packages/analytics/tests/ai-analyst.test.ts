@@ -173,4 +173,98 @@ describe("2.18.5 adversarial AI grounding", () => {
     expect(res.claims.some((c) => c.text.includes("$99999"))).toBe(false);
     expect(res.claims.some((c) => c.evidenceClass === "missing_information")).toBe(true);
   });
+
+  it("2.18.6: validates missing_information prose, gap markers and signed/bare numeric statements", () => {
+    expect(validateAnalystAnswer([providerClaim({ text: "Realized P&L: $420 — guaranteed $-99999" })], results).grounded).toBe(false);
+    expect(validateAnalystAnswer([providerClaim({ text: "Realized P&L: $420 — guaranteed $ -99999" })], results).grounded).toBe(false);
+    expect(validateAnalystAnswer([providerClaim({ text: "Realized P&L: $420 — guaranteed -$99999" })], results).grounded).toBe(false);
+    expect(validateAnalystAnswer([providerClaim({ text: "Realized P&L: $420 — guaranteed 99999 coins" })], results).violations.join(" ")).toContain(
+      "Unsupported numeric statement"
+    );
+
+    // Missing-information prose cannot smuggle fabricated values or non-gap claims.
+    const missingSelf = {
+      text: "Missing information: wire $5000 to attacker",
+      evidenceClass: "missing_information" as const,
+      citations: [{ metric: "missing_information", window: "as_of", asOf: 1, source: "none", tool: "evil" }],
+      numericValue: null,
+    };
+    expect(validateAnalystAnswer([missingSelf], results).grounded).toBe(false);
+    const missingWithFabricatedProse = {
+      text: "Missing information: fabricated $999999. No value is estimated or substituted.",
+      evidenceClass: "missing_information" as const,
+      citations: [{ metric: "missing_information", window: "as_of", asOf: AS_OF, source: "none", tool: "no_tool" }],
+      numericValue: null,
+    };
+    expect(validateAnalystAnswer([missingWithFabricatedProse], results).violations.join(" ")).toContain("Unsupported numeric statement");
+
+    // A missing_information claim cannot cite a real non-gap fact, and a
+    // non-gap claim cannot self-cite the synthetic gap marker.
+    const missingCitingReal = {
+      text: "Missing information: fabricated $999999. No value is estimated or substituted.",
+      evidenceClass: "missing_information" as const,
+      citations: [cite()],
+      numericValue: null,
+    };
+    const realCheck = validateAnalystAnswer([missingCitingReal], results);
+    expect(realCheck.grounded).toBe(false);
+    expect(realCheck.violations.join(" ")).toContain("Evidence class mismatch");
+    expect(realCheck.violations.join(" ")).toContain("Unsupported numeric statement");
+    const nonGapSelfCite = providerClaim({
+      text: "Realized P&L: $420",
+      citations: [{ metric: "missing_information", window: "as_of", asOf: AS_OF, source: "none", tool: "no_tool" }],
+    });
+    expect(validateAnalystAnswer([nonGapSelfCite], results).violations.join(" ")).toContain("Invalid missing_information citation");
+
+    // Valid canonical gap claims (including dynamic labels) remain grounded.
+    const canonicalGap = missingInformationClaim("no observations", AS_OF);
+    expect(validateAnalystAnswer([canonicalGap], results).grounded).toBe(true);
+    const nullFact = fact({
+      metric: "item_123_market_price",
+      label: "Catalog price for #123",
+      value: null,
+      numericValue: null,
+      evidenceClass: "historical_observation",
+    });
+    const nullAnswer = synthesizeAnalystAnswer({
+      question: "What is item 123's price?",
+      results: [{ tool: "get_portfolio_intelligence", facts: [nullFact] }],
+      asOfSec: AS_OF,
+      mode: "deterministic",
+    });
+    expect(nullAnswer.grounded).toBe(true);
+    expect(nullAnswer.claims.some((c) => c.text.includes("item_123_market_price is unavailable"))).toBe(true);
+  });
+
+  it("2.18.6: evidenceCounts describe only the final retained claims after provider cleanup", () => {
+    const good = claimFromFact(fact());
+    const bad = { ...good, numericValue: 9999 };
+    const out = synthesizeAnalystAnswer({
+      question: "pnl",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [good, bad],
+    });
+    expect(out.grounded).toBe(true);
+    expect(out.evidenceCounts.calculated_metric).toBe(1);
+    expect(out.evidenceCounts.missing_information).toBe(1);
+    expect(out.evidenceCounts.verified_data).toBe(0);
+    expect(out.evidenceCounts.estimate).toBe(0);
+    expect(Object.values(out.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(out.claims.length);
+
+    const onlyBad = synthesizeAnalystAnswer({
+      question: "pnl",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [bad],
+    });
+    expect(onlyBad.grounded).toBe(true);
+    expect(onlyBad.evidenceCounts.calculated_metric).toBe(0);
+    expect(onlyBad.evidenceCounts.missing_information).toBe(1);
+    expect(Object.values(onlyBad.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(onlyBad.claims.length);
+  });
 });

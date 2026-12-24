@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import {
@@ -661,26 +661,33 @@ suite("deal finder service", () => {
     const OUTSIDE = 989_107;
     for (const id of [INSIDE, OUTSIDE]) { await clearItem(id); await upsertCatalog(id, `P1 Boundary ${id}`, 1000n); }
     const sixRecent: readonly (readonly [number, bigint])[] = [[1, 1000n], [2, 1000n], [3, 1000n], [4, 1000n], [5, 1000n], [6, 1000n]];
-    const inside = await bucketDelta(
-      async () => {
-        await seedSnapshots(INSIDE, sixRecent);
-        // 5s inside the trailing-30d boundary (service computes its own nowSec
-        // moments later; the 5s margin keeps the assertion deterministic).
-        await seedSnapshotsAt(INSIDE, [new Date(Date.now() - 30 * DAY_MS + 5_000)]);
-      },
-      { cleanup: () => clearItem(INSIDE), expectD7: 1 },
-    );
-    expect(inside.d7).toBe(1);
-    const outside = await bucketDelta(
-      async () => {
-        await seedSnapshots(OUTSIDE, sixRecent);
-        await seedSnapshotsAt(OUTSIDE, [new Date(Date.now() - 30 * DAY_MS - 5_000)]);
-      },
-      { cleanup: () => clearItem(OUTSIDE), expectD7: 0 },
-    );
-    expect(outside.d7).toBe(0);
-    await cleanupItem(INSIDE);
-    await cleanupItem(OUTSIDE);
+    // 2.18.6: freeze Date.now at a whole second so seeding and both reads use
+    // the same nowMs. Previously the 5s margin still flaked under load when
+    // service time moved; the ±1s boundary is now exactly deterministic.
+    const frozenNow = Math.floor(Date.now() / 1_000) * 1_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(frozenNow);
+    try {
+      const inside = await bucketDelta(
+        async () => {
+          await seedSnapshots(INSIDE, sixRecent);
+          await seedSnapshotsAt(INSIDE, [new Date(frozenNow - 30 * DAY_MS + 1_000)]);
+        },
+        { cleanup: () => clearItem(INSIDE), expectD7: 1 },
+      );
+      expect(inside.d7).toBe(1);
+      const outside = await bucketDelta(
+        async () => {
+          await seedSnapshots(OUTSIDE, sixRecent);
+          await seedSnapshotsAt(OUTSIDE, [new Date(frozenNow - 30 * DAY_MS - 1_000)]);
+        },
+        { cleanup: () => clearItem(OUTSIDE), expectD7: 0 },
+      );
+      expect(outside.d7).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+      await cleanupItem(INSIDE);
+      await cleanupItem(OUTSIDE);
+    }
   });
 
   it("P1-1 buckets: UTC midnight straddle counts two distinct UTC days", async () => {

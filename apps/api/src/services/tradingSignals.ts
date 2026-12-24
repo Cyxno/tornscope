@@ -27,11 +27,15 @@ const DAY = 86_400;
 const WINDOW_DAYS: Record<BacktestWindow, number> = { "30d": 30, "90d": 90, "180d": 180 };
 const MAX_OBSERVATIONS = 1000;
 const MAX_SALE_OBSERVATIONS = 20_000;
+const MAX_CIRCULATION_ROWS = 10_000;
+const CIRCULATION_ORDER = "observedDay desc, itemId asc, id asc";
 const MAX_COMPARE = 5;
 const LIST_CAP = 50;
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 const safeNum = (b: bigint | null | undefined): number | null =>
   b == null || b > MAX_SAFE_BIG || b < -MAX_SAFE_BIG ? null : Number(b);
+/** UTC midnight (ms) of the calendar day containing `epochSec`. */
+const utcDayStartMs = (epochSec: number): number => Math.floor(epochSec / DAY) * DAY * 1000;
 
 function canonical(value: unknown): string {
   if (value == null || typeof value !== "object") return JSON.stringify(value);
@@ -78,14 +82,27 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
     }),
     db.tornItemSaleObservation.findMany({
       where: { circulation: { not: null }, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor30, lte: dayCeiling } },
-      orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
-      select: { itemId: true, observedDay: true, circulation: true },
-      take: 10_000,
+      // 2.18.6: newest-first relevance ordering + LIMIT+1 exact truncation
+      // detection. Ascending itemId/observedDay silently favored low item IDs
+      // and returned older rows without disclosing the 10,000-row cap.
+      orderBy: [{ observedDay: "desc" }, { itemId: "asc" }, { id: "asc" }],
+      select: { id: true, itemId: true, observedDay: true, circulation: true },
+      take: MAX_CIRCULATION_ROWS + 1,
     }),
   ]);
+  const circulationTruncated = circRows.length > MAX_CIRCULATION_ROWS;
+  const retainedCircRows = circRows.slice(0, MAX_CIRCULATION_ROWS);
+  // Replay retained rows chronologically/deterministically per item after
+  // newest-first selection (same-day sources tie-break by row id).
+  retainedCircRows.sort(
+    (a, b) =>
+      a.itemId - b.itemId ||
+      a.observedDay.getTime() - b.observedDay.getTime() ||
+      a.id.localeCompare(b.id)
+  );
   const noSaleDays7dByItem = new Map(noSaleRows.map((r) => [r.itemId, r._count._all]));
   const circByItem = new Map<number, { first: number; last: number; count: number; days: Set<number> }>();
-  for (const r of circRows) {
+  for (const r of retainedCircRows) {
     const v = safeNum(r.circulation);
     if (v == null) continue;
     const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0, days: new Set<number>() };
@@ -126,6 +143,14 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
     noSaleDays7dByItem,
     circulationChangeByItem: circByItem,
     economicsByItem,
+    truncation: {
+      circulation: {
+        limit: MAX_CIRCULATION_ROWS,
+        returned: retainedCircRows.length,
+        truncated: circulationTruncated,
+        order: CIRCULATION_ORDER,
+      },
+    },
     nowSec,
     generatedAt: nowMs,
   });
@@ -202,14 +227,20 @@ export async function createBacktest(userId: string, input: BacktestCreateInput)
   }
   // 2.18.5 point-in-time sale evidence: load bounded daily observations by
   // observedDay (NOT observedAt), covering each decision day's trailing 30d
-  // window up to asOfSec. The simulator then applies observedDay <= decisionDay
-  // separately at every decision timestamp — no future knowledge leaks into
-  // historical decisions. Null salePrice stays an explicit no-sale day.
+  // window. 2.18.6: daily aggregates are whole-day values, so a decision at
+  // intraday timestamp t may only see strictly prior UTC days (observedDay <
+  // decisionDay). The query therefore starts at day(fromSec) - 30d and stops
+  // strictly before day(asOfSec); the simulator re-applies the per-decision
+  // day boundary separately at every timestamp — no same-day or future
+  // knowledge leaks into historical decisions. Null salePrice stays an
+  // explicit no-sale day.
+  const saleWindowStartMs = utcDayStartMs(fromSec) - 30 * DAY * 1000;
+  const saleWindowEndMs = utcDayStartMs(asOfSec); // exclusive
   const saleRows = await db.tornItemSaleObservation.findMany({
     where: {
       itemId: { in: candidateIds },
       source: MARKET_SALE_SOURCE,
-      observedDay: { gte: new Date((fromSec - 30 * DAY) * 1000), lte: new Date(asOfSec * 1000) },
+      observedDay: { gte: new Date(saleWindowStartMs), lt: new Date(saleWindowEndMs) },
     },
     orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
     take: MAX_SALE_OBSERVATIONS + 1,

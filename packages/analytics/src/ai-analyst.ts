@@ -80,16 +80,40 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
   };
 }
 
-const MONEY_OR_PERCENT = /(?:[$]\s?[\d,]+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?\s*%)/g;
+const NUMERIC_STATEMENT = /[$%]|(?<![\p{L}\p{N}_])[-+]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?![\p{L}\p{N}_])/u;
+
+function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
+  let out = prose;
+  const tokens = [
+    formatFactValue(fact),
+    fact.label,
+    fact.source,
+    fact.window,
+    fact.tool,
+    fact.metric,
+  ].filter((token) => token.length > 0).sort((a, b) => b.length - a.length);
+  for (const token of tokens) out = out.replaceAll(token, " ");
+  return out;
+}
+
+function hasUnsupportedNumericStatement(prose: string): boolean {
+  // 2.18.6: catches negative/signed currency (`$-99999`, `$ -99999`),
+  // percentages and bare numeric statements ("99999 coins"), not only
+  // unsigned `$N` / `N%` tokens.
+  return NUMERIC_STATEMENT.test(prose);
+}
 
 /**
- * 2.18.5: full grounding contract. Every material claim must:
+ * 2.18.6: full grounding contract. Every material claim must:
  *  - cite a real tool fact with matching tool, metric, window, asOf and source;
  *  - carry the exact evidenceClass of its cited fact (no estimate promotion);
  *  - have no conflicting citations;
- *  - have a numericValue that exactly matches a cited fact; and
- *  - contain NO currency or percentage statement in its prose that does not
- *    exactly correspond to a cited fact's formatted value.
+ *  - have a numericValue that exactly matches a cited fact;
+ *  - contain NO currency, percentage or bare numeric statement in its prose
+ *    that is not part of a cited fact's own label/value/citation metadata
+ *    (validated for missing_information claims too); and
+ *  - use the synthetic `missing_information` citation only on a canonical
+ *    missing_information gap claim with a null numeric value.
  * A valid citation can never legitimize unrelated fabricated narrative.
  */
 export function validateAnalystAnswer(
@@ -112,9 +136,25 @@ export function validateAnalystAnswer(
       continue;
     }
     const matchedFacts: AnalystFact[] = [];
+    let syntheticGapCitation = false;
     for (const cite of c.citations) {
-      // An explicit gap marker is not backed by a tool fact by design.
-      if (c.evidenceClass === "missing_information" && cite.metric === "missing_information" && c.numericValue == null) continue;
+      // An explicit gap marker is not backed by a tool fact by design, but it
+      // is only valid on a canonical missing_information claim with null
+      // numericValue. It can never self-cite a numeric or non-gap claim.
+      if (cite.metric === "missing_information") {
+        if (
+          c.evidenceClass !== "missing_information" ||
+          c.numericValue != null ||
+          cite.window !== "as_of" ||
+          cite.source !== "none" ||
+          cite.tool.length === 0
+        ) {
+          violations.push(`Invalid missing_information citation: ${cite.tool}::${cite.metric}`);
+        } else {
+          syntheticGapCitation = true;
+        }
+        continue;
+      }
       const matches = (factIndex.get(`${cite.tool}::${cite.metric}`) ?? []).filter(
         (f) => f.asOf === cite.asOf && f.window === cite.window && f.source === cite.source
       );
@@ -123,6 +163,9 @@ export function validateAnalystAnswer(
       } else {
         matchedFacts.push(...matches);
       }
+    }
+    if (syntheticGapCitation && (c.citations.length > 1 || matchedFacts.length > 0)) {
+      violations.push("Invalid missing_information citation: must not be combined with other citations");
     }
     if (c.numericValue != null) {
       const grounded = matchedFacts.some((f) => {
@@ -133,6 +176,29 @@ export function validateAnalystAnswer(
     }
     if (c.evidenceClass === "missing_information") {
       if (c.numericValue != null) violations.push("missing_information claim carries a numeric value");
+      if (matchedFacts.length > 0) {
+        // A gap claim may only cite facts that themselves carry the gap class.
+        if (!matchedFacts.every((f) => f.evidenceClass === "missing_information")) {
+          violations.push(`Evidence class mismatch: ${c.evidenceClass}`);
+        }
+        const values = new Set(matchedFacts.map((f) => `${f.value}|${f.evidenceClass}|${f.source}`));
+        if (values.size > 1) violations.push("Conflicting citations");
+      }
+      // Prose is validated for missing_information claims too (both cited
+      // missing facts and the synthetic gap marker).
+      let prose = c.text;
+      if (matchedFacts.length > 0) {
+        for (const f of matchedFacts) prose = stripAllowedFactTokens(prose, f);
+      } else if (syntheticGapCitation) {
+        const prefix = "Missing information: ";
+        const suffix = ". No value is estimated or substituted.";
+        if (!prose.startsWith(prefix) || !prose.endsWith(suffix) || prose.length <= prefix.length + suffix.length) {
+          violations.push("Malformed missing_information claim text");
+        } else {
+          prose = prose.slice(prefix.length, prose.length - suffix.length);
+        }
+      }
+      if (hasUnsupportedNumericStatement(prose)) violations.push("Unsupported numeric statement in claim text");
     } else if (matchedFacts.length > 0) {
       // No evidence-class promotion: a claim may never be stronger than its fact.
       if (!matchedFacts.every((f) => f.evidenceClass === c.evidenceClass)) {
@@ -141,12 +207,11 @@ export function validateAnalystAnswer(
       // Multiple citations must agree on the underlying fact.
       const values = new Set(matchedFacts.map((f) => `${f.value}|${f.evidenceClass}|${f.source}`));
       if (values.size > 1) violations.push("Conflicting citations");
-      // Strip the exact formatted value of each cited fact; any remaining
-      // currency or percentage statement in the prose is unsupported.
+      // Strip each cited fact's own label/value/citation metadata; any
+      // remaining currency, percentage or bare numeric statement is unsupported.
       let prose = c.text;
-      for (const f of matchedFacts) prose = prose.replaceAll(formatFactValue(f), "");
-      if (MONEY_OR_PERCENT.test(prose)) violations.push("Unsupported numeric statement in claim text");
-      MONEY_OR_PERCENT.lastIndex = 0;
+      for (const f of matchedFacts) prose = stripAllowedFactTokens(prose, f);
+      if (hasUnsupportedNumericStatement(prose)) violations.push("Unsupported numeric statement in claim text");
     }
   }
   return { grounded: violations.length === 0, violations };
@@ -167,12 +232,10 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
   const { question, results, asOfSec, mode, providerModel = null } = input;
   const facts = results.flatMap((r) => r.facts);
   const claims: AnalystClaim[] = [];
-  const evidenceCounts = Object.fromEntries(ANALYST_EVIDENCE_CLASSES.map((c) => [c, 0])) as Record<AnalystEvidenceClass, number>;
 
   const push = (claim: AnalystClaim) => {
     if (claims.length >= MAX_CLAIMS) return;
     claims.push(claim);
-    evidenceCounts[claim.evidenceClass] += 1;
   };
 
   if (input.providerClaims && input.providerClaims.length > 0) {
@@ -198,7 +261,7 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
     for (const f of sorted) {
       if (claims.length >= MAX_CLAIMS) break;
       if (f.value == null && f.evidenceClass !== "missing_information") {
-        push(missingInformationClaim(`${f.label} is unavailable`, f.asOf, f.tool));
+        push(missingInformationClaim(`${f.metric} is unavailable`, f.asOf, f.tool));
         continue;
       }
       push(claimFromFact(f));
@@ -220,6 +283,13 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
     for (const c of clean) push(c);
     push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
   }
+
+  // 2.18.6: counts always describe the FINAL retained claims. Incrementing
+  // during push counted dropped provider claims and double-counted survivors
+  // after the cleanup re-push, so audit evidence classes disagreed with output.
+  const evidenceCounts = Object.fromEntries(
+    ANALYST_EVIDENCE_CLASSES.map((c) => [c, claims.filter((claim) => claim.evidenceClass === c).length])
+  ) as Record<AnalystEvidenceClass, number>;
 
   return {
     question,

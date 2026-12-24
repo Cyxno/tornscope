@@ -40,6 +40,12 @@
     <Notice tone="info">
       Evidence-graded signals only — never recommendations or executable listings. Observed prices are Torn catalog
       `market_price` points, never sales. As-of <strong>{new Date(data.asOfSec * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</strong>.
+      {#if data.truncation?.circulation.truncated}
+        <span class="mt-1 block text-warning">
+          Circulation evidence truncated: retained the newest {data.truncation.circulation.returned} of {data.truncation.circulation.limit} rows
+          (oldest-first tie order: {data.truncation.circulation.order}); earlier 30d observations are excluded and circulation-change signals may be incomplete.
+        </span>
+      {/if}
     </Notice>
   </div>
 

@@ -134,7 +134,7 @@ describe("runBacktest (2.18.3)", () => {
 describe("2.18.5 point-in-time sale-day evidence (no look-ahead)", () => {
   const dayKey = (epochSec: number) => new Date(epochSec * 1000).toISOString().slice(0, 10);
 
-  it("counts only observedDay <= decisionDay and distinguishes missing from explicit no-sale days", () => {
+  it("counts only observedDay strictly before decisionDay and distinguishes missing from explicit no-sale days", () => {
     const decision = ago(10);
     const priced: BacktestSaleObservation[] = [
       { day: dayKey(ago(40)), salePrice: 900 },
@@ -147,6 +147,48 @@ describe("2.18.5 point-in-time sale-day evidence (no look-ahead)", () => {
     expect(observedSaleDaysAsOf(undefined, decision)).toBeNull();
     expect(observedSaleDaysAsOf([{ day: dayKey(ago(9)), salePrice: null }], decision)).toBeNull();
     expect(observedSaleDaysAsOf([{ day: dayKey(ago(12)), salePrice: null }], decision)).toBe(0);
+  });
+
+  it("2.18.6: excludes same-day aggregates and counts exactly 30 prior calendar days", () => {
+    const decision = Date.UTC(2026, 5, 30, 12, 0, 0) / 1000; // 2026-06-30T12:00Z
+    const key = (sec: number) => dayKey(sec);
+    // Today's daily sale aggregate is a whole-day value and may include sales
+    // later than the intraday decision timestamp: never visible today.
+    expect(observedSaleDaysAsOf([{ day: "2026-06-30", salePrice: 900 }], decision)).toBeNull();
+    expect(
+      observedSaleDaysAsOf(
+        [
+          { day: "2026-06-30", salePrice: 900 }, // same day: excluded
+          { day: "2026-06-29", salePrice: 900 },
+          { day: "2026-05-31", salePrice: 900 }, // decisionDay - 30: included
+        ],
+        decision
+      )
+    ).toBe(2);
+    // 31 consecutive calendar days from decision backwards (decision day plus
+    // 30 prior days) must count exactly 30 prior days, never 31.
+    const all: BacktestSaleObservation[] = Array.from({ length: 31 }, (_, i) => ({
+      day: key(decision - i * DAY),
+      salePrice: 900,
+    }));
+    expect(observedSaleDaysAsOf(all, decision)).toBe(30);
+    expect(observedSaleDaysAsOf([{ day: "2026-05-30", salePrice: 900 }], decision)).toBeNull();
+  });
+
+  it("2.18.6: same-day sale observations cannot open a sale-confirmed intraday entry; prior-day observations can", () => {
+    const input = baseInput({ strategy: "mean_reversion_sale_confirmed", minSaleDays: 1, window: "30d" });
+    const sameDay = [{ day: dayKey(ago(1)), salePrice: 900 }];
+    const withSameDay = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([[ITEM, sameDay], [OTHER, sameDay]]),
+    });
+    expect(withSameDay.trades).toBe(0);
+    const priorDay = [{ day: dayKey(ago(2)), salePrice: 900 }];
+    const withPriorDay = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([[ITEM, priorDay], [OTHER, priorDay]]),
+    });
+    expect(withPriorDay.trades).toBeGreaterThan(0);
   });
 
   it("future sale observations never change historical trades; in-window observations do", () => {

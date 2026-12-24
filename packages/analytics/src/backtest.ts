@@ -98,10 +98,15 @@ function history7(points: readonly BacktestObservationPoint[], t: number): numbe
 }
 
 /**
- * Distinct priced sale days in the trailing 30 UTC calendar days ending at
- * decision day. Strictly excludes observations dated after `decisionDay`
- * (no look-ahead). Returns null when there are NO observations in the window
- * (missing evidence), distinct from 0 explicit no-sale days.
+ * Distinct priced sale days in the trailing 30 UTC calendar days strictly
+ * before `decisionDay` (2.18.6). Daily sale observations are whole-UTC-day
+ * aggregates, so the decision day itself is excluded: at an intraday decision
+ * timestamp a same-day aggregate could include sales that occur later in the
+ * day. The window is exactly `decisionDay - 30` through `decisionDay - 1`
+ * inclusive (30 calendar days), and observations dated on or after
+ * `decisionDay` are never visible (no look-ahead). Returns null when there
+ * are NO observations in the window (missing evidence), distinct from 0
+ * explicit no-sale days.
  */
 export function observedSaleDaysAsOf(
   observations: readonly BacktestSaleObservation[] | undefined,
@@ -113,7 +118,7 @@ export function observedSaleDaysAsOf(
   const pricedDays = new Set<string>();
   let observedDays = 0;
   for (const obs of observations) {
-    if (obs.day < fromDay || obs.day > decisionDay) continue;
+    if (obs.day < fromDay || obs.day >= decisionDay) continue;
     observedDays += 1;
     if (obs.salePrice != null) pricedDays.add(obs.day);
   }
@@ -305,7 +310,7 @@ export function runBacktest(input: BacktestInput): BacktestMetrics {
     `Flat ${input.feeBps} bps fee on both sides; max holding ${input.maxHoldingDays}d; position sizing ${input.sizingPct}% of equity.`,
     ...(input.strategy === "mean_reversion_sale_confirmed"
       ? [
-          `Real sale-day evidence (${input.minSaleDays}+ priced sale days in trailing 30d) is evaluated point-in-time per decision day from observedDay <= decisionDay; future-dated sale observations never influence an earlier decision.`,
+          `Real sale-day evidence (${input.minSaleDays}+ priced sale days in trailing 30d) is evaluated point-in-time per decision day from strictly prior UTC days (observedDay < decisionDay); same-day daily aggregates and future-dated sale observations never influence an earlier intraday decision.`,
           "Equity curve and drawdown use a bounded 48h stale catalog-price fill (last observed price at or before each decision timestamp), an estimated mark-to-market value rather than an executable fill price.",
         ]
       : [

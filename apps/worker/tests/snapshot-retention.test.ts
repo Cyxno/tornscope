@@ -84,10 +84,9 @@ suite("snapshot retention cleanup (DB)", () => {
   it("cleans up old snapshot_ensure claim rows, keeps recent ones", async () => {
     const oldKey = "snapshot_ensure:2099-01-01";
     const freshKey = "snapshot_ensure:2099-06-01";
-    // The snapshot-trigger suite shares this DB and its clearDayRows()
-    // deletes ALL snapshot_ensure:* keys between its tests — re-seed per
-    // attempt so a concurrent clear cannot flake the verdict (the window
-    // seed→cleanup is ~10ms; a clear landing inside it retries).
+    // 2.18.6: snapshot-trigger-db now cleans only its own fixed 2088 claim
+    // key, so it cannot delete these 2099 fixtures; this small retry loop
+    // remains harmless insurance against any other shared-DB race.
     let cleaned = false;
     for (let attempt = 0; attempt < 25 && !cleaned; attempt += 1) {
       for (const key of [oldKey, freshKey]) {

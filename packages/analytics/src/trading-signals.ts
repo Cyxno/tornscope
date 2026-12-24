@@ -16,6 +16,7 @@ import type {
   SignalKind,
   TradingSignalView,
   TradingSignalsResponse,
+  TradingSignalsTruncation,
 } from "@tornscope/shared";
 import { marketMedian } from "./market-intelligence.js";
 
@@ -47,6 +48,8 @@ export interface TradingSignalsInput {
   circulationChangeByItem?: ReadonlyMap<number, { first: number; last: number; count: number }>;
   /** 2.18.0 estimated economics for gated items (explicitly inferred). */
   economicsByItem?: ReadonlyMap<number, SignalEconomics>;
+  /** 2.18.6 bounded circulation-read metadata (explicit truncation disclosure). */
+  truncation?: TradingSignalsTruncation;
   nowSec: number;
   generatedAt?: number;
 }
@@ -203,16 +206,21 @@ export function buildTradingSignals(input: TradingSignalsInput): TradingSignalsR
     a.itemId - b.itemId ||
     a.kind.localeCompare(b.kind)
   );
+  const circTruncation = input.truncation?.circulation;
   return {
     generatedAt: input.generatedAt ?? nowSec * 1000,
     asOfSec: nowSec,
     evidenceCounts,
     signals: signals.slice(0, SIGNAL_CAP),
+    ...(input.truncation ? { truncation: input.truncation } : {}),
     disclosures: [
       "Rule-based descriptive signals only — never recommendations, probabilities of profit or live executable listings.",
       "Prices are Torn-reported catalog market_price observations (never sales); null sale days and circulation come only from explicitly collected /market/{id}/itemhistory.",
       "Each signal is graded confirmed_observation, statistical_indicator or inferred_opportunity with exact numeric evidence and its source series.",
       "History is forward-only and fresh (<=48h) with >=7 distinct days in 30d; missing evidence produces no signal rather than a guessed one.",
+      ...(circTruncation?.truncated
+        ? [`Circulation observations were truncated to the newest ${circTruncation.limit} rows across all items (${circTruncation.order}); earlier circulation observations in the 30d window are excluded, so circulation-change signals may be incomplete.`]
+        : []),
     ],
   };
 }

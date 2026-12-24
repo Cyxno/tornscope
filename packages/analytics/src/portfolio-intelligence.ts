@@ -225,7 +225,8 @@ export function replayPortfolioAsOf(
 }
 
 /** Approximate holding days from journal history per item (weighted by current
- *  invested basis, or quantity when basis is unknown). Explicitly informative. */
+ *  invested basis, or quantity when basis is unknown). Explicitly informative;
+ *  absent when the acquisition is outside retained journal history. */
 function holdingDaysByItem(
   transactions: readonly PortfolioIntelligenceTx[],
   positions: readonly PortfolioIntelligencePosition[],
@@ -318,9 +319,22 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
   const roiPct = totalReturn != null && investedCost > 0 ? pctChange(totalReturn, investedCost) : null;
   const held = open;
   const holdingByItem = holdingDaysByItem(transactions, open, nowSec);
-  const holdingNumerator = held.reduce((s, p) => s + holdingByItem.get(p.itemId)! * (p.costBasisKnown && p.totalCostBasis != null ? p.totalCostBasis : Math.max(1, p.quantity)), 0);
-  const holdingDenominator = held.reduce((s, p) => s + (p.costBasisKnown && p.totalCostBasis != null ? p.totalCostBasis : Math.max(1, p.quantity)), 0);
-  const averageHoldingDays = held.length > 0 && holdingDenominator > 0 ? round1(holdingNumerator / holdingDenominator) : null;
+  // 2.18.6: a truncated/missing acquisition history leaves a position's
+  // holding period unknown. Never average only the known subset or let an
+  // undefined map lookup poison the metric to NaN/JSON null silently.
+  const holdingIncomplete = held.some((p) => !holdingByItem.has(p.itemId));
+  let holdingNumerator = 0;
+  let holdingDenominator = 0;
+  for (const p of held) {
+    const days = holdingByItem.get(p.itemId);
+    if (days == null) continue;
+    const weight = p.costBasisKnown && p.totalCostBasis != null ? p.totalCostBasis : Math.max(1, p.quantity);
+    holdingNumerator += days * weight;
+    holdingDenominator += weight;
+  }
+  const averageHoldingDays = !holdingIncomplete && held.length > 0 && holdingDenominator > 0
+    ? round1(holdingNumerator / holdingDenominator)
+    : null;
 
   const equityCurve: PortfolioPerformanceView["equityCurve"] = snapshots.map((s) => ({
     day: portfolioDayKey(s.t),
@@ -515,6 +529,11 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
       open.length === 0
         ? "No open positions; allocation shares and HHI are unavailable."
         : "Allocation shares and HHI are unavailable because holdings have mixed priced/unpriced valuations, unknown cost basis or zero total value; no incompatible valuation bases are combined."
+    );
+  }
+  if (holdingIncomplete) {
+    disclosures.push(
+      "Average holding period is unavailable because acquisition history for one or more open positions is missing or incomplete (for example, truncated journal history); no partial-history average is reported."
     );
   }
 

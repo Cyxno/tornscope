@@ -124,6 +124,34 @@ describe("portfolio intelligence output (2.18.2)", () => {
     expect(a.disclosures.join(" ")).toContain("no look-ahead");
   });
 
+  it("2.18.6: averageHoldingDays is null (never NaN) when an open position's acquisition is missing from history", () => {
+    const input = baseInput();
+    input.positions.push(
+      pos(2, {
+        totalCostBasis: 500,
+        costBasisKnown: true,
+        marketPrice: 300,
+        priceObservedAt: NOW - 3600,
+        marketValue: 600,
+        unrealizedPnl: 100,
+        unrealizedPct: 20,
+        realizedPnl: 0,
+        realizedPnlComplete: true,
+      })
+    );
+    // pos(2) has no acquisition transaction in the retained journal.
+    const res = buildPortfolioIntelligence(input);
+    expect(res.performance.averageHoldingDays).toBeNull();
+    expect(Number.isNaN(res.performance.averageHoldingDays as unknown as number)).toBe(false);
+    expect(JSON.stringify(res.performance.averageHoldingDays)).toBe("null");
+    expect(res.disclosures.join(" ")).toContain("Average holding period is unavailable");
+    expect(res.investmentAnalysis.bestPerformers.find((p) => p.itemId === 2)?.holdingDays).toBeNull();
+
+    const complete = buildPortfolioIntelligence(baseInput());
+    expect(complete.performance.averageHoldingDays).toBe(40);
+    expect(complete.disclosures.join(" ")).not.toContain("Average holding period is unavailable");
+  });
+
   it("reports concentration, HHI, cash, allocation, investment analysis and inferred opportunity cost", () => {
     const input = baseInput();
     input.opportunityContext = { medianRoiPct: 35, candidateCount: 4 };

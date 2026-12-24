@@ -165,6 +165,40 @@ describe("AI Analyst tool registry & provider guard", () => {
     expect(isPrivateIp("198.18.0.1")).toBe(true);
   });
 
+  it("2.18.6: validates canonical IPv6 ranges numerically (compressed/zero-padded forms included)", () => {
+    for (const bad of [
+      "2001::1", // compressed Teredo within 2001::/23
+      "2001:0db8::1", // zero-padded documentation
+      "2001:2::1", // benchmarking 2001:2::/48
+      "2001:10::1", // ORCHID 2001:10::/28
+      "2001:20::1", // ORCHIDv2 2001:20::/28
+      "2001:DB8:0:0:0:0:0:1",
+      "2002:c0a8:101::1",
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "64:ff9b::7f00:1", // NAT64 loopback
+      "64:ff9b::8.8.8.8",
+      "3fff::1", // RFC 9637 documentation
+      "::127.0.0.1", // IPv4-compatible loopback
+      "::",
+      "::1",
+      "fe80::1",
+      "fc00::1",
+      "ff02::1",
+    ]) {
+      expect(isPrivateIp(bad), `expected ${bad} to be blocked`).toBe(true);
+    }
+    for (const good of [
+      "2606:4700:4700::1111",
+      "2001:4860:4860::8888",
+      "2a00:1450:4001:81b::200e",
+      "::ffff:8.8.8.8", // public IPv4-mapped
+      "::ffff:0808:0808",
+    ]) {
+      expect(isPrivateIp(good), `expected ${good} to be public`).toBe(false);
+    }
+  });
+
   it("2.18.5: refuses DNS-resolved loopback in production even over https", async () => {
     const beforeNodeEnv = process.env.NODE_ENV;
     try {
@@ -261,6 +295,9 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
     expect(serialized).not.toContain(uniqueQuestion);
     expect(serialized).not.toContain("realized P&L and cash balance");
     expect(audits[0]!.status).toBe("ok");
+    const auditClasses = audits[0]!.evidenceClasses as Record<string, number>;
+    expect(auditClasses).toEqual(answer.evidenceCounts);
+    expect(Object.values(auditClasses).reduce((s, n) => s + n, 0)).toBe(answer.claims.length);
   });
 
   it("isolates tool data between profiles and states missing information", async () => {
@@ -272,6 +309,87 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
     expect(b.claims.some((c) => c.numericValue === 7777)).toBe(false);
     expect(b.claims.some((c) => c.numericValue === 0)).toBe(true);
     expect(b.grounded).toBe(true);
+  });
+
+  it("2.18.6: provider-mode audit evidenceClasses exactly match final returned evidenceCounts", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await createTransaction(userB, { type: "deposit", amount: 2468, occurredAt: now - 2 * 86_400 });
+    let providerHits = 0;
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        providerHits += 1;
+        try {
+          const payload = JSON.parse(raw) as { messages?: Array<{ role: string; content: string }> };
+          const userText = payload.messages?.find((m) => m.role === "user")?.content ?? "";
+          const marker = "Read-only facts (JSON): ";
+          const idx = userText.indexOf(marker);
+          if (idx < 0) throw new Error("missing facts payload");
+          const facts = JSON.parse(userText.slice(idx + marker.length)) as Array<{
+            metric: string; tool: string; window: string; asOf: number; value: unknown; numericValue?: number | null; evidenceClass: string;
+          }>;
+          const fact = facts.find((f) => f.numericValue != null || typeof f.value === "number");
+          if (!fact) throw new Error("no numeric fact");
+          const numericValue = fact.numericValue ?? (typeof fact.value === "number" ? fact.value : null);
+          const valid = {
+            text: "provider prose is ignored",
+            evidenceClass: fact.evidenceClass,
+            metric: fact.metric,
+            tool: fact.tool,
+            window: fact.window,
+            asOf: fact.asOf,
+            numericValue,
+          };
+          // Conflicting numeric draft is rejected by draftToClaim; only the
+          // valid fact-derived claim survives into grounded synthesis.
+          const invalid = { ...valid, numericValue: 999_999_999 };
+          const content = JSON.stringify({ claims: [valid, invalid] });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+        } catch (err) {
+          res.writeHead(500, { "content-type": "text/plain" });
+          res.end(String(err));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no provider test port");
+    const savedEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      AI_ANALYST_ENABLED: process.env.AI_ANALYST_ENABLED,
+      AI_ANALYST_BASE_URL: process.env.AI_ANALYST_BASE_URL,
+      AI_ANALYST_API_KEY: process.env.AI_ANALYST_API_KEY,
+      AI_ANALYST_MODEL: process.env.AI_ANALYST_MODEL,
+    };
+    try {
+      process.env.NODE_ENV = "test";
+      process.env.AI_ANALYST_ENABLED = "true";
+      process.env.AI_ANALYST_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
+      process.env.AI_ANALYST_API_KEY = "test-secret-never-audited";
+      process.env.AI_ANALYST_MODEL = "audit-test-model";
+      const answer = await askAiAnalyst(userB, "What is my journal cash balance?");
+      expect(providerHits).toBe(1);
+      expect(answer.mode).toBe("provider");
+      expect(answer.providerModel).toBe("audit-test-model");
+      expect(answer.grounded).toBe(true);
+      expect(answer.claims).toHaveLength(1);
+      const audits = await db.aiAnalystQuery.findMany({ where: { userId: userB } });
+      expect(audits).toHaveLength(1);
+      const auditClasses = audits[0]!.evidenceClasses as Record<string, number>;
+      expect(auditClasses).toEqual(answer.evidenceCounts);
+      expect(Object.values(auditClasses).reduce((s, n) => s + n, 0)).toBe(answer.claims.length);
+      const serialized = JSON.stringify(audits[0]);
+      expect(serialized).not.toContain("test-secret-never-audited");
+      expect(serialized).not.toContain("What is my journal cash balance");
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("enforces strict Zod question validation over HTTP and exposes status", async () => {

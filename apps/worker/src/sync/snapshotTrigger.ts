@@ -103,7 +103,7 @@ export function defaultDeps(): SnapshotTriggerDeps {
       const claimId = randomUUID().replace(/-/g, "");
       const inserted = await db.$queryRaw<Array<{ id: string }>>`
         INSERT INTO "AppSetting" ("id", "userId", "key", "value", "updatedAt")
-        VALUES (${claimId}, '', ${dayKey}, ${claimJson("claimed", attemptId, now)}::jsonb, ${now})
+        VALUES (${claimId}, '', ${dayKey}, ${claimJson("claimed", attemptId, now)}::jsonb, (to_timestamp((${now.getTime()}::double precision) / 1000.0) AT TIME ZONE 'UTC'))
         ON CONFLICT ("userId", "key") DO NOTHING
         RETURNING "id"`;
       if (inserted.length > 0) return { outcome: "acquired", claimId, attemptId };
@@ -124,18 +124,20 @@ export function defaultDeps(): SnapshotTriggerDeps {
       // finalized after our read makes this match 0 rows (review M1).
       const stolen = await db.$queryRaw<Array<{ id: string }>>`
         UPDATE "AppSetting"
-        SET "value" = ${claimJson("claimed", attemptId, now)}::jsonb, "updatedAt" = ${now}
+        SET "value" = ${claimJson("claimed", attemptId, now)}::jsonb,
+            "updatedAt" = (to_timestamp((${now.getTime()}::double precision) / 1000.0) AT TIME ZONE 'UTC')
         WHERE "id" = ${existing.id}
           AND "value"->>'attemptId' = ${parsed.attemptId}
           AND "value"->>'state' = 'claimed'
-          AND "updatedAt" < ${staleBefore}
+          AND "updatedAt" < (to_timestamp((${staleBefore.getTime()}::double precision) / 1000.0) AT TIME ZONE 'UTC')
         RETURNING "id"`;
       return stolen.length > 0 ? { outcome: "acquired", claimId: existing.id, attemptId } : { outcome: "held" };
     },
     async finalizeDay(claimId, attemptId, now) {
       await db.$executeRaw`
         UPDATE "AppSetting"
-        SET "value" = ${claimJson("done", attemptId, now)}::jsonb, "updatedAt" = ${now}
+        SET "value" = ${claimJson("done", attemptId, now)}::jsonb,
+            "updatedAt" = (to_timestamp((${now.getTime()}::double precision) / 1000.0) AT TIME ZONE 'UTC')
         WHERE "id" = ${claimId} AND "value"->>'attemptId' = ${attemptId}`;
     },
     async releaseDay(claimId, attemptId) {

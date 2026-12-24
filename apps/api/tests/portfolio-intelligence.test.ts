@@ -272,6 +272,44 @@ suite("2.18.2 Portfolio Intelligence", () => {
     }
   });
 
+  it("2.18.6: reports averageHoldingDays null with disclosure when newest-2000 truncation drops a position's acquisition", async () => {
+    const truncUser = await db.user.create({ data: { displayName: `pi-trunc-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    try {
+      const now = NOW();
+      await createTransaction(truncUser.id, { type: "deposit", amount: 5000, occurredAt: now - 120 * DAY });
+      await createTransaction(truncUser.id, { type: "buy", itemId: ITEM_A, quantity: 2, unitPrice: 500, occurredAt: now - 100 * DAY });
+      // 2,002 journal rows total: the newest 2,000 cash deposits survive while
+      // the older deposit + ITEM_A acquisition are truncated out.
+      const startSec = now - 2_000 * 60;
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: 2_000 }, (_, i) => ({
+          userId: truncUser.id,
+          type: "deposit",
+          itemId: null,
+          quantity: 0,
+          unitPrice: null,
+          fee: 0n,
+          totalValue: 1n,
+          occurredAt: new Date((startSec + i * 60) * 1000),
+          createdAt: new Date((startSec + i * 60) * 1000),
+          source: "manual",
+        })),
+      });
+      const res = await getPortfolioIntelligence(truncUser.id, "30d");
+      expect(res.performance.averageHoldingDays).toBeNull();
+      expect(Number.isNaN(res.performance.averageHoldingDays as unknown as number)).toBe(false);
+      expect(JSON.stringify(res.performance.averageHoldingDays)).toBe("null");
+      expect(res.investmentAnalysis.bestPerformers.find((p) => p.itemId === ITEM_A)?.holdingDays ?? null).toBeNull();
+      expect(res.disclosures.join(" ")).toContain("newest 2000 entries");
+      expect(res.disclosures.join(" ")).toContain("Average holding period is unavailable");
+      expect(res.disclosures.join(" ")).toContain("no partial-history average is reported");
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: truncUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: truncUser.id } });
+      await db.user.delete({ where: { id: truncUser.id } }).catch(() => undefined);
+    }
+  });
+
   it("rebuilds a 500-transaction journal within the analytical time budget", async () => {
     const perfUser = await db.user.create({ data: { displayName: `pi-perf-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
     try {

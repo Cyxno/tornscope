@@ -18,7 +18,7 @@ export interface CatalogEntry {
 }
 
 /** Bulk-upsert catalog entries with parameterized INSERT tuples. */
-export async function upsertCatalogEntries(db: PrismaClientType, entries: CatalogEntry[]): Promise<void> {
+export async function upsertCatalogEntries(db: Pick<PrismaClientType, "$executeRaw">, entries: CatalogEntry[]): Promise<void> {
   if (entries.length === 0) return;
   // 2.15.2 writer integrity (defense in depth at the storage boundary):
   // a zero/negative price is "no usable price" — normalize to null so the
@@ -29,7 +29,11 @@ export async function upsertCatalogEntries(db: PrismaClientType, entries: Catalo
   for (let i = 0; i < normalized.length; i += chunkSize) {
     const chunk = normalized.slice(i, i + chunkSize);
     const values = Prisma.join(
-      chunk.map((e) => Prisma.sql`(${e.itemId}, ${e.name}, ${e.type}, ${e.marketPrice}, ${e.circulation ?? null}, now())`)
+      // 2.18.6: store UTC wall time explicitly. `now()` writes into a
+      // timestamp-without-time-zone column using the session timezone, which
+      // shifted updatedAt by the DB offset on non-UTC sessions (freshness
+      // checks then observed future timestamps).
+      chunk.map((e) => Prisma.sql`(${e.itemId}, ${e.name}, ${e.type}, ${e.marketPrice}, ${e.circulation ?? null}, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))`)
     );
     await db.$executeRaw(
       Prisma.sql`
@@ -40,7 +44,7 @@ export async function upsertCatalogEntries(db: PrismaClientType, entries: Catalo
                       -- a missing price/circulation in the source must never wipe a stored one
                       "marketPrice" = COALESCE(EXCLUDED."marketPrice", "TornItemCatalog"."marketPrice"),
                       "circulation" = COALESCE(EXCLUDED."circulation", "TornItemCatalog"."circulation"),
-                      "updatedAt" = now()
+                      "updatedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       `
     );
   }

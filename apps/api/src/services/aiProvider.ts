@@ -77,33 +77,73 @@ function isPrivateIpv4(a: number, b: number, c: number): boolean {
     (a === 203 && b === 0 && c === 113);
 }
 
-function isPublicIpv6(ip: string): boolean {
-  // Strict allowlist: global unicast 2000::/3, with IPv4-mapped/unspecified/
-  // loopback/link-local/ULA/multicast/documentation/Teredo/6to4 excluded.
-  if (ip.startsWith("::ffff:")) {
-    const tail = ip.slice(7);
-    if (tail.includes(".")) {
-      const p = tail.split(".").map(Number);
-      if (p.length === 4 && p.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-        return !isPrivateIpv4(p[0]!, p[1]!, p[2]!);
-      }
-    } else {
-      const hex = tail.split(":");
-      if (hex.length >= 2) {
-        const hi = parseInt(hex[hex.length - 2]!, 16);
-        const lo = parseInt(hex[hex.length - 1]!, 16);
-        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
-          return !isPrivateIpv4(hi >> 8, hi & 255, lo >> 8);
-        }
-      }
-    }
-    return false;
+/** Parse a canonical IPv6 literal into 16 bytes (supports `::` and dotted IPv4 tail). */
+function parseIpv6(ip: string): number[] | null {
+  let text = ip;
+  const lastColon = text.lastIndexOf(":");
+  if (lastColon >= 0 && text.slice(lastColon + 1).includes(".")) {
+    const parts = text.slice(lastColon + 1).split(".");
+    if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) return null;
+    const nums = parts.map(Number);
+    if (nums.some((n) => n < 0 || n > 255)) return null;
+    const hi = ((nums[0]! << 8) | nums[1]!).toString(16);
+    const lo = ((nums[2]! << 8) | nums[3]!).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${hi}:${lo}`;
   }
-  const first = parseInt(ip.split(":")[0] || "0", 16);
-  if (Number.isNaN(first) || first < 0x2000 || first > 0x3fff) return false;
-  if (ip.startsWith("2001:db8:")) return false; // documentation
-  if (ip.startsWith("2001:0:")) return false;   // Teredo (encapsulates IPv4)
-  if (ip.startsWith("2002:")) return false;     // 6to4 (encapsulates IPv4)
+  const doubleColon = text.indexOf("::");
+  let groups: string[];
+  if (doubleColon >= 0) {
+    if (text.indexOf("::", doubleColon + 2) >= 0) return null;
+    const head = text.slice(0, doubleColon);
+    const tail = text.slice(doubleColon + 2);
+    const headGroups = head === "" ? [] : head.split(":");
+    const tailGroups = tail === "" ? [] : tail.split(":");
+    if (headGroups.some((g) => g === "") || tailGroups.some((g) => g === "")) return null;
+    if (headGroups.length + tailGroups.length > 7) return null;
+    const missing = 8 - headGroups.length - tailGroups.length;
+    groups = [...headGroups, ...Array.from({ length: missing }, () => "0"), ...tailGroups];
+  } else {
+    groups = text.split(":");
+    if (groups.length !== 8) return null;
+  }
+  if (groups.length !== 8) return null;
+  const bytes: number[] = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
+    const value = parseInt(group, 16);
+    bytes.push((value >> 8) & 0xff, value & 0xff);
+  }
+  return bytes;
+}
+
+/**
+ * 2.18.6: canonical numeric IPv6 validation. Text prefix checks missed
+ * compressed/zero-padded forms (`2001::1`, `2001:0db8::1`, `2001:2::1`,
+ * `2001:10::1`). Parse to bytes and apply range checks instead.
+ */
+function isPublicIpv6(ip: string): boolean {
+  const bytes = parseIpv6(ip);
+  if (!bytes) return false;
+  // ::ffff:0:0/96 — IPv4-mapped IPv6: validate the embedded IPv4 address
+  // against the same private/reserved rules instead of trusting text prefixes.
+  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return !isPrivateIpv4(bytes[12]!, bytes[13]!, bytes[14]!);
+  }
+  // Everything outside 2000::/3 (global unicast) is not public unicast:
+  // ::/96 (unspecified/loopback/IPv4-compatible), NAT64 64:ff9b::/96,
+  // link-local, ULA, multicast, etc. are refused.
+  if (bytes[0]! < 0x20 || bytes[0]! > 0x3f) return false;
+  // 2001::/23 IETF protocol assignments: Teredo 2001::/32, benchmarking
+  // 2001:2::/48, ORCHID/ORCHIDv2 2001:10::/28 and 2001:20::/28, etc.
+  if (bytes[0] === 0x20 && bytes[1] === 0x01) {
+    const second = (bytes[2]! << 8) | bytes[3]!;
+    if (second <= 0x01ff) return false;
+    if (second === 0x0db8) return false; // 2001:db8::/32 documentation
+  }
+  // 2002::/16 — 6to4 (encapsulates an IPv4 address).
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return false;
+  // 3fff::/20 — documentation (RFC 9637).
+  if (bytes[0] === 0x3f && bytes[1] === 0xff && (bytes[2]! & 0xf0) === 0) return false;
   return true;
 }
 
