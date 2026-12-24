@@ -67,7 +67,9 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
   const todayStartMs = Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate());
   const dayFloor7 = new Date(todayStartMs - 6 * DAY * 1000);   // 7 UTC calendar days inclusive
   const dayFloor30 = new Date(todayStartMs - 29 * DAY * 1000); // 30 UTC calendar days inclusive
-  const dayCeiling = new Date(todayStartMs + DAY * 1000);
+  // Upper bound is TODAY's UTC date (inclusive), never tomorrow: a forward-
+  // dated observation day must not enter a trailing window.
+  const dayCeiling = new Date(todayStartMs);
   const [noSaleRows, circRows] = await Promise.all([
     db.tornItemSaleObservation.groupBy({
       by: ["itemId"],

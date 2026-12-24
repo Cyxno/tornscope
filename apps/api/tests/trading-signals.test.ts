@@ -167,20 +167,32 @@ suite("2.18.3 Trading Signals & Backtesting", () => {
     const now = new Date();
     // 180 historical days collected in a SINGLE request, all sharing observedAt=now.
     await db.tornItemSaleObservation.createMany({
-      data: Array.from({ length: 180 }, (_, i) => {
-        const observedDay = utcDay(new Date(now.getTime() - i * DAY_MS));
-        return {
+      data: [
+        ...Array.from({ length: 180 }, (_, i) => {
+          const observedDay = utcDay(new Date(now.getTime() - i * DAY_MS));
+          return {
+            itemId: ITEM_B,
+            observedDay,
+            observedAt: now,
+            salePrice: null,
+            // Circulation rises 1000 -> 5000 inside the historical 30d window;
+            // the 150 older days (outside the window) must not affect the signal.
+            circulation: i < 15 ? 5000n : 1000n,
+            source: "market_itemhistory_daily_average",
+            quality: "observed",
+          };
+        }),
+        // Tomorrow's observation day must not enter today's trailing windows.
+        {
           itemId: ITEM_B,
-          observedDay,
+          observedDay: utcDay(new Date(now.getTime() + DAY_MS)),
           observedAt: now,
           salePrice: null,
-          // Circulation rises 1000 -> 5000 inside the historical 30d window;
-          // the 150 older days (outside the window) must not affect the signal.
-          circulation: i < 15 ? 5000n : 1000n,
+          circulation: 999_999n,
           source: "market_itemhistory_daily_average",
           quality: "observed",
-        };
-      }),
+        },
+      ],
     });
     const res = await getTradingSignals(userA);
     const noSale = res.signals.find((s) => s.itemId === ITEM_B && s.kind === "no_sale_streak");
