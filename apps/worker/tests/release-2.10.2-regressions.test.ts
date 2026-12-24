@@ -35,6 +35,13 @@ const webpushMock = (await import("web-push")).default as unknown as {
   state: { calls: Array<{ endpoint: string; payload: string }> };
 };
 
+/** 2.18.9: evaluateNotifications sweeps every active device in the shared test
+ * DB. Presence-only assertions must inspect this suite's own device, never
+ * payloads sent to parallel suites' subscriptions. */
+function callsForUser(userId: string): Array<{ endpoint: string; payload: string }> {
+  return webpushMock.state.calls.filter((c) => c.endpoint.includes(`/reg-${userId}`));
+}
+
 import {
   ingest,
   flushDeferredForUser,
@@ -240,7 +247,7 @@ dbSuite("B2/F1 — first observation must NEVER replay historical timeline event
     expect(replayed).toHaveLength(0);
     // Other producers (e.g. the current-tick daily summary) may legitimately
     // fire; no push may contain a HISTORICAL timeline event's copy.
-    expect(webpushMock.state.calls.every((c) => !/Rental|new message|Trade/i.test(c.payload))).toBe(true);
+    expect(callsForUser(userId).every((c) => !/Rental|new message|Trade/i.test(c.payload))).toBe(true);
     // First observation establishes the high-water mark without notifying.
     const state = await db.notificationState.findUnique({ where: { userId } });
     expect(state).not.toBeNull();
@@ -276,7 +283,7 @@ dbSuite("B2/F1 — first observation must NEVER replay historical timeline event
     advanceClock(600);
     await evaluateNotifications();
     expect(await db.notificationEvent.findMany({ where: { userId, type: { in: [...TIMELINE_TYPES] } } })).toHaveLength(0);
-    expect(webpushMock.state.calls.every((c) => !/Rental|new message/i.test(c.payload))).toBe(true);
+    expect(callsForUser(userId).every((c) => !/Rental|new message/i.test(c.payload))).toBe(true);
   });
 
   it("4. HISTORICAL timeline containing MULTIPLE recent events: none are interpreted as new", async () => {

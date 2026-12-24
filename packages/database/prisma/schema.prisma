@@ -112,6 +112,8 @@ model User {
   tradingPriceTargets   TradingPriceTarget[]
   tradingPositions      TradingPosition[]
   tradingTransactions   TradingTransaction[]
+  tradingBacktestRuns   TradingBacktestRun[]
+  aiAnalystQueries      AiAnalystQuery[]
   savedDeals            SavedDeal[]
   activityEvents       ActivityEvent[]
   alertRules           AlertRule[]
@@ -886,6 +888,9 @@ model TornItemCatalog {
   name        String
   type        String
   marketPrice BigInt?
+  /// 2.18.0: real item circulation reported by /torn/items?cat=All.
+  /// Nullable — unknown circulation stays unknown, never 0.
+  circulation BigInt?
   updatedAt   DateTime @updatedAt
 }
 
@@ -915,11 +920,88 @@ model TornItemPriceSnapshot {
   /// weaker provenance grades. Never "estimated" — estimation has no
   /// snapshot writer.
   quality    String   @default("observed")
+  /// 2.18.0: circulation Torn reported in the same /torn/items payload.
+  /// Nullable for pre-2.18.0 rows and items without a reported count.
+  circulation BigInt?
   createdAt  DateTime @default(now())
 
   @@unique([itemId, observedDay])
   @@index([itemId, observedAt])
   @@index([observedAt])
+}
+
+/// Real daily sale observations from Torn's public /market/{id}/itemhistory
+/// (2.18.1; endpoint marked Unstable). Deliberately separate from
+/// TornItemPriceSnapshot: `salePrice` is an OBSERVED daily average sale price,
+/// and NULL is an explicit "no sales that day" observation (never a $0 sale
+/// and never missing data). `circulation` is Torn's nullable reported count.
+/// Collection is opt-in, user-triggered, bounded (<=5 items/call), 24h-cached
+/// per item and rate-limited; never background-polled. Unique on
+/// (itemId, observedDay, source) keeps sources separate and makes upserts
+/// idempotent; first observation for a day wins (no silent overwrite).
+model TornItemSaleObservation {
+  id          String   @id @default(cuid())
+  itemId      Int
+  observedDay DateTime @db.Date
+  observedAt  DateTime
+  /// Nullable: null = Torn reported NO SALES that day, not a missing row.
+  salePrice   BigInt?
+  circulation BigInt?
+  /// "market_itemhistory_daily_average" — future sources get their own value.
+  source      String
+  quality     String   @default("observed")
+  createdAt   DateTime @default(now())
+
+  @@unique([itemId, observedDay, source])
+  @@index([itemId, observedDay])
+  @@index([observedDay])
+}
+
+/// 2.18.3: reproducible, read-only backtest run history. Stores hashed
+/// inputs, the deterministic result hash and summary metrics — NEVER
+/// personal trades, orders, executions or credentials. 2.18.5: `userId` is
+/// a real FK with ON DELETE CASCADE (user deletion must not orphan runs).
+model TradingBacktestRun {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  strategy   String
+  window     String
+  asOfSec    BigInt
+  /// SHA-256 of the canonical simulation inputs (deterministic replay key).
+  inputHash  String
+  /// SHA-256 of the canonical simulation output (proves reproducibility).
+  resultHash String
+  metrics    Json
+  /// Bounded data/limitations disclosed at run time.
+  limits     Json
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, strategy])
+}
+
+/// 2.18.4: bounded audit metadata for AI Trading Analyst asks. Stores a hash
+/// of the normalized question, tool names and evidence-class counts — NEVER
+/// raw prompts, provider secrets, credentials or personal journal rows.
+model AiAnalystQuery {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `deterministic` (default) or `provider` (optional external model).
+  mode            String
+  /// SHA-256 of the normalized question (no raw prompt retained).
+  questionHash    String
+  toolsCalled     Json
+  evidenceClasses Json
+  citationCount   Int
+  /// `ok`, `insufficient_data` or `provider_error`.
+  status          String
+  durationMs      Int
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
 }
 
 /// A user's saved Deal Finder plan (2.14.2) — a personal note about a

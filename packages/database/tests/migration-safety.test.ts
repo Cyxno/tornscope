@@ -220,6 +220,62 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).not.toMatch(/\bADD\s+COLUMN\b/i);
   });
 
+  it("2.18.0: circulation migration is metadata-only expand-only nullable ADD COLUMN", () => {
+    const name = "20261224120000_trading_intelligence_circulation";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql.match(/ADD COLUMN "circulation" BIGINT/g) ?? []).toHaveLength(2);
+    expect(sql).toContain('ALTER TABLE "TornItemCatalog" ADD COLUMN "circulation" BIGINT;');
+    expect(sql).toContain('ALTER TABLE "TornItemPriceSnapshot" ADD COLUMN "circulation" BIGINT;');
+    expect(sql).not.toMatch(/\bDEFAULT\b|\bNOT NULL\b|\b(DROP|CREATE|UPDATE|DELETE)\b/i);
+    expect(sql).not.toMatch(/CREATE\s+(UNIQUE\s+)?INDEX/i);
+  });
+
+  it("2.18.1: sale-observations migration is expand-only CREATE TABLE + indexes", () => {
+    const name = "20261225120000_market_sale_observations";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql).toContain('CREATE TABLE "TornItemSaleObservation"');
+    expect(sql).toContain('"salePrice" BIGINT');
+    expect(sql).toContain('"circulation" BIGINT');
+    expect(sql.match(/CREATE\s+(UNIQUE\s+)?INDEX/g) ?? []).toHaveLength(3);
+    expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
+  });
+
+  it("2.18.3: backtest-runs migration is expand-only CREATE TABLE + indexes", () => {
+    const name = "20261227120000_trading_backtest_runs";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql).toContain('CREATE TABLE "TradingBacktestRun"');
+    expect(sql).toContain('"inputHash" VARCHAR NOT NULL');
+    expect(sql).toContain('"resultHash" VARCHAR NOT NULL');
+    expect(sql).toContain('"metrics" JSONB NOT NULL');
+    expect(sql.match(/CREATE\s+(UNIQUE\s+)?INDEX/g) ?? []).toHaveLength(2);
+    expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
+  });
+
+  it("2.18.4: ai-analyst-audit migration is expand-only CREATE TABLE + indexes", () => {
+    const name = "20261228120000_ai_analyst_audit";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql).toContain('CREATE TABLE "AiAnalystQuery"');
+    expect(sql).toContain('"questionHash" VARCHAR NOT NULL');
+    expect(sql.match(/CREATE\s+(UNIQUE\s+)?INDEX/g) ?? []).toHaveLength(2);
+    expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
+  });
+
   /* ---------------------------------------------------------------------- */
   /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
   /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */
@@ -419,6 +475,68 @@ describe("migration upgrade safety (roadmap #5)", () => {
           );
         } finally {
           await db.user.deleteMany({ where: { id: { in: [userId] } } });
+        }
+      });
+    });
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* 2.18.5: user FKs + ON DELETE CASCADE on 2.18.3/2.18.4 audit tables.    */
+  /* ---------------------------------------------------------------------- */
+  it("2.18.5: user cascade migration is pinned in SQL and schema", () => {
+    const sql = migrationSql("20261229120000_trading_intelligence_user_cascades").replace(/\s+/g, " ");
+    expect(sql).toMatch(/ALTER TABLE "TradingBacktestRun"\s+ADD CONSTRAINT "TradingBacktestRun_userId_fkey"/);
+    expect(sql).toMatch(/ALTER TABLE "AiAnalystQuery"\s+ADD CONSTRAINT "AiAnalystQuery_userId_fkey"/);
+    expect(sql.match(/FOREIGN KEY \("userId"\) REFERENCES "User"\("id"\) ON DELETE CASCADE ON UPDATE CASCADE/g)?.length).toBe(2);
+    const schema = readFileSync(fileURLToPath(new URL("../prisma/schema.prisma", import.meta.url)), "utf8");
+    expect(schema).toContain('model TradingBacktestRun {\n  id         String   @id @default(cuid())\n  userId     String\n  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)');
+    expect(schema).toContain('model AiAnalystQuery {\n  id              String   @id @default(cuid())\n  userId          String\n  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)');
+  });
+
+  describe("2.18.5 live user-cascade proof (TEST_DATABASE_URL)", () => {
+    const dbUrl = process.env.TEST_DATABASE_URL ?? "";
+    const suite = dbUrl ? describe : describe.skip;
+
+    suite("against the migrated throwaway database", () => {
+      it("deleting a user cascades backtest runs and AI query audits", async () => {
+        const { getPrismaClient } = await import("@tornscope/database");
+        const db = getPrismaClient();
+        const userId = `mig-cascade-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        try {
+          await db.user.create({ data: { id: userId, displayName: "cascade probe", role: "user" } });
+          await db.tradingBacktestRun.create({
+            data: {
+              userId,
+              strategy: "momentum_breakout",
+              window: "7d",
+              asOfSec: 1_782_000_000n,
+              inputHash: "a".repeat(64),
+              resultHash: "b".repeat(64),
+              metrics: {},
+              limits: {},
+            },
+          });
+          await db.aiAnalystQuery.create({
+            data: {
+              userId,
+              mode: "deterministic",
+              questionHash: "c".repeat(64),
+              toolsCalled: [],
+              evidenceClasses: {},
+              citationCount: 0,
+              status: "ok",
+              durationMs: 1,
+            },
+          });
+          expect(await db.tradingBacktestRun.count({ where: { userId } })).toBe(1);
+          expect(await db.aiAnalystQuery.count({ where: { userId } })).toBe(1);
+
+          await db.user.delete({ where: { id: userId } });
+          expect(await db.tradingBacktestRun.count({ where: { userId } })).toBe(0);
+          expect(await db.aiAnalystQuery.count({ where: { userId } })).toBe(0);
+        } finally {
+          await db.user.deleteMany({ where: { id: userId } });
+          await db.$disconnect();
         }
       });
     });

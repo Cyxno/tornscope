@@ -227,9 +227,26 @@ export interface SnapshotRetentionResult {
   claimsDeleted: number;
 }
 
+export interface SnapshotRetentionOptions {
+  retentionDays?: number;
+  claimRetentionDays?: number;
+  nowMs?: number;
+  /**
+   * 2.18.9: optional exact item scope for targeted cleanup. Omitted means the
+   * production global retention sweep across all items; an empty array is a
+   * deliberate no-op for snapshot rows.
+   */
+  snapshotItemIds?: readonly number[];
+  /**
+   * Optional exact `snapshot_ensure:*` key scope for targeted cleanup.
+   * Omitted means the production sweep across all snapshot-claim keys.
+   */
+  claimKeys?: readonly string[];
+}
+
 export async function cleanupSnapshotRetention(
   db: PrismaClientType,
-  opts: { retentionDays?: number; claimRetentionDays?: number; nowMs?: number } = {},
+  opts: SnapshotRetentionOptions = {},
 ): Promise<SnapshotRetentionResult> {
   const nowMs = opts.nowMs ?? Date.now();
   const retentionDays =
@@ -237,9 +254,14 @@ export async function cleanupSnapshotRetention(
       ? Math.min(SNAPSHOT_RETENTION_MAX_DAYS, Math.max(SNAPSHOT_RETENTION_MIN_DAYS, Math.round(opts.retentionDays)))
       : resolveSnapshotRetentionDays(process.env.SNAPSHOT_RETENTION_DAYS);
   const cutoff = snapshotRetentionCutoff(nowMs, retentionDays);
+  const snapshotScope = opts.snapshotItemIds ? { itemId: { in: [...opts.snapshotItemIds] } } : {};
 
   // Keep each stale item's newest observation overall (see policy above).
-  const maxima = await db.tornItemPriceSnapshot.groupBy({ by: ["itemId"], _max: { observedAt: true } });
+  const maxima = await db.tornItemPriceSnapshot.groupBy({
+    by: ["itemId"],
+    where: snapshotScope,
+    _max: { observedAt: true },
+  });
   const keepIds: string[] = [];
   for (const group of maxima) {
     const newest = group._max.observedAt;
@@ -256,7 +278,11 @@ export async function cleanupSnapshotRetention(
   let snapshotsDeleted = 0;
   for (;;) {
     const batch = await db.tornItemPriceSnapshot.findMany({
-      where: { observedAt: { lt: cutoff }, ...(keepIds.length > 0 ? { id: { notIn: keepIds } } : {}) },
+      where: {
+        ...snapshotScope,
+        observedAt: { lt: cutoff },
+        ...(keepIds.length > 0 ? { id: { notIn: keepIds } } : {}),
+      },
       orderBy: { observedAt: "asc" },
       take: 5000,
       select: { id: true },
@@ -271,10 +297,17 @@ export async function cleanupSnapshotRetention(
   // accumulates forever; past-day rows older than the claim retention
   // can never be re-claimed (dayKey is date-scoped) and are deleted.
   const claimCutoff = new Date(nowMs - (opts.claimRetentionDays ?? SNAPSHOT_CLAIM_RETENTION_DAYS) * 86_400_000);
+  const claimScope = opts.claimKeys
+    ? {
+        key: {
+          in: opts.claimKeys.filter((key) => key.startsWith("snapshot_ensure:")),
+        },
+      }
+    : { key: { startsWith: "snapshot_ensure:" } };
   let claimsDeleted = 0;
   for (;;) {
     const batch = await db.appSetting.findMany({
-      where: { userId: "", key: { startsWith: "snapshot_ensure:" }, updatedAt: { lt: claimCutoff } },
+      where: { userId: "", ...claimScope, updatedAt: { lt: claimCutoff } },
       orderBy: { updatedAt: "asc" },
       take: 5000,
       select: { id: true },

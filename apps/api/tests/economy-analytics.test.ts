@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { getEconomySummary } from "../src/services/economy.js";
@@ -483,8 +483,17 @@ suite("economy compare (A-02)", () => {
         sourceRef: `eco:cmp-prev-salary:${p.id}`,
       },
     });
-    const off = await getEconomySummary(p.id, range);
-    const on = await getEconomySummary(p.id, range, "prev");
+    // 2.18.6: freeze the clock across both reads. The wallet confidence
+    // window `from` embeds floor(nowSec); a second boundary between the two
+    // calls otherwise changes it and fails deep equality under parallel load.
+    const [off, on] = await (async () => {
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Math.floor(Date.now() / 1_000) * 1_000);
+      try {
+        return [await getEconomySummary(p.id, range), await getEconomySummary(p.id, range, "prev")] as const;
+      } finally {
+        nowSpy.mockRestore();
+      }
+    })();
     // Widening must not change any current-window figure — including the
     // wallet bridge and cash breakdowns (review H1 regression).
     expect(on.cashFlow.trueIncome).toBe(off.cashFlow.trueIncome);

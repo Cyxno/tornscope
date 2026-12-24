@@ -16,6 +16,7 @@
  * theoretical margin is an assumption, never a promise of sale proceeds.
  */
 import { z } from "zod";
+import type { OpportunityIntelligence } from "./trading-intelligence.js";
 
 /* -------------------------------------------------------------------------- */
 /* Sale channels + fee presets (assumptions, source-dated)                     */
@@ -315,6 +316,9 @@ export interface DealEvaluationView {
   onWatchlist: boolean;
   inPortfolio: boolean;
   targetMatches: boolean;
+  /** 2.18.0 Trading Intelligence (additive): explainable v2 economics, score,
+   *  data quality, liquidity evidence and provenance. Older payloads omit it. */
+  intelligence?: OpportunityIntelligence;
 }
 
 export interface TradingOpportunitiesResponse {

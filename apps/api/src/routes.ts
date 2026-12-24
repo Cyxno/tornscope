@@ -8,6 +8,7 @@ import { registerSyncRoutes } from "./routes/sync.js";
 import { registerInsightsRoutes } from "./routes/insights.js";
 import { registerGoalsRoutes } from "./routes/goals.js";
 import { registerTradingRoutes } from "./routes/trading.js";
+import { registerAiAnalystRoutes } from "./routes/aiAnalyst.js";
 import { registerCompanionRoutes } from "./routes/companion.js";
 import { registerNotificationsRoutes } from "./routes/notifications.js";
 import { registerAlertsRoutes } from "./routes/alerts.js";
@@ -35,6 +36,7 @@ export function registerRoutes(app: FastifyInstance): void {
   registerCompanionRoutes(app);
   registerNotificationsRoutes(app);
   registerAlertsRoutes(app);
+  registerAiAnalystRoutes(app);
 }
 
 export type { DateRangePreset };

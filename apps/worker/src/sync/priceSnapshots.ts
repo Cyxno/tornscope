@@ -43,6 +43,8 @@ export interface PriceSnapshotRow {
   observedDay: Date;
   source: string;
   quality: string;
+  /** 2.18.0: circulation observed in the same /torn/items payload (nullable). */
+  circulation?: bigint | null;
 }
 
 export interface RecordPriceSnapshotsResult {
@@ -79,6 +81,18 @@ export interface PriceSnapshotDb {
 export function parseCatalogMarketPrice(raw: unknown): bigint | null {
   if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) return null;
   if (raw <= 0 || raw > Number.MAX_SAFE_INTEGER) return null;
+  return BigInt(raw);
+}
+
+/**
+ * 2.18.0: parse Torn's reported `circulation` (real integer count of items
+ * in circulation). Unlike price, 0 is a legitimate observation (an item
+ * nobody holds); negative, fractional, non-finite or oversized values are
+ * treated as unknown (null), never clamped or guessed.
+ */
+export function parseCatalogCirculation(raw: unknown): bigint | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) return null;
+  if (raw < 0 || raw > Number.MAX_SAFE_INTEGER) return null;
   return BigInt(raw);
 }
 
@@ -185,6 +199,7 @@ export function selectPriceSnapshotRows(
       observedDay: utcDayStart(observedAt),
       source: PRICE_SNAPSHOT_SOURCE,
       quality: PRICE_SNAPSHOT_QUALITY_OBSERVED,
+      circulation: entry.circulation ?? null,
     });
   }
   return rows;

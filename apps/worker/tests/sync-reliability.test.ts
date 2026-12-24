@@ -2,6 +2,7 @@ import { describe, expect, it, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { Queue } from "bullmq";
 import { claimResource, completeResource, progressResource, ensureSyncStates, getSyncStates, setSetting, getPrismaClient, RUNNING_STALE_AFTER_MS } from "@tornscope/database";
+import { SYNC_RESOURCES } from "@tornscope/shared";
 import { enqueueDueSyncs } from "../src/scheduler.js";
 import type { SyncJobData } from "../src/queues.js";
 
@@ -88,6 +89,17 @@ afterAll(async () => {
 });
 
 suite("sync reliability & recovery", () => {
+  it("concurrent ensureSyncStates calls for one user are idempotent (no unique-constraint race)", async () => {
+    const userId = `sync-rel-race-${randomUUID()}`;
+    userIds.push(userId);
+    await db.user.create({ data: { id: userId, displayName: "sync-reliability-race" } });
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () => ensureSyncStates(db, userId))
+    );
+    expect(results.map((r) => r.status)).toEqual(Array.from({ length: 8 }, () => "fulfilled"));
+    expect(await db.syncState.count({ where: { userId } })).toBe(SYNC_RESOURCES.length);
+  });
+
   it("claiming a stale run records worker_interrupted as the machine reason", async () => {
     const userId = await makeUser();
     await setState(userId, "money_logs", {

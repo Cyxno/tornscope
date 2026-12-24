@@ -64,6 +64,22 @@ import type {
   TradingItemPriceHistory,
   TradingPriceHistoryRange,
   TradingOpportunitiesResponse,
+  IntelligenceDashboard,
+  MarketWindow,
+  MarketHeatmapResponse,
+  MarketTrendsResponse,
+  MarketLiquidityResponse,
+  MarketAnomaliesResponse,
+  CollectSaleHistoryResponse,
+  PortfolioIntelligenceResponse,
+  PortfolioIntelligenceWindow,
+  TradingSignalsResponse,
+  BacktestCreatePayload,
+  BacktestRunView,
+  BacktestStrategy,
+  BacktestWindow,
+  AiAnalystStatusResponse,
+  AnalystAnswer,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -413,12 +429,67 @@ export const endpoints = {
   tradingItem: (itemId: number) => api.get<TradingItemIntelligence>(`/trading/items/${itemId}`),
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
+  // ---- 2.18.0 Trading Intelligence ----
+  // ---- 2.18.4 AI Trading Analyst (optional, disabled by default) ----
+  aiAnalystStatus: () => api.get<AiAnalystStatusResponse>("/ai-analyst/status"),
+  aiAnalystAsk: (question: string) => api.post<AnalystAnswer>("/ai-analyst/ask", { question }),
+
+  // ---- 2.18.3 Trading Signals & Backtesting ----
+  tradingSignals: () => api.get<TradingSignalsResponse>("/trading/signals"),
+  tradingRunBacktest: (body: BacktestCreatePayload) => api.post<BacktestRunView>("/trading/backtests", body),
+  tradingListBacktests: (opts: { strategy?: BacktestStrategy; window?: BacktestWindow } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.strategy) params.set("strategy", opts.strategy);
+    if (opts.window) params.set("window", opts.window);
+    const qs = params.toString();
+    return api.get<BacktestRunView[]>(`/trading/backtests${qs ? `?${qs}` : ""}`);
+  },
+  tradingCompareBacktests: (ids: string[]) =>
+    api.get<{ runs: BacktestRunView[]; disclosures: string[] }>(`/trading/backtests/compare?ids=${encodeURIComponent(ids.join(","))}`),
+
+  // ---- 2.18.2 Portfolio Intelligence ----
+  tradingPortfolioIntelligence: (window: PortfolioIntelligenceWindow = "90d") =>
+    api.get<PortfolioIntelligenceResponse>(`/trading/portfolio/intelligence?window=${window}`),
+
+  // ---- 2.18.1 Market Intelligence Expansion ----
+  tradingMarketHeatmap: (window: MarketWindow) => api.get<MarketHeatmapResponse>(`/trading/market/heatmap?window=${window}`),
+  tradingMarketTrends: (window: MarketWindow) => api.get<MarketTrendsResponse>(`/trading/market/trends?window=${window}`),
+  tradingMarketLiquidity: (window: MarketWindow, items = 50) =>
+    api.get<MarketLiquidityResponse>(`/trading/market/liquidity?window=${window}&items=${items}`),
+  tradingMarketAnomalies: (window: MarketWindow) => api.get<MarketAnomaliesResponse>(`/trading/market/anomalies?window=${window}`),
+  tradingMarketExpansion: (window: MarketWindow, items = 50) =>
+    api.get<{ heatmap: MarketHeatmapResponse; trends: MarketTrendsResponse; liquidity: MarketLiquidityResponse; anomalies: MarketAnomaliesResponse }>(
+      `/trading/market/expansion?window=${window}&items=${items}`
+    ),
+  tradingCollectSaleHistory: (itemIds: number[]) =>
+    api.post<CollectSaleHistoryResponse>("/trading/market/collect-sale-history", { itemIds }),
+
+  tradingIntelligenceDashboard: (opts: {
+    channel?: string;
+    quantity?: number;
+    feeBps?: number;
+    sellPriceBasis?: string;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.quantity != null) params.set("quantity", String(opts.quantity));
+    if (opts.feeBps != null) params.set("feeBps", String(opts.feeBps));
+    if (opts.sellPriceBasis) params.set("sellPriceBasis", opts.sellPriceBasis);
+    const qs = params.toString();
+    return api.get<IntelligenceDashboard>(`/trading/intelligence/dashboard${qs ? `?${qs}` : ""}`);
+  },
   // ---- 2.14.2 Deal Finder ----
   tradingOpportunities: (opts: {
     q?: string;
     minMarginPct?: number;
     minScore?: number;
     maxBuyPrice?: number;
+    minNetProfit?: number;
+    minRoiPct?: number;
+    channel?: string;
+    quantity?: number;
+    feeBps?: number;
+    sellPriceBasis?: string;
     minConfidence?: string;
     watchlistOnly?: boolean;
     portfolioOnly?: boolean;
@@ -431,6 +502,12 @@ export const endpoints = {
     if (opts.minMarginPct != null) params.set("minMarginPct", String(opts.minMarginPct));
     if (opts.minScore != null) params.set("minScore", String(opts.minScore));
     if (opts.maxBuyPrice != null) params.set("maxBuyPrice", String(opts.maxBuyPrice));
+    if (opts.minNetProfit != null) params.set("minNetProfit", String(opts.minNetProfit));
+    if (opts.minRoiPct != null) params.set("minRoiPct", String(opts.minRoiPct));
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.quantity != null) params.set("quantity", String(opts.quantity));
+    if (opts.feeBps != null) params.set("feeBps", String(opts.feeBps));
+    if (opts.sellPriceBasis) params.set("sellPriceBasis", opts.sellPriceBasis);
     if (opts.minConfidence) params.set("minConfidence", opts.minConfidence);
     if (opts.watchlistOnly) params.set("watchlistOnly", "true");
     if (opts.portfolioOnly) params.set("portfolioOnly", "true");

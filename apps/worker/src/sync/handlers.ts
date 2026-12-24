@@ -40,7 +40,7 @@ import {
 } from "@tornscope/database";
 import { parseArmoryNews } from "@tornscope/database";
 import { isCategoryDue, nextCategorySchedule, SCHEDULE_THRESHOLDS } from "./schedule.js";
-import { applyCatalogPriceSanity, isCatalogPriceOutlier, parseCatalogMarketPrice, recordCatalogPriceSnapshots, utcDayStart } from "./priceSnapshots.js";
+import { applyCatalogPriceSanity, isCatalogPriceOutlier, parseCatalogCirculation, parseCatalogMarketPrice, recordCatalogPriceSnapshots, utcDayStart } from "./priceSnapshots.js";
 import { getWorkerContext } from "../context.js";
 import { throwIfAborted } from "./deadline.js";
 import { logger } from "../env.js";
@@ -134,6 +134,8 @@ export const syncTornCatalog: SyncHandler = async ({ torn, signal }) => {
     // 2.15.2: guarded conversion — 0/malformed/fractional readings become
     // null (preserve stored price) instead of wiping it or throwing.
     marketPrice: parseCatalogMarketPrice(item.value?.market_price),
+    // 2.18.0: real circulation from the same payload — zero marginal calls.
+    circulation: parseCatalogCirculation(item.circulation),
   }));
   // AUD-47 (2.17.0): write-side price sanity for the CATALOG only — a
   // reading >10× / <0.1× the stored catalog price is treated as unknown

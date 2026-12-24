@@ -32,6 +32,7 @@ Start with the [README](../README.md) (quick start, deployment, configuration es
 - [Analytics](ANALYTICS.md) · [Economy analytics](ECONOMY-ANALYTICS.md) · [Progression & energy](PROGRESSION-ENERGY.md)
 - [Proactive alerts](ALERTS.md) · [Notifications](NOTIFICATIONS.md) · [Daily summary](DAILY-SUMMARY.md)
 - [Stocks](STOCKS.md) · [Merits](MERITS.md) · [Activity rewards](ACTIVITY-REWARDS.md)
+- [Trading & Market Intelligence](TRADING.md) · [Trading Intelligence formulas & semantics (2.18.0)](TRADING-INTELLIGENCE.md)
 - [Decision intelligence](DECISION-INTELLIGENCE.md) · [Decision intelligence — performance](DECISION-INTELLIGENCE-PERFORMANCE.md)
 - [Data confidence](DATA-CONFIDENCE.md) · [Value coverage](VALUE-COVERAGE.md) · [Date & time handling](DATETIME.md)
 
@@ -46,7 +47,7 @@ Start with the [README](../README.md) (quick start, deployment, configuration es
 
 - [Contributing](../CONTRIBUTING.md)
 - [Release checklist](RELEASE-CHECKLIST.md)
-- Latest release notes: [2.17.0 — Reliability & Honest Sync Outcomes](RELEASE-NOTES-2.17.0.md) · [2.16.0 — Full Quality Remediation](RELEASE-NOTES-2.16.0.md) · [2.15.2 — Market Intelligence](RELEASE-NOTES-2.15.2.md) · [2.14.2 — Deal Finder](RELEASE-NOTES-2.14.2.md) · [2.14.1 — Market Intelligence](RELEASE-NOTES-2.14.1.md) · [2.14.0 — Trading Foundation](RELEASE-NOTES-2.14.0.md) · [2.13.3 — Quality, Notifications & Live UX](RELEASE-NOTES-2.13.3.md) · [2.13.2 — Live & Today](RELEASE-NOTES-2.13.2.md) · [2.13.1](RELEASE-NOTES-2.13.1.md) · [2.13.0 — Editorial Financial Intelligence](RELEASE-NOTES-2.13.0.md).
+- Latest release notes: [2.18.4 — AI Trading Analyst](RELEASE-NOTES-2.18.4.md) · [2.18.3 — Trading Signals & Backtesting](RELEASE-NOTES-2.18.3.md) · [2.18.2 — Portfolio Intelligence](RELEASE-NOTES-2.18.2.md) · [2.18.1 — Market Intelligence Expansion](RELEASE-NOTES-2.18.1.md) · [2.18.0 — Trading Intelligence Foundation](RELEASE-NOTES-2.18.0.md) · [2.17.0 — Reliability & Honest Sync Outcomes](RELEASE-NOTES-2.17.0.md) · [2.16.0 — Full Quality Remediation](RELEASE-NOTES-2.16.0.md) · [2.15.2 — Market Intelligence](RELEASE-NOTES-2.15.2.md) · [2.14.2 — Deal Finder](RELEASE-NOTES-2.14.2.md) · [2.14.1 — Market Intelligence](RELEASE-NOTES-2.14.1.md) · [2.14.0 — Trading Foundation](RELEASE-NOTES-2.14.0.md) · [2.13.3 — Quality, Notifications & Live UX](RELEASE-NOTES-2.13.3.md) · [2.13.2 — Live & Today](RELEASE-NOTES-2.13.2.md) · [2.13.1](RELEASE-NOTES-2.13.1.md) · [2.13.0 — Editorial Financial Intelligence](RELEASE-NOTES-2.13.0.md).
 - All release notes follow the `RELEASE-NOTES-<version>.md` naming in this directory; the canonical history is [GitHub Releases](https://github.com/Cyxno/tornscope/releases) (and the in-app `/changelog`).
 
 ## Design history (evidence, preserved)

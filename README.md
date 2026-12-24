@@ -198,7 +198,7 @@ tornscope/
 | Installation | This README · [docs/HOSTED-DEPLOYMENT.md](docs/HOSTED-DEPLOYMENT.md) |
 | Configuration | [.env.example](.env.example) · [docs/CONFIGURATION.md](docs/CONFIGURATION.md) · [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) |
 | Architecture | [docs/2.0-ARCHITECTURE.md](docs/2.0-ARCHITECTURE.md) · [docs/torn-api-notes.md](docs/torn-api-notes.md) |
-| Features | [docs/ANALYTICS.md](docs/ANALYTICS.md) · [docs/ECONOMY-ANALYTICS.md](docs/ECONOMY-ANALYTICS.md) · [docs/APPEARANCE.md](docs/APPEARANCE.md) |
+| Features | [docs/ANALYTICS.md](docs/ANALYTICS.md) · [docs/ECONOMY-ANALYTICS.md](docs/ECONOMY-ANALYTICS.md) · [docs/TRADING.md](docs/TRADING.md) · [docs/TRADING-INTELLIGENCE.md](docs/TRADING-INTELLIGENCE.md) · [docs/RELEASE-NOTES-2.18.4.md](docs/RELEASE-NOTES-2.18.4.md) · [docs/APPEARANCE.md](docs/APPEARANCE.md) |
 | Companion | [Install](docs/COMPANION-INSTALL.md) · [Architecture & security](docs/TRADING-COMPANION.md) · [Live test checklist](docs/COMPANION-LIVE-TEST.md) |
 | Development | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Deployment | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) · [docs/BACKUP.md](docs/BACKUP.md) · [docs/HOSTED-SECURITY.md](docs/HOSTED-SECURITY.md) |

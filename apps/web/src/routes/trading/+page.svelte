@@ -24,6 +24,20 @@
     type TradingTransactionView,
     type TradingWatchlistItemView,
     type MarketOverviewResponse,
+    type IntelligenceDashboard,
+    type MarketWindow,
+    type MarketHeatmapResponse,
+    type MarketTrendsResponse,
+    type MarketLiquidityResponse,
+    type MarketAnomaliesResponse,
+    type CollectSaleHistoryResponse,
+    type PortfolioIntelligenceResponse,
+    type PortfolioIntelligenceWindow,
+    type TradingSignalsResponse,
+    type BacktestCreatePayload,
+    type BacktestRunView,
+    type AiAnalystStatusResponse,
+    type AnalystAnswer,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -41,6 +55,12 @@
   import DealCalculator from "$lib/components/trading/DealCalculator.svelte";
   import SavedDealsPanel from "$lib/components/trading/SavedDealsPanel.svelte";
   import MarketOverviewPanel from "$lib/components/trading/MarketOverviewPanel.svelte";
+  import IntelligenceDashboardPanel from "$lib/components/trading/IntelligenceDashboardPanel.svelte";
+  import MarketExpansionPanel from "$lib/components/trading/MarketExpansionPanel.svelte";
+  import PortfolioIntelligencePanel from "$lib/components/trading/PortfolioIntelligencePanel.svelte";
+  import TradingSignalsPanel from "$lib/components/trading/TradingSignalsPanel.svelte";
+  import BacktestingPanel from "$lib/components/trading/BacktestingPanel.svelte";
+  import AnalystPanel from "$lib/components/trading/AnalystPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -130,11 +150,61 @@
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
 
+  // AI Trading Analyst (2.18.4) state — optional, disabled by default.
+  let analystStatus = $state<AiAnalystStatusResponse | null>(null);
+  let analystStatusError = $state<string | null>(null);
+  let analystAnswer = $state<AnalystAnswer | null>(null);
+  let analystAsking = $state(false);
+  let analystError = $state<string | null>(null);
+
+  // Trading Signals & Backtesting (2.18.3) state.
+  let signals = $state<TradingSignalsResponse | null>(null);
+  let signalsLoading = $state(false);
+  let signalsError = $state<string | null>(null);
+  let signalsSeq = 0;
+  let backtestRuns = $state<BacktestRunView[]>([]);
+  let backtestSelected = $state<BacktestRunView | null>(null);
+  let backtestLoading = $state(false);
+  let backtestRunning = $state(false);
+  let backtestError = $state<string | null>(null);
+  let backtestSeq = 0;
+  let compareIds = $state<string[]>([]);
+  let backtestComparison = $state<{ runs: BacktestRunView[]; disclosures: string[] } | null>(null);
+
+  // Portfolio Intelligence (2.18.2) state.
+  let portfolioIntelWindow = $state<PortfolioIntelligenceWindow>("90d");
+  let portfolioIntel = $state<PortfolioIntelligenceResponse | null>(null);
+  let portfolioIntelLoading = $state(false);
+  let portfolioIntelError = $state<string | null>(null);
+  let portfolioIntelSeq = 0;
+
+  // Market Intelligence Expansion (2.18.1) sale-observation state.
+  let marketWindow = $state<MarketWindow>("30d");
+  let marketHeatmap = $state<MarketHeatmapResponse | null>(null);
+  let marketTrends = $state<MarketTrendsResponse | null>(null);
+  let marketLiquidity = $state<MarketLiquidityResponse | null>(null);
+  let marketAnomalies = $state<MarketAnomaliesResponse | null>(null);
+  let marketExpansionLoading = $state(false);
+  let marketExpansionError = $state<string | null>(null);
+  let marketExpansionSeq = 0;
+  let collectingSales = $state(false);
+  let collectSaleResult = $state<CollectSaleHistoryResponse | null>(null);
+  let collectSaleError = $state<string | null>(null);
+
   // Market Intelligence (2.14.1) price-history state.
   let priceRange = $state<TradingPriceHistoryRange>("30d");
   let priceHistory = $state<TradingItemPriceHistory | null>(null);
   let priceHistoryLoading = $state(false);
   let priceHistorySeq = 0;
+
+  // Trading Intelligence (2.18.0) dashboard state.
+  let intelDashboard = $state<IntelligenceDashboard | null>(null);
+  let intelLoading = $state(false);
+  let intelError = $state<string | null>(null);
+  let intelSeq = 0;
+  let intelChannel = $state<"item_market" | "item_market_anonymous" | "bazaar" | "direct_trade">("item_market");
+  let intelQuantityText = $state("1");
+  let intelSellBasis = $state<"median_30d" | "conservative_quartile_30d">("median_30d");
 
   // Deal Finder (2.14.2) state.
   let dealSegment = $state<DealSegment>("opportunities");
@@ -145,6 +215,8 @@
   let oppMinScoreText = $state("");
   let oppMinMarginText = $state("");
   let oppMaxBuyText = $state("");
+  let oppMinNetProfitText = $state("");
+  let oppMinRoiText = $state("");
   let oppMinConfidence = $state("");
   let oppWatchOnly = $state(false);
   let oppPortOnly = $state(false);
@@ -170,7 +242,11 @@
 
   const TABS = [
     { value: "overview", label: "Overview" },
+    { value: "intelligence", label: "Intelligence" },
     { value: "market", label: "Market" },
+    { value: "signals", label: "Signals" },
+    { value: "backtests", label: "Backtesting" },
+    { value: "analyst", label: "Analyst" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
     { value: "transactions", label: "Transactions" },
@@ -291,11 +367,15 @@
     try {
       const minScoreRaw = oppMinScoreText.trim() === "" ? null : intInputValue(oppMinScoreText);
       const maxBuyRaw = oppMaxBuyText.trim() === "" ? null : moneyInputValue(oppMaxBuyText);
+      const minNetProfitRaw = oppMinNetProfitText.trim() === "" ? null : moneyInputValue(oppMinNetProfitText);
+      const minRoiRaw = oppNum(oppMinRoiText);
       const res = await endpoints.tradingOpportunities({
         q: oppQ.trim() || undefined,
         minMarginPct: oppNum(oppMinMarginText),
         minScore: minScoreRaw != null && !Number.isNaN(minScoreRaw) ? minScoreRaw : undefined,
         maxBuyPrice: maxBuyRaw != null && !Number.isNaN(maxBuyRaw) ? maxBuyRaw : undefined,
+        minNetProfit: minNetProfitRaw != null && !Number.isNaN(minNetProfitRaw) ? minNetProfitRaw : undefined,
+        minRoiPct: minRoiRaw ?? undefined,
         minConfidence: oppMinConfidence || undefined,
         watchlistOnly: oppWatchOnly,
         portfolioOnly: oppPortOnly,
@@ -415,12 +495,164 @@
     }
   }
 
+  async function loadAnalystStatus() {
+    analystStatusError = null;
+    try {
+      analystStatus = await endpoints.aiAnalystStatus();
+    } catch (err) {
+      analystStatusError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    }
+  }
+
+  async function askAnalyst(question: string) {
+    analystAsking = true;
+    analystError = null;
+    try {
+      analystAnswer = await endpoints.aiAnalystAsk(question);
+    } catch (err) {
+      analystError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      analystAsking = false;
+    }
+  }
+
+  async function loadSignals() {
+    const seq = ++signalsSeq;
+    signalsLoading = true;
+    signalsError = null;
+    try {
+      const data = await endpoints.tradingSignals();
+      if (seq === signalsSeq) signals = data;
+    } catch (err) {
+      if (seq === signalsSeq) signalsError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === signalsSeq) signalsLoading = false;
+    }
+  }
+
+  async function loadBacktests() {
+    const seq = ++backtestSeq;
+    backtestLoading = true;
+    backtestError = null;
+    try {
+      const data = await endpoints.tradingListBacktests();
+      if (seq === backtestSeq) {
+        backtestRuns = data;
+        if (!backtestSelected && data.length > 0) backtestSelected = data[0]!;
+      }
+    } catch (err) {
+      if (seq === backtestSeq) backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === backtestSeq) backtestLoading = false;
+    }
+  }
+
+  async function runBacktest(input: BacktestCreatePayload) {
+    backtestRunning = true;
+    backtestError = null;
+    backtestComparison = null;
+    try {
+      const created = await endpoints.tradingRunBacktest(input);
+      backtestSelected = created;
+      backtestRuns = [created, ...backtestRuns.filter((r) => r.id !== created.id)];
+    } catch (err) {
+      backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      backtestRunning = false;
+    }
+  }
+
+  async function compareSelectedBacktests() {
+    backtestError = null;
+    try {
+      backtestComparison = await endpoints.tradingCompareBacktests(compareIds);
+    } catch (err) {
+      backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    }
+  }
+
+  async function loadPortfolioIntelligence() {
+    const seq = ++portfolioIntelSeq;
+    portfolioIntelLoading = true;
+    portfolioIntelError = null;
+    try {
+      const data = await endpoints.tradingPortfolioIntelligence(portfolioIntelWindow);
+      if (seq === portfolioIntelSeq) portfolioIntel = data;
+    } catch (err) {
+      if (seq === portfolioIntelSeq) portfolioIntelError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === portfolioIntelSeq) portfolioIntelLoading = false;
+    }
+  }
+
+  async function loadMarketExpansion() {
+    const seq = ++marketExpansionSeq;
+    marketExpansionLoading = true;
+    marketExpansionError = null;
+    try {
+      // 2.18.5: one HTTP request / one DB snapshot instead of 4 parallel
+      // requests each re-reading the same market inputs (12 DB reads → 3).
+      const expansion = await endpoints.tradingMarketExpansion(marketWindow);
+      if (seq === marketExpansionSeq) {
+        marketHeatmap = expansion.heatmap;
+        marketTrends = expansion.trends;
+        marketLiquidity = expansion.liquidity;
+        marketAnomalies = expansion.anomalies;
+      }
+    } catch (err) {
+      if (seq === marketExpansionSeq) marketExpansionError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === marketExpansionSeq) marketExpansionLoading = false;
+    }
+  }
+
+  async function collectSaleHistory(itemIds: number[]) {
+    collectingSales = true;
+    collectSaleError = null;
+    collectSaleResult = null;
+    try {
+      collectSaleResult = await endpoints.tradingCollectSaleHistory(itemIds);
+      await loadMarketExpansion();
+    } catch (err) {
+      collectSaleError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      collectingSales = false;
+    }
+  }
+
+  async function loadIntelligenceDashboard() {
+    const seq = ++intelSeq;
+    intelLoading = true;
+    intelError = null;
+    try {
+      const qty = intInputValue(intelQuantityText);
+      const data = await endpoints.tradingIntelligenceDashboard({
+        channel: intelChannel,
+        quantity: qty != null && !Number.isNaN(qty) && qty > 0 ? qty : 1,
+        sellPriceBasis: intelSellBasis,
+      });
+      if (seq === intelSeq) intelDashboard = data;
+    } catch (err) {
+      if (seq === intelSeq) intelError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === intelSeq) intelLoading = false;
+    }
+  }
+
   onMount(() => {
     tab = parseTradingTab(window.location.search);
     itemId = parseItemId(window.location.search);
     void loadAll();
     if (tab === "deals") void loadOpportunities(true);
-    if (tab === "market") void loadMarketOverview();
+    if (tab === "market") {
+      void loadMarketOverview();
+      void loadMarketExpansion();
+    }
+    if (tab === "intelligence") void loadIntelligenceDashboard();
+    if (tab === "portfolio") void loadPortfolioIntelligence();
+    if (tab === "signals") void loadSignals();
+    if (tab === "backtests") void loadBacktests();
+    if (tab === "analyst") void loadAnalystStatus();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -428,7 +660,15 @@
     if (item != null) itemId = item;
     if (next === "item" && itemId != null) void loadIntel(itemId);
     if (next === "deals" && opps.length === 0) void loadOpportunities(true);
-    if (next === "market" && marketOverview == null) void loadMarketOverview();
+    if (next === "market") {
+      if (marketOverview == null) void loadMarketOverview();
+      if (marketHeatmap == null) void loadMarketExpansion();
+    }
+    if (next === "intelligence" && intelDashboard == null) void loadIntelligenceDashboard();
+    if (next === "portfolio" && portfolioIntel == null) void loadPortfolioIntelligence();
+    if (next === "signals" && signals == null) void loadSignals();
+    if (next === "backtests" && backtestRuns.length === 0) void loadBacktests();
+    if (next === "analyst" && analystStatus == null) void loadAnalystStatus();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -443,6 +683,7 @@
     try {
       await fn();
       await loadAll();
+      if (tab === "portfolio") void loadPortfolioIntelligence();
     } catch (err) {
       actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
@@ -459,6 +700,7 @@
       editingTx = null;
       showTxForm = false;
       await loadAll();
+      void loadPortfolioIntelligence();
     } catch (err) {
       actionError = err instanceof ApiClientError ? err.message : (err as Error).message;
     } finally {
@@ -684,8 +926,98 @@
     {/if}
   {/if}
 
+  {#if tab === "intelligence"}
+    <Panel title="Opportunity assumptions" caption="All net-profit, ROI and score figures on the Intelligence dashboard use these explicit assumptions — never a guaranteed sale price">
+      <div class="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label class="section-label" for="intel-channel">Sale channel (fee preset)</label>
+          <select id="intel-channel" class="input w-full" bind:value={intelChannel} onchange={() => void loadIntelligenceDashboard()}>
+            <option value="item_market">Item Market (5% assumption)</option>
+            <option value="item_market_anonymous">Anonymous listing (15% assumption)</option>
+            <option value="bazaar">Own Bazaar (0% assumption)</option>
+            <option value="direct_trade">Direct trade (0% assumption)</option>
+          </select>
+        </div>
+        <div>
+          <label class="section-label" for="intel-qty">Quantity</label>
+          <input id="intel-qty" class="input tnum w-full" type="text" inputmode="numeric" bind:value={intelQuantityText} onchange={() => void loadIntelligenceDashboard()} />
+        </div>
+        <div>
+          <label class="section-label" for="intel-basis">Expected sale price basis</label>
+          <select id="intel-basis" class="input w-full" bind:value={intelSellBasis} onchange={() => void loadIntelligenceDashboard()}>
+            <option value="median_30d">30-day median (observed)</option>
+            <option value="conservative_quartile_30d">Lower quartile (conservative)</option>
+          </select>
+        </div>
+      </div>
+    </Panel>
+    <IntelligenceDashboardPanel
+      data={intelDashboard}
+      loading={intelLoading}
+      error={intelError}
+      onRetry={() => void loadIntelligenceDashboard()}
+      onInspectItem={(id) => openItem(id)}
+    />
+  {/if}
+
   {#if tab === "market"}
     <MarketOverviewPanel data={marketOverview} loading={marketLoading} error={marketError} onRetry={() => void loadMarketOverview()} />
+    <MarketExpansionPanel
+      window={marketWindow}
+      coverage={marketHeatmap?.coverage ?? null}
+      heatmap={marketHeatmap}
+      trends={marketTrends}
+      liquidity={marketLiquidity}
+      anomalies={marketAnomalies}
+      loading={marketExpansionLoading}
+      error={marketExpansionError}
+      collecting={collectingSales}
+      collectResult={collectSaleResult}
+      collectError={collectSaleError}
+      onWindowChange={(w) => { marketWindow = w; void loadMarketExpansion(); }}
+      onCollect={(ids) => void collectSaleHistory(ids)}
+    />
+  {/if}
+
+  {#if tab === "signals"}
+    <div class="mt-6">
+      <TradingSignalsPanel data={signals} loading={signalsLoading} error={signalsError} onRetry={() => void loadSignals()} />
+    </div>
+  {/if}
+
+  {#if tab === "backtests"}
+    <div class="mt-6">
+      <BacktestingPanel
+        runs={backtestRuns}
+        selected={backtestSelected}
+        comparison={backtestComparison}
+        {compareIds}
+        loading={backtestLoading}
+        running={backtestRunning}
+        error={backtestError}
+        onRun={(input) => void runBacktest(input)}
+        onSelect={(r) => (backtestSelected = r)}
+        onToggleCompare={(id) => {
+          compareIds = compareIds.includes(id) ? compareIds.filter((x) => x !== id) : [...compareIds, id].slice(0, 5);
+          backtestComparison = null;
+        }}
+        onCompare={() => void compareSelectedBacktests()}
+        onClearCompare={() => { compareIds = []; backtestComparison = null; }}
+        onRetry={() => void loadBacktests()}
+      />
+    </div>
+  {/if}
+
+  {#if tab === "analyst"}
+    <AnalystPanel
+      status={analystStatus}
+      answer={analystAnswer}
+      statusError={analystStatusError}
+      asking={analystAsking}
+      error={analystError}
+      onAsk={(q) => void askAnalyst(q)}
+      onRetryStatus={() => void loadAnalystStatus()}
+    />
   {/if}
 
   {#if tab === "watchlist"}
@@ -833,6 +1165,14 @@
           <p class="mt-2 text-xs text-fg-faint">* Realized excludes sales whose cost basis was unknown — shown incomplete, never estimated. ~ = valued at the current catalog price.</p>
         {/if}
       </Panel>
+      <PortfolioIntelligencePanel
+        data={portfolioIntel}
+        window={portfolioIntelWindow}
+        loading={portfolioIntelLoading}
+        error={portfolioIntelError}
+        onWindowChange={(w) => { portfolioIntelWindow = w; void loadPortfolioIntelligence(); }}
+        onRetry={() => void loadPortfolioIntelligence()}
+      />
     </div>
   {/if}
 
@@ -1105,6 +1445,14 @@
               <input id="opp-maxbuy" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMaxBuyText} />
             </div>
             <div>
+              <label class="section-label" for="opp-minnet">Minimum net profit $</label>
+              <input id="opp-minnet" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMinNetProfitText} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-minroi">Minimum ROI %</label>
+              <input id="opp-minroi" class="input tnum w-full" type="text" inputmode="decimal" placeholder="any" bind:value={oppMinRoiText} />
+            </div>
+            <div>
               <label class="section-label" for="opp-conf">Data confidence</label>
               <select id="opp-conf" class="input w-full" bind:value={oppMinConfidence}>
                 <option value="">Any passing gates</option>
@@ -1149,7 +1497,7 @@
                     <th class="text-right">Median 30d</th>
                     <th class="text-right">Deviation</th>
                     <th class="text-right">Theoretical net*</th>
-                    <th class="text-right">Score</th>
+                    <th class="text-right">Score (v1 / v2)</th>
                     <th>Data conf.</th>
                     <th>Liquidity</th>
                     <th>Last obs.</th>
@@ -1164,12 +1512,31 @@
                           {o.type ?? ""}{o.onWatchlist ? " · Watchlist" : ""}{o.inPortfolio ? " · Portfolio" : ""}{o.targetMatches ? " · Target met" : ""}
                           {#each o.signals as s (s)} · {dealSignalLabel(s)}{/each}
                         </span>
+                        {#if o.intelligence}
+                          {@const intel = o.intelligence}
+                          <details class="mt-1 text-xs">
+                            <summary class="cursor-pointer text-fg-faint">Score breakdown &amp; evidence</summary>
+                            <div class="mt-1 max-w-md rounded border border-[var(--ts-border)] p-2 text-left">
+                              <p class="font-medium">v2 score {intel.score ?? "—"} / cap {intel.scoreCap} · {intel.dataQuality} quality · {intel.freshness.status}</p>
+                              {#if intel.economics}
+                                <p class="text-fg-faint">Est. net {formatMoneyFull(intel.economics.netProfit)} · ROI {formatChangePct(intel.economics.roiPct)} · sell basis {intel.economics.sellPriceBasis} · {intel.economics.feeBps} bps fee</p>
+                              {/if}
+                              <p class="text-fg-faint">Liquidity: {liquidityTierLabel(intel.liquidityEvidence.tier)} · circulation {intel.liquidityEvidence.circulationObserved ?? "unknown"}</p>
+                              <ul class="mt-1 list-disc pl-4">
+                                {#each intel.factors as factor (factor.key)}
+                                  <li><strong>{factor.label}</strong> {factor.points}/{factor.max} — {factor.evidence}</li>
+                                {/each}
+                              </ul>
+                              {#if intel.qualityReasons.length > 0}<p class="mt-1 text-fg-faint">Quality: {intel.qualityReasons.join(", ")}</p>{/if}
+                            </div>
+                          </details>
+                        {/if}
                       </td>
                       <td class="tnum text-right">{o.currentPrice != null ? `~${formatMoneyFull(o.currentPrice)}` : "—"}</td>
                       <td class="tnum text-right">{o.referencePrice != null ? formatMoneyFull(o.referencePrice) : "—"}</td>
                       <td class="tnum text-right {o.deviationPct != null && o.deviationPct < 0 ? 'text-positive' : o.deviationPct != null && o.deviationPct > 0 ? 'text-negative' : ''}">{formatChangePct(o.deviationPct)}</td>
                       <td class="tnum text-right">{o.theoreticalNetPerUnit != null ? `${formatSignedMoneyCompact(o.theoreticalNetPerUnit)} (${formatChangePct(o.theoreticalNetPct)})` : "—"}</td>
-                      <td class="tnum text-right font-medium" title={o.scoreFactors.map((f) => `${f.label}: ${f.points}/${f.max}`).join(" · ")}>{o.opportunityScore ?? "—"}</td>
+                      <td class="tnum text-right font-medium" title={o.scoreFactors.map((f) => `${f.label}: ${f.points}/${f.max}`).join(" · ")}>{o.opportunityScore ?? "—"} / {o.intelligence?.score ?? "—"}</td>
                       <td>{dealConfidenceLabel(o.dataConfidence)}</td>
                       <td>{liquidityTierLabel(o.liquidityTier)}</td>
                       <td class="whitespace-nowrap">{o.lastObservedAt ? formatRelative(o.lastObservedAt) : "—"}</td>

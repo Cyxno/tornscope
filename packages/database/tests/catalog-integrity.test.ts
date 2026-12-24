@@ -15,6 +15,7 @@ const suite = dbUrl ? describe : describe.skip;
 const db = getPrismaClient();
 
 const TEST_ITEM = 9_999_001;
+const TZ_ITEM = 9_999_002;
 
 beforeAll(async () => {
   // Start from a known price.
@@ -45,6 +46,35 @@ suite("catalog price integrity", () => {
     const after = await db.tornItemCatalog.findUnique({ where: { itemId: TEST_ITEM } });
     expect(after?.marketPrice).toBe(900_000n);
     expect(after!.updatedAt.getTime()).toBeGreaterThanOrEqual(before!.updatedAt.getTime());
+  });
+
+  it("2.18.6: writes UTC updatedAt even on a non-UTC PostgreSQL session timezone", async () => {
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL TIME ZONE 'Europe/Amsterdam'");
+      const before = Date.now();
+      await upsertCatalogEntries(tx, [
+        { itemId: TZ_ITEM, name: "Timezone Test Item", type: "Other", marketPrice: BigInt(123_456) },
+      ]);
+      const row = await tx.tornItemCatalog.findUnique({ where: { itemId: TZ_ITEM } });
+      const after = Date.now();
+      expect(row).not.toBeNull();
+      // Pre-2.18.6 raw `now()` stored Amsterdam local wall time into a
+      // timestamp-without-time-zone column, so Prisma read it up to +1/+2h
+      // in the future. UTC wall time stays within the insert window.
+      expect(row!.updatedAt.getTime()).toBeGreaterThanOrEqual(before - 5_000);
+      expect(row!.updatedAt.getTime()).toBeLessThanOrEqual(after + 5_000);
+      await tx.$executeRawUnsafe("SET LOCAL TIME ZONE 'Europe/Amsterdam'");
+      const beforeUpdate = Date.now();
+      await upsertCatalogEntries(tx, [
+        { itemId: TZ_ITEM, name: "Timezone Test Item", type: "Other", marketPrice: BigInt(123_457) },
+      ]);
+      const updated = await tx.tornItemCatalog.findUnique({ where: { itemId: TZ_ITEM } });
+      const afterUpdate = Date.now();
+      expect(updated!.marketPrice).toBe(123_457n);
+      expect(updated!.updatedAt.getTime()).toBeGreaterThanOrEqual(beforeUpdate - 5_000);
+      expect(updated!.updatedAt.getTime()).toBeLessThanOrEqual(afterUpdate + 5_000);
+    });
+    await db.tornItemCatalog.deleteMany({ where: { itemId: TZ_ITEM } });
   });
 
   it("the demo seed never writes to the shared catalog (source-level guard)", async () => {

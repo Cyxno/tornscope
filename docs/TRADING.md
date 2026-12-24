@@ -356,3 +356,50 @@ via the §7 unique constraint; opt out with
 `COMPANION_ENABLED=false`. Full architecture/security/API reference and
 installation guide: `docs/TRADING-COMPANION.md`,
 `docs/COMPANION-INSTALL.md`, `docs/SNAPSHOT-EARLY-TRIGGER.md`.
+
+## 11. Trading Intelligence (2.18.0)
+
+Additive v2 opportunity intelligence beside the unchanged v1 Deal Finder
+contract (§9): migration 43 captures real Torn-reported `circulation` from the
+existing daily `/torn/items?cat=All` sync (zero extra Torn calls), and
+`packages/analytics/src/trading-intelligence.ts` computes deterministic BigInt
+opportunity economics, an 8-factor explainable score with exact numeric
+evidence, and independent data-quality/freshness/outlier classifications. The
+Trading hub gains an **Intelligence** tab, `GET /api/trading/intelligence/dashboard`,
+and v2 Deal Finder filters/sorts (`minNetProfit`, `minRoiPct`, `channel`,
+`quantity`, `feeBps`, `sellPriceBasis`, `sort=roi|netProfit`). Selling activity
+stays 0 with an explicit reason until real `itemhistory` sale days exist
+(2.18.1). Full formulas, provenance, caps and semantics:
+[TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).
+
+## 12. 2.18.5 corrective patch (API & data boundaries)
+
+Additive migration 47 adds real user FKs with `ON DELETE CASCADE` to
+`TradingBacktestRun` and `AiAnalystQuery`, so profile deletion no longer leaves
+orphaned audit rows. `GET /api/trading/market/expansion?window=30d|90d|180d&items=50`
+returns `{ heatmap, trends, liquidity, anomalies }` from one bounded DB snapshot
+(3 reads instead of 12); the four individual `/api/trading/market/*` endpoints
+remain unchanged. Market responses append explicit truncation disclosures when
+any bounded read (2000 catalog items / 20,000 sale rows / 40,000 snapshots) is
+hit. Portfolio allocation shares/HHI now use one consistent valuation basis,
+journal replay keeps the newest 2000 transactions, and unknown cash amounts
+stay `null`. Backtest sale-day evidence is evaluated point-in-time
+(`observedDay <= decisionDay`). Optional AI provider mode is DNS-pinned with no
+redirects and deterministic fact-grounded claims. See
+[RELEASE-NOTES-2.18.5.md](RELEASE-NOTES-2.18.5.md) and
+[TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).
+
+> **2.18.6 correction:** the independent audit of 2.18.5 concluded NOT APPROVED.
+> Backtest sale evidence shown above as `observedDay <= decisionDay` is
+> superseded by the strictly prior UTC-day window (H-1); signals circulation
+> evidence is newest-first capped (10,000) with `truncation.circulation` metadata
+> and disclosure (M-1); AI counts come from final retained claims (M-2), the
+> validator covers `missing_information` and signed/bare numeric statements
+> (L-1), IPv6 SSRF validation parses canonical bytes (L-2); portfolio
+> `averageHoldingDays` is `null` with disclosure when acquisition history is
+> incomplete (L-4); storage/tests use explicit UTC wall times, frozen clocks and
+> isolated repeatable-read bucket probes, including Deal Finder raw
+> market-overview window literals under non-UTC DB sessions (L-3). See
+> [RELEASE-NOTES-2.18.6.md](RELEASE-NOTES-2.18.6.md) and
+> [TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md). Migration 47 remains gated
+> on production-copy rehearsal and release-owner approval.

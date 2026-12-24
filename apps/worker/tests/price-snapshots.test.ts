@@ -5,6 +5,7 @@ import {
   PRICE_SNAPSHOT_SOURCE,
   applyCatalogPriceSanity,
   isCatalogPriceOutlier,
+  parseCatalogCirculation,
   parseCatalogMarketPrice,
   recordCatalogPriceSnapshots,
   selectPriceSnapshotRows,
@@ -26,6 +27,20 @@ const entry = (itemId: number, marketPrice: bigint | null): CatalogEntry => ({
 });
 
 const AT = new Date("2026-12-12T13:45:30.000Z");
+
+describe("parseCatalogCirculation (2.18.0)", () => {
+  it("accepts non-negative safe integers including 0 and rejects junk", () => {
+    expect(parseCatalogCirculation(0)).toBe(0n);
+    expect(parseCatalogCirculation(42)).toBe(42n);
+    expect(parseCatalogCirculation(Number.MAX_SAFE_INTEGER)).toBe(BigInt(Number.MAX_SAFE_INTEGER));
+    expect(parseCatalogCirculation(-1)).toBeNull();
+    expect(parseCatalogCirculation(1.5)).toBeNull();
+    expect(parseCatalogCirculation(Number.NaN)).toBeNull();
+    expect(parseCatalogCirculation(Number.MAX_SAFE_INTEGER + 1)).toBeNull();
+    expect(parseCatalogCirculation("10")).toBeNull();
+    expect(parseCatalogCirculation(null)).toBeNull();
+  });
+});
 
 describe("utcDayStart", () => {
   it("truncates to UTC midnight", () => {
@@ -49,8 +64,14 @@ describe("selectPriceSnapshotRows", () => {
         observedDay: new Date("2026-12-12T00:00:00.000Z"),
         source: PRICE_SNAPSHOT_SOURCE,
         quality: PRICE_SNAPSHOT_QUALITY_OBSERVED,
+        circulation: null,
       },
     ]);
+  });
+
+  it("carries observed circulation into snapshot rows (2.18.0)", () => {
+    const rows = selectPriceSnapshotRows([{ ...entry(1, 500n), circulation: 4321n }], AT, new Set());
+    expect(rows[0]!.circulation).toBe(4321n);
   });
 
   it("duplicate itemIds keep the first positive price once", () => {

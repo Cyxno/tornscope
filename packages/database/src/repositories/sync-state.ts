@@ -43,15 +43,17 @@ export type SyncStateRow = {
 /** Ensure sync_state rows exist for every resource of a user. */
 export async function ensureSyncStates(db: PrismaClientType, userId: string, frequencies?: Partial<Record<SyncResource, number>>): Promise<void> {
   const defaults = { ...DEFAULT_SYNC_FREQUENCIES_SECONDS, ...frequencies };
-  await db.$transaction(
-    Object.entries(defaults).map(([resource, frequencySeconds]) =>
-      db.syncState.upsert({
-        where: { userId_resource: { userId, resource } },
-        create: { userId, resource, frequencySeconds },
-        update: {},
-      })
-    )
-  );
+  // Single atomic INSERT ... ON CONFLICT DO NOTHING: concurrent callers for
+  // the same user (e.g. saveApiKey racing the scheduler's first tick) must
+  // not fail with a unique-constraint error or overwrite existing state.
+  await db.syncState.createMany({
+    data: Object.entries(defaults).map(([resource, frequencySeconds]) => ({
+      userId,
+      resource,
+      frequencySeconds,
+    })),
+    skipDuplicates: true,
+  });
 }
 
 /** Read stale "running" states: no progress for this long = crashed worker. */
