@@ -65,8 +65,10 @@ copy. No push, tag, merge, release or deploy was performed.
 - **Parallel-safe verification tests:** global market truncation/parity tests
   read from one repeatable-read transaction with fixed time (net-zero fixture
   rows, invisible to other suites), and the portfolio replay determinism test
-  freezes `Date.now` for both calls (`1cfc680`, `7fa5355`). Production market
-  getters keep their defaults; optional read deps are used only by tests.
+  freezes `Date.now` for both calls (`1cfc680`, `7fa5355`), and the 180d
+  coverage assertion excludes foreign observations inside a rollback-only
+  transaction (`0930077`). Production market getters keep their defaults;
+  optional read deps are used only by tests.
 
 ## Full details
 
