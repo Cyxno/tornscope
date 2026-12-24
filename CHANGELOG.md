@@ -4,6 +4,18 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.0 — Trading Intelligence Foundation
+
+Additive Trading Intelligence layer on the existing Deal Finder observation
+scanner: real Torn-reported `circulation` captured from the daily catalog sync
+(expand-only migration 43, zero extra Torn requests), deterministic BigInt
+opportunity economics, an 8-factor explainable v2 score with explicit numeric
+evidence, quality/freshness/outlier classification, a new Trading **Intelligence**
+tab and dashboard API, and v2 Deal Finder filters/sorts. The v1 contract, hard
+gates, alert evaluator and journal replay semantics are unchanged.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.0.md) · [formulas & semantics](docs/TRADING-INTELLIGENCE.md) · [migration delta](docs/DATABASE-MIGRATIONS.md).
+
 ## 2.16.0 — Full Quality Remediation
 
 Closes the 58-finding 2.15.2 quality audit (44 PASS, 14 PARTIAL with

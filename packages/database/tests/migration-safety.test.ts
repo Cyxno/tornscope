@@ -220,6 +220,20 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).not.toMatch(/\bADD\s+COLUMN\b/i);
   });
 
+  it("2.18.0: circulation migration is metadata-only expand-only nullable ADD COLUMN", () => {
+    const name = "20261224120000_trading_intelligence_circulation";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql.match(/ADD COLUMN "circulation" BIGINT/g) ?? []).toHaveLength(2);
+    expect(sql).toContain('ALTER TABLE "TornItemCatalog" ADD COLUMN "circulation" BIGINT;');
+    expect(sql).toContain('ALTER TABLE "TornItemPriceSnapshot" ADD COLUMN "circulation" BIGINT;');
+    expect(sql).not.toMatch(/\bDEFAULT\b|\bNOT NULL\b|\b(DROP|CREATE|UPDATE|DELETE)\b/i);
+    expect(sql).not.toMatch(/CREATE\s+(UNIQUE\s+)?INDEX/i);
+  });
+
   /* ---------------------------------------------------------------------- */
   /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
   /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */

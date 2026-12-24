@@ -301,6 +301,10 @@ export const TornItemSchema = loose({
   // through; the worker's parseCatalogMarketPrice guard decides per item
   // whether it is a usable positive safe-integer price.
   value: loose({ market_price: z.unknown().optional() }).nullable().optional(),
+  // 2.18.0: real circulation count from /torn/items?cat=All. Defensive
+  // `unknown` — one malformed value must never abort catalog+snapshot sync;
+  // the worker parses it with the same positive-safe-integer guard.
+  circulation: z.unknown().optional(),
 });
 export type TornItem = z.infer<typeof TornItemSchema>;
 

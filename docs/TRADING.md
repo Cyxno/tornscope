@@ -356,3 +356,18 @@ via the §7 unique constraint; opt out with
 `COMPANION_ENABLED=false`. Full architecture/security/API reference and
 installation guide: `docs/TRADING-COMPANION.md`,
 `docs/COMPANION-INSTALL.md`, `docs/SNAPSHOT-EARLY-TRIGGER.md`.
+
+## 11. Trading Intelligence (2.18.0)
+
+Additive v2 opportunity intelligence beside the unchanged v1 Deal Finder
+contract (§9): migration 43 captures real Torn-reported `circulation` from the
+existing daily `/torn/items?cat=All` sync (zero extra Torn calls), and
+`packages/analytics/src/trading-intelligence.ts` computes deterministic BigInt
+opportunity economics, an 8-factor explainable score with exact numeric
+evidence, and independent data-quality/freshness/outlier classifications. The
+Trading hub gains an **Intelligence** tab, `GET /api/trading/intelligence/dashboard`,
+and v2 Deal Finder filters/sorts (`minNetProfit`, `minRoiPct`, `channel`,
+`quantity`, `feeBps`, `sellPriceBasis`, `sort=roi|netProfit`). Selling activity
+stays 0 with an explicit reason until real `itemhistory` sale days exist
+(2.18.1). Full formulas, provenance, caps and semantics:
+[TRADING-INTELLIGENCE.md](TRADING-INTELLIGENCE.md).

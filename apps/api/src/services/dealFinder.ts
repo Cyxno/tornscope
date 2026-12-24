@@ -11,13 +11,18 @@
  * a position.
  */
 import {
+  assessDataQuality,
+  buildOpportunityIntelligence,
   buildTradingMarketView,
+  calculateOpportunityEconomics,
+  classifyPriceOutlier,
   DEAL_FUTURE_TOLERANCE_SECONDS,
   DEAL_MAX_OBSERVATION_AGE_SECONDS,
   DEAL_MIN_DISTINCT_DAYS_30D,
   DEAL_WINDOW_30D_SECONDS,
   DEAL_WINDOW_7D_SECONDS,
   evaluatePriceTarget,
+  expectedSalePriceFromPoints,
   summarizeDealObservations,
   type DealObservationSummary,
 } from "@tornscope/analytics";
@@ -27,7 +32,9 @@ import {
   dealFeePreset,
   type DealChannel,
   type DealEvaluationView,
+  type IntelligenceSellPriceBasis,
   type MarketOverviewResponse,
+  type OpportunityIntelligence,
   type DealItemAnalysis,
   type SavedDealCreateInput,
   type SavedDealUpdateInput,
@@ -42,11 +49,13 @@ type Db = ReturnType<typeof getPrismaClient>;
 const sec = (d: Date | null | undefined): number | null => (d ? Math.floor(d.getTime() / 1000) : null);
 const num = (b: bigint | null | undefined): number | null => (b == null ? null : Number(b));
 
-interface CatalogRow {
+export interface CatalogRow {
   itemId: number;
   name: string;
   type: string;
   marketPrice: bigint | null;
+  /** 2.18.0: real circulation from /torn/items (null = unknown). */
+  circulation?: bigint | null;
 }
 
 async function loadCatalogByIds(db: Db, ids: readonly number[]): Promise<Map<number, CatalogRow>> {
@@ -63,7 +72,8 @@ function toEvaluationView(
   itemId: number,
   catalog: CatalogRow | undefined,
   summary: DealObservationSummary,
-  flags: { onWatchlist: boolean; inPortfolio: boolean; targetMatches: boolean }
+  flags: { onWatchlist: boolean; inPortfolio: boolean; targetMatches: boolean },
+  intelligence?: OpportunityIntelligence
 ): DealEvaluationView {
   return {
     itemId,
@@ -94,7 +104,72 @@ function toEvaluationView(
     onWatchlist: flags.onWatchlist,
     inPortfolio: flags.inPortfolio,
     targetMatches: flags.targetMatches,
+    ...(intelligence ? { intelligence } : {}),
   };
+}
+
+/**
+ * 2.18.0 Trading Intelligence enrichment — deterministic, evidence-bound.
+ * Uses only observed points + real catalog circulation; sale-day counts come
+ * from the optional 2.18.1 map and stay null (0 score points) when absent.
+ */
+export interface IntelligenceOptions {
+  channel?: DealChannel;
+  quantity?: number;
+  feeBps?: number;
+  sellPriceBasis?: IntelligenceSellPriceBasis;
+  saleDaysByItem?: ReadonlyMap<number, number>;
+}
+
+function coefficientOfVariation(prices: readonly number[]): number | null {
+  if (prices.length < 2) return null;
+  const mean = prices.reduce((s, p) => s + p, 0) / prices.length;
+  if (mean <= 0) return null;
+  const variance = prices.reduce((s, p) => s + (p - mean) ** 2, 0) / prices.length;
+  return Math.round((Math.sqrt(variance) / mean) * 10_000) / 10_000;
+}
+
+export function buildIntelligenceForItem(
+  catalog: CatalogRow | undefined,
+  summary: DealObservationSummary,
+  points: readonly TradingPricePoint[],
+  nowSec: number,
+  opts: IntelligenceOptions
+): OpportunityIntelligence {
+  const ageSeconds = summary.lastObservedAt != null ? Math.max(0, nowSec - summary.lastObservedAt) : null;
+  const outlier = classifyPriceOutlier(summary.currentPrice, summary.median30d);
+  const quality = assessDataQuality({ summary, ageSeconds, outlier });
+  const since30 = nowSec - DEAL_WINDOW_30D_SECONDS;
+  const since7 = nowSec - DEAL_WINDOW_7D_SECONDS;
+  const p30 = points.filter((p) => p.t >= since30 && p.price > 0);
+  const p7 = points.filter((p) => p.t >= since7 && p.price > 0);
+  const basis = opts.sellPriceBasis ?? "median_30d";
+  const lastObservedPrice = p30.length > 0 ? p30[p30.length - 1]!.price : null;
+  const sale = expectedSalePriceFromPoints(p30, basis, summary.median30d, lastObservedPrice);
+  const economics =
+    summary.currentPrice != null && sale.price != null
+      ? calculateOpportunityEconomics({
+          buyPrice: summary.currentPrice,
+          expectedSellPrice: sale.price,
+          sellPriceBasis: sale.basis,
+          quantity: opts.quantity ?? 1,
+          channel: opts.channel ?? "item_market",
+          feeBps: opts.feeBps,
+        })
+      : null;
+  const circulationObserved = catalog?.circulation != null && catalog.circulation >= 0n ? num(catalog.circulation) : null;
+  return buildOpportunityIntelligence({
+    summary,
+    economics,
+    quality: quality.quality,
+    qualityReasons: quality.reasons,
+    outlier,
+    circulationObserved,
+    circulationSource: circulationObserved != null ? "torn_items_market_price" : null,
+    volatility7dCv: coefficientOfVariation(p7.map((p) => p.price)),
+    saleDaysObserved30d: opts.saleDaysByItem?.get(catalog?.itemId ?? -1) ?? null,
+    nowSec,
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -123,7 +198,7 @@ const SCAN_CACHE_TTL_MS = 60_000;
 /** AUD-17: mover candidates considered per overview (lowest itemIds first). */
 const MOVER_CANDIDATE_LIMIT = 500;
 
-interface DealScanData {
+export interface DealScanData {
   catalog: Map<number, CatalogRow>;
   pointsByItem: Map<number, TradingPricePoint[]>;
   lastByItem: Map<number, Date | null>;
@@ -136,7 +211,7 @@ export function clearDealFinderCaches(): void {
   scanCache = null;
 }
 
-async function loadDealScan(nowMs: number): Promise<DealScanData> {
+export async function loadDealScan(nowMs: number): Promise<DealScanData> {
   const now = Date.now();
   if (scanCache && scanCache.expiresAt > now) return scanCache.promise;
   const db = getPrismaClient();
@@ -145,7 +220,7 @@ async function loadDealScan(nowMs: number): Promise<DealScanData> {
     const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
     const catalogRows = await db.tornItemCatalog.findMany({
       where: { marketPrice: { not: null, gt: 0 } },
-      select: { itemId: true, name: true, type: true, marketPrice: true },
+      select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
     });
     const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
     if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map() };
@@ -189,9 +264,9 @@ async function loadDealScan(nowMs: number): Promise<DealScanData> {
 /* Opportunity scanner                                                          */
 /* -------------------------------------------------------------------------- */
 
-export type OpportunitySort = "score" | "margin" | "deviation" | "freshness";
+export type OpportunitySort = "score" | "margin" | "deviation" | "freshness" | "roi" | "netProfit";
 
-export interface OpportunityFilters {
+export interface OpportunityFilters extends IntelligenceOptions {
   q?: string;
   minMarginPct?: number;
   minScore?: number;
@@ -199,6 +274,10 @@ export interface OpportunityFilters {
   minConfidence?: "complete" | "partial";
   watchlistOnly?: boolean;
   portfolioOnly?: boolean;
+  /** 2.18.0: deterministic net-profit / ROI floors (applied using the same
+   *  channel/fee/quantity/sellPriceBasis assumptions shown on the row). */
+  minNetProfit?: number;
+  minRoiPct?: number;
   sort?: OpportunitySort;
   limit: number;
   cursor?: string;
@@ -222,6 +301,10 @@ function sortValue(item: DealEvaluationView, sort: OpportunitySort): number {
       return item.deviationPct ?? SORT_SENTINEL_HIGH;
     case "freshness":
       return item.lastObservedAt ?? 0;
+    case "roi":
+      return item.intelligence?.economics?.roiPct ?? SORT_SENTINEL_LOW;
+    case "netProfit":
+      return item.intelligence?.economics?.netProfit ?? SORT_SENTINEL_LOW;
     default:
       return item.opportunityScore ?? SORT_SENTINEL_LOW;
   }
@@ -307,6 +390,15 @@ export async function getOpportunities(
     // exactly the items whose evidence is at least partial.
     if (filters.minConfidence === "complete" && summary.dataConfidence !== "complete") continue;
     if (filters.minConfidence === "partial" && summary.dataConfidence === "unavailable") continue;
+    const intelligence = buildIntelligenceForItem(
+      cat,
+      summary,
+      pointsByItem.get(itemId) ?? [],
+      nowSec,
+      filters
+    );
+    if (filters.minNetProfit != null && (intelligence.economics?.netProfit == null || intelligence.economics.netProfit < filters.minNetProfit)) continue;
+    if (filters.minRoiPct != null && (intelligence.economics?.roiPct == null || intelligence.economics.roiPct < filters.minRoiPct)) continue;
     const targets = targetsByItem.get(itemId) ?? [];
     // AUD-16 (2.17.0): catalog-based caller — always supply the explicit
     // last-observation freshness (null = zero snapshots ⇒ not fresh),
@@ -321,11 +413,17 @@ export async function getOpportunities(
         }) === true
     );
     items.push(
-      toEvaluationView(itemId, cat, summary, {
-        onWatchlist: watchlistIds.has(itemId),
-        inPortfolio: portfolioIds.has(itemId),
-        targetMatches,
-      })
+      toEvaluationView(
+        itemId,
+        cat,
+        summary,
+        {
+          onWatchlist: watchlistIds.has(itemId),
+          inPortfolio: portfolioIds.has(itemId),
+          targetMatches,
+        },
+        intelligence
+      )
     );
   }
 
@@ -520,7 +618,7 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   const db = getPrismaClient();
   const nowSec = Math.floor(Date.now() / 1000);
   const [catRow, snapDesc, posRow, targetRows, watchRow] = await Promise.all([
-    db.tornItemCatalog.findUnique({ where: { itemId }, select: { itemId: true, name: true, type: true, marketPrice: true } }),
+    db.tornItemCatalog.findUnique({ where: { itemId }, select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true } }),
     db.tornItemPriceSnapshot.findMany({
       where: { itemId },
       orderBy: { observedAt: "desc" },
@@ -597,11 +695,18 @@ export async function getItemAnalysis(userId: string, itemId: number): Promise<D
   }));
 
   const window7 = summarizeWindow7(p7);
-  const base = toEvaluationView(itemId, catRow ?? undefined, summary, {
-    onWatchlist: watchRow != null,
-    inPortfolio: posRow != null && posRow.quantity !== 0,
-    targetMatches: targets.some((t) => t.enabled && t.satisfiedNow === true),
-  });
+  const intelligence = buildIntelligenceForItem(catRow ?? undefined, summary, points, nowSec, {});
+  const base = toEvaluationView(
+    itemId,
+    catRow ?? undefined,
+    summary,
+    {
+      onWatchlist: watchRow != null,
+      inPortfolio: posRow != null && posRow.quantity !== 0,
+      targetMatches: targets.some((t) => t.enabled && t.satisfiedNow === true),
+    },
+    intelligence
+  );
 
   return { ...base, window7d: window7, position, targets };
 }

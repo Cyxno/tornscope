@@ -8,7 +8,8 @@ import { errors } from "../errors.js";
 import { checkRateLimit } from "../ratelimit.js";
 import { createSavedDeal, deleteSavedDeal, getItemAnalysis, getMarketOverview, getOpportunities, listSavedDeals, updateSavedDeal } from "../services/dealFinder.js";
 import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceTarget, deleteTransaction, deleteWatchlistItem, getItemIntelligence, getItemPriceHistory, getTradingOverview, listPortfolio, listPriceTargets, listTransactions, listWatchlist, searchTradingCatalog, updatePositionNote, updatePriceTarget, updateTransaction, updateWatchlistItem } from "../services/trading.js";
-import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, SavedDealCreateInputSchema, SavedDealUpdateInputSchema, TradingPositionUpdateInputSchema, TradingPriceHistoryRangeSchema, TradingPriceTargetCreateInputSchema, TradingPriceTargetUpdateInputSchema, TradingTransactionCreateInputSchema, TradingTransactionTypeSchema, TradingWatchlistCreateInputSchema, TradingWatchlistUpdateInputSchema } from "@tornscope/shared";
+import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, IntelligenceChannelsSchema, IntelligenceSellPriceBasisSchema, SavedDealCreateInputSchema, SavedDealUpdateInputSchema, TradingPositionUpdateInputSchema, TradingPriceHistoryRangeSchema, TradingPriceTargetCreateInputSchema, TradingPriceTargetUpdateInputSchema, TradingTransactionCreateInputSchema, TradingTransactionTypeSchema, TradingWatchlistCreateInputSchema, TradingWatchlistUpdateInputSchema } from "@tornscope/shared";
+import { getIntelligenceDashboard } from "../services/tradingIntelligence.js";
 import { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -159,6 +160,21 @@ export function registerTradingRoutes(app: FastifyInstance): void {
     return getMarketOverview(currentUser(req).id);
   });
 
+  // 2.18.0 Trading Intelligence: additive filters/options on the same
+  // scanner + a coherent dashboard over the same 60s cached market scan.
+  app.get("/api/trading/intelligence/dashboard", async (req) => {
+    const query = z
+      .object({
+        channel: IntelligenceChannelsSchema.optional(),
+        quantity: z.coerce.number().int().min(1).max(10_000).optional(),
+        feeBps: z.coerce.number().int().min(0).max(10_000).optional(),
+        sellPriceBasis: IntelligenceSellPriceBasisSchema.optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return getIntelligenceDashboard(currentUser(req).id, query.data);
+  });
+
   app.get("/api/trading/deals/opportunities", async (req) => {
     const query = z
       .object({
@@ -169,9 +185,15 @@ export function registerTradingRoutes(app: FastifyInstance): void {
         minConfidence: z.enum(["complete", "partial"]).optional(),
         watchlistOnly: z.enum(["true", "false"]).optional(),
         portfolioOnly: z.enum(["true", "false"]).optional(),
-        sort: z.enum(["score", "margin", "deviation", "freshness"]).optional(),
+        sort: z.enum(["score", "margin", "deviation", "freshness", "roi", "netProfit"]).optional(),
         limit: z.coerce.number().int().min(1).max(100).optional(),
         cursor: z.string().max(512).optional(),
+        minNetProfit: z.coerce.number().int().min(-1_000_000_000_000_000).max(1_000_000_000_000_000).optional(),
+        minRoiPct: z.coerce.number().min(-100).max(10_000).optional(),
+        channel: IntelligenceChannelsSchema.optional(),
+        quantity: z.coerce.number().int().min(1).max(10_000).optional(),
+        feeBps: z.coerce.number().int().min(0).max(10_000).optional(),
+        sellPriceBasis: IntelligenceSellPriceBasisSchema.optional(),
       })
       .safeParse(req.query);
     if (!query.success) throw errors.validation(query.error.flatten());
@@ -187,6 +209,12 @@ export function registerTradingRoutes(app: FastifyInstance): void {
       sort: d.sort,
       limit: d.limit ?? 25,
       cursor: d.cursor,
+      minNetProfit: d.minNetProfit,
+      minRoiPct: d.minRoiPct,
+      channel: d.channel,
+      quantity: d.quantity,
+      feeBps: d.feeBps,
+      sellPriceBasis: d.sellPriceBasis,
     });
   });
 

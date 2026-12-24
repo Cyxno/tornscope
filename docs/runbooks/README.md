@@ -13,6 +13,24 @@ branch state (see [docs/audits/2.16.0-remediation-manifest.md](../audits/2.16.0-
 | [master-key-rotation.md](master-key-rotation.md) | Rotating `API_KEY_ENCRYPTION_KEY` (decrypt-all / re-encrypt) |
 | [prod-rehearsal-check-migration.md](prod-rehearsal-check-migration.md) | Required rehearsal before the DB CHECK-constraints migration (AUD-26) |
 
+## 2.18.0 expand-only migration 43 (`20261224120000_trading_intelligence_circulation`)
+
+No rehearsal of CHECK violations is needed: the migration only executes two
+metadata-only `ALTER TABLE … ADD COLUMN "circulation" BIGINT` statements on
+`TornItemCatalog` and `TornItemPriceSnapshot`, with no `NOT NULL`, `DEFAULT`,
+index, row rewrite or constraint validation. Standard deploy order applies
+(backup → one-shot `migrate` service → api/worker/web). Verify afterwards:
+
+```sql
+SELECT count(*) FROM "TornItemCatalog" WHERE "circulation" IS NOT NULL;
+SELECT count(*) FROM "TornItemPriceSnapshot" WHERE "circulation" IS NOT NULL;
+```
+
+Both counts start at 0 and grow with the next daily `torn_catalog` sync;
+`NULL` means unknown circulation (never 0). Rollback is application-only
+(ADR-0001): redeploy the 2.17.x images and leave the two columns in place.
+
 Related: [Sync reliability](../SYNC-RELIABILITY.md) ·
 [Backup & restore](../BACKUP.md) ·
-[Database migrations](../DATABASE-MIGRATIONS.md)
+[Database migrations](../DATABASE-MIGRATIONS.md) ·
+[Trading Intelligence](../TRADING-INTELLIGENCE.md)

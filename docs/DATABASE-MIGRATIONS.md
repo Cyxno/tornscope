@@ -475,3 +475,7 @@ older code, and narrowing it again would fail validation while partial
 rows exist. Pinned by `migration-safety.test.ts` (static file pin +
 live accept/reject proof). Lock class follows migration 41:
 SHARE ROW EXCLUSIVE for the validating scan.
+
+## 2.18.0 Trading Intelligence migration delta
+
+One additive migration: `20261224120000_trading_intelligence_circulation` (43rd). Adds nullable `circulation BIGINT` to `TornItemCatalog` and `TornItemPriceSnapshot`, capturing Torn's real `/torn/items?cat=All` circulation from the existing daily catalog sync (zero marginal Torn API calls). No row is rewritten, no index or constraint is changed; pre-2.18.0 rows read as unknown (`null`), never `0`. Both columns are metadata-only `ADD COLUMN` (brief ACCESS EXCLUSIVE metadata lock, no table rewrite). Rollback is application-only (ADR-0001): older code ignores the new columns; do not drop them during rollback.

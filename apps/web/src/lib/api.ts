@@ -64,6 +64,7 @@ import type {
   TradingItemPriceHistory,
   TradingPriceHistoryRange,
   TradingOpportunitiesResponse,
+  IntelligenceDashboard,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -413,12 +414,33 @@ export const endpoints = {
   tradingItem: (itemId: number) => api.get<TradingItemIntelligence>(`/trading/items/${itemId}`),
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
+  // ---- 2.18.0 Trading Intelligence ----
+  tradingIntelligenceDashboard: (opts: {
+    channel?: string;
+    quantity?: number;
+    feeBps?: number;
+    sellPriceBasis?: string;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.quantity != null) params.set("quantity", String(opts.quantity));
+    if (opts.feeBps != null) params.set("feeBps", String(opts.feeBps));
+    if (opts.sellPriceBasis) params.set("sellPriceBasis", opts.sellPriceBasis);
+    const qs = params.toString();
+    return api.get<IntelligenceDashboard>(`/trading/intelligence/dashboard${qs ? `?${qs}` : ""}`);
+  },
   // ---- 2.14.2 Deal Finder ----
   tradingOpportunities: (opts: {
     q?: string;
     minMarginPct?: number;
     minScore?: number;
     maxBuyPrice?: number;
+    minNetProfit?: number;
+    minRoiPct?: number;
+    channel?: string;
+    quantity?: number;
+    feeBps?: number;
+    sellPriceBasis?: string;
     minConfidence?: string;
     watchlistOnly?: boolean;
     portfolioOnly?: boolean;
@@ -431,6 +453,12 @@ export const endpoints = {
     if (opts.minMarginPct != null) params.set("minMarginPct", String(opts.minMarginPct));
     if (opts.minScore != null) params.set("minScore", String(opts.minScore));
     if (opts.maxBuyPrice != null) params.set("maxBuyPrice", String(opts.maxBuyPrice));
+    if (opts.minNetProfit != null) params.set("minNetProfit", String(opts.minNetProfit));
+    if (opts.minRoiPct != null) params.set("minRoiPct", String(opts.minRoiPct));
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.quantity != null) params.set("quantity", String(opts.quantity));
+    if (opts.feeBps != null) params.set("feeBps", String(opts.feeBps));
+    if (opts.sellPriceBasis) params.set("sellPriceBasis", opts.sellPriceBasis);
     if (opts.minConfidence) params.set("minConfidence", opts.minConfidence);
     if (opts.watchlistOnly) params.set("watchlistOnly", "true");
     if (opts.portfolioOnly) params.set("portfolioOnly", "true");

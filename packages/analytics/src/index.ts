@@ -19,6 +19,7 @@ export * from "./projection.js";
 export * from "./goals.js";
 export * from "./trading.js";
 export * from "./deal-finder.js";
+export * from "./trading-intelligence.js";
 export * from "./stat-projection.js";
 export * from "./insights.js";
 export * from "./economy-intelligence.js";

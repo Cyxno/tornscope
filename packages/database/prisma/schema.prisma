@@ -886,6 +886,9 @@ model TornItemCatalog {
   name        String
   type        String
   marketPrice BigInt?
+  /// 2.18.0: real item circulation reported by /torn/items?cat=All.
+  /// Nullable — unknown circulation stays unknown, never 0.
+  circulation BigInt?
   updatedAt   DateTime @updatedAt
 }
 
@@ -915,6 +918,9 @@ model TornItemPriceSnapshot {
   /// weaker provenance grades. Never "estimated" — estimation has no
   /// snapshot writer.
   quality    String   @default("observed")
+  /// 2.18.0: circulation Torn reported in the same /torn/items payload.
+  /// Nullable for pre-2.18.0 rows and items without a reported count.
+  circulation BigInt?
   createdAt  DateTime @default(now())
 
   @@unique([itemId, observedDay])

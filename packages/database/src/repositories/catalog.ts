@@ -13,6 +13,8 @@ export interface CatalogEntry {
   name: string;
   type: string;
   marketPrice: bigint | null;
+  /** 2.18.0: observed circulation from /torn/items?cat=All (nullable/undefined = unknown). */
+  circulation?: bigint | null;
 }
 
 /** Bulk-upsert catalog entries with parameterized INSERT tuples. */
@@ -27,16 +29,17 @@ export async function upsertCatalogEntries(db: PrismaClientType, entries: Catalo
   for (let i = 0; i < normalized.length; i += chunkSize) {
     const chunk = normalized.slice(i, i + chunkSize);
     const values = Prisma.join(
-      chunk.map((e) => Prisma.sql`(${e.itemId}, ${e.name}, ${e.type}, ${e.marketPrice}, now())`)
+      chunk.map((e) => Prisma.sql`(${e.itemId}, ${e.name}, ${e.type}, ${e.marketPrice}, ${e.circulation ?? null}, now())`)
     );
     await db.$executeRaw(
       Prisma.sql`
-        INSERT INTO "TornItemCatalog" ("itemId", "name", "type", "marketPrice", "updatedAt")
+        INSERT INTO "TornItemCatalog" ("itemId", "name", "type", "marketPrice", "circulation", "updatedAt")
         VALUES ${values}
         ON CONFLICT ("itemId")
         DO UPDATE SET "name" = EXCLUDED."name", "type" = EXCLUDED."type",
-                      -- a missing price in the source must never wipe a stored one
+                      -- a missing price/circulation in the source must never wipe a stored one
                       "marketPrice" = COALESCE(EXCLUDED."marketPrice", "TornItemCatalog"."marketPrice"),
+                      "circulation" = COALESCE(EXCLUDED."circulation", "TornItemCatalog"."circulation"),
                       "updatedAt" = now()
       `
     );

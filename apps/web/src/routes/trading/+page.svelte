@@ -24,6 +24,7 @@
     type TradingTransactionView,
     type TradingWatchlistItemView,
     type MarketOverviewResponse,
+    type IntelligenceDashboard,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -41,6 +42,7 @@
   import DealCalculator from "$lib/components/trading/DealCalculator.svelte";
   import SavedDealsPanel from "$lib/components/trading/SavedDealsPanel.svelte";
   import MarketOverviewPanel from "$lib/components/trading/MarketOverviewPanel.svelte";
+  import IntelligenceDashboardPanel from "$lib/components/trading/IntelligenceDashboardPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -136,6 +138,15 @@
   let priceHistoryLoading = $state(false);
   let priceHistorySeq = 0;
 
+  // Trading Intelligence (2.18.0) dashboard state.
+  let intelDashboard = $state<IntelligenceDashboard | null>(null);
+  let intelLoading = $state(false);
+  let intelError = $state<string | null>(null);
+  let intelSeq = 0;
+  let intelChannel = $state<"item_market" | "item_market_anonymous" | "bazaar" | "direct_trade">("item_market");
+  let intelQuantityText = $state("1");
+  let intelSellBasis = $state<"median_30d" | "conservative_quartile_30d">("median_30d");
+
   // Deal Finder (2.14.2) state.
   let dealSegment = $state<DealSegment>("opportunities");
   let opps = $state<DealEvaluationView[]>([]);
@@ -145,6 +156,8 @@
   let oppMinScoreText = $state("");
   let oppMinMarginText = $state("");
   let oppMaxBuyText = $state("");
+  let oppMinNetProfitText = $state("");
+  let oppMinRoiText = $state("");
   let oppMinConfidence = $state("");
   let oppWatchOnly = $state(false);
   let oppPortOnly = $state(false);
@@ -170,6 +183,7 @@
 
   const TABS = [
     { value: "overview", label: "Overview" },
+    { value: "intelligence", label: "Intelligence" },
     { value: "market", label: "Market" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
@@ -291,11 +305,15 @@
     try {
       const minScoreRaw = oppMinScoreText.trim() === "" ? null : intInputValue(oppMinScoreText);
       const maxBuyRaw = oppMaxBuyText.trim() === "" ? null : moneyInputValue(oppMaxBuyText);
+      const minNetProfitRaw = oppMinNetProfitText.trim() === "" ? null : moneyInputValue(oppMinNetProfitText);
+      const minRoiRaw = oppNum(oppMinRoiText);
       const res = await endpoints.tradingOpportunities({
         q: oppQ.trim() || undefined,
         minMarginPct: oppNum(oppMinMarginText),
         minScore: minScoreRaw != null && !Number.isNaN(minScoreRaw) ? minScoreRaw : undefined,
         maxBuyPrice: maxBuyRaw != null && !Number.isNaN(maxBuyRaw) ? maxBuyRaw : undefined,
+        minNetProfit: minNetProfitRaw != null && !Number.isNaN(minNetProfitRaw) ? minNetProfitRaw : undefined,
+        minRoiPct: minRoiRaw ?? undefined,
         minConfidence: oppMinConfidence || undefined,
         watchlistOnly: oppWatchOnly,
         portfolioOnly: oppPortOnly,
@@ -415,12 +433,32 @@
     }
   }
 
+  async function loadIntelligenceDashboard() {
+    const seq = ++intelSeq;
+    intelLoading = true;
+    intelError = null;
+    try {
+      const qty = intInputValue(intelQuantityText);
+      const data = await endpoints.tradingIntelligenceDashboard({
+        channel: intelChannel,
+        quantity: qty != null && !Number.isNaN(qty) && qty > 0 ? qty : 1,
+        sellPriceBasis: intelSellBasis,
+      });
+      if (seq === intelSeq) intelDashboard = data;
+    } catch (err) {
+      if (seq === intelSeq) intelError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === intelSeq) intelLoading = false;
+    }
+  }
+
   onMount(() => {
     tab = parseTradingTab(window.location.search);
     itemId = parseItemId(window.location.search);
     void loadAll();
     if (tab === "deals") void loadOpportunities(true);
     if (tab === "market") void loadMarketOverview();
+    if (tab === "intelligence") void loadIntelligenceDashboard();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -429,6 +467,7 @@
     if (next === "item" && itemId != null) void loadIntel(itemId);
     if (next === "deals" && opps.length === 0) void loadOpportunities(true);
     if (next === "market" && marketOverview == null) void loadMarketOverview();
+    if (next === "intelligence" && intelDashboard == null) void loadIntelligenceDashboard();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -682,6 +721,40 @@
         </Panel>
       </div>
     {/if}
+  {/if}
+
+  {#if tab === "intelligence"}
+    <Panel title="Opportunity assumptions" caption="All net-profit, ROI and score figures on the Intelligence dashboard use these explicit assumptions — never a guaranteed sale price">
+      <div class="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label class="section-label" for="intel-channel">Sale channel (fee preset)</label>
+          <select id="intel-channel" class="input w-full" bind:value={intelChannel} onchange={() => void loadIntelligenceDashboard()}>
+            <option value="item_market">Item Market (5% assumption)</option>
+            <option value="item_market_anonymous">Anonymous listing (15% assumption)</option>
+            <option value="bazaar">Own Bazaar (0% assumption)</option>
+            <option value="direct_trade">Direct trade (0% assumption)</option>
+          </select>
+        </div>
+        <div>
+          <label class="section-label" for="intel-qty">Quantity</label>
+          <input id="intel-qty" class="input tnum w-full" type="text" inputmode="numeric" bind:value={intelQuantityText} onchange={() => void loadIntelligenceDashboard()} />
+        </div>
+        <div>
+          <label class="section-label" for="intel-basis">Expected sale price basis</label>
+          <select id="intel-basis" class="input w-full" bind:value={intelSellBasis} onchange={() => void loadIntelligenceDashboard()}>
+            <option value="median_30d">30-day median (observed)</option>
+            <option value="conservative_quartile_30d">Lower quartile (conservative)</option>
+          </select>
+        </div>
+      </div>
+    </Panel>
+    <IntelligenceDashboardPanel
+      data={intelDashboard}
+      loading={intelLoading}
+      error={intelError}
+      onRetry={() => void loadIntelligenceDashboard()}
+      onInspectItem={(id) => openItem(id)}
+    />
   {/if}
 
   {#if tab === "market"}
@@ -1105,6 +1178,14 @@
               <input id="opp-maxbuy" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMaxBuyText} />
             </div>
             <div>
+              <label class="section-label" for="opp-minnet">Minimum net profit $</label>
+              <input id="opp-minnet" class="input tnum w-full" type="text" inputmode="numeric" placeholder="any" bind:value={oppMinNetProfitText} />
+            </div>
+            <div>
+              <label class="section-label" for="opp-minroi">Minimum ROI %</label>
+              <input id="opp-minroi" class="input tnum w-full" type="text" inputmode="decimal" placeholder="any" bind:value={oppMinRoiText} />
+            </div>
+            <div>
               <label class="section-label" for="opp-conf">Data confidence</label>
               <select id="opp-conf" class="input w-full" bind:value={oppMinConfidence}>
                 <option value="">Any passing gates</option>
@@ -1149,7 +1230,7 @@
                     <th class="text-right">Median 30d</th>
                     <th class="text-right">Deviation</th>
                     <th class="text-right">Theoretical net*</th>
-                    <th class="text-right">Score</th>
+                    <th class="text-right">Score (v1 / v2)</th>
                     <th>Data conf.</th>
                     <th>Liquidity</th>
                     <th>Last obs.</th>
@@ -1164,12 +1245,31 @@
                           {o.type ?? ""}{o.onWatchlist ? " · Watchlist" : ""}{o.inPortfolio ? " · Portfolio" : ""}{o.targetMatches ? " · Target met" : ""}
                           {#each o.signals as s (s)} · {dealSignalLabel(s)}{/each}
                         </span>
+                        {#if o.intelligence}
+                          {@const intel = o.intelligence}
+                          <details class="mt-1 text-xs">
+                            <summary class="cursor-pointer text-fg-faint">Score breakdown &amp; evidence</summary>
+                            <div class="mt-1 max-w-md rounded border border-[var(--ts-border)] p-2 text-left">
+                              <p class="font-medium">v2 score {intel.score ?? "—"} / cap {intel.scoreCap} · {intel.dataQuality} quality · {intel.freshness.status}</p>
+                              {#if intel.economics}
+                                <p class="text-fg-faint">Est. net {formatMoneyFull(intel.economics.netProfit)} · ROI {formatChangePct(intel.economics.roiPct)} · sell basis {intel.economics.sellPriceBasis} · {intel.economics.feeBps} bps fee</p>
+                              {/if}
+                              <p class="text-fg-faint">Liquidity: {liquidityTierLabel(intel.liquidityEvidence.tier)} · circulation {intel.liquidityEvidence.circulationObserved ?? "unknown"}</p>
+                              <ul class="mt-1 list-disc pl-4">
+                                {#each intel.factors as factor (factor.key)}
+                                  <li><strong>{factor.label}</strong> {factor.points}/{factor.max} — {factor.evidence}</li>
+                                {/each}
+                              </ul>
+                              {#if intel.qualityReasons.length > 0}<p class="mt-1 text-fg-faint">Quality: {intel.qualityReasons.join(", ")}</p>{/if}
+                            </div>
+                          </details>
+                        {/if}
                       </td>
                       <td class="tnum text-right">{o.currentPrice != null ? `~${formatMoneyFull(o.currentPrice)}` : "—"}</td>
                       <td class="tnum text-right">{o.referencePrice != null ? formatMoneyFull(o.referencePrice) : "—"}</td>
                       <td class="tnum text-right {o.deviationPct != null && o.deviationPct < 0 ? 'text-positive' : o.deviationPct != null && o.deviationPct > 0 ? 'text-negative' : ''}">{formatChangePct(o.deviationPct)}</td>
                       <td class="tnum text-right">{o.theoreticalNetPerUnit != null ? `${formatSignedMoneyCompact(o.theoreticalNetPerUnit)} (${formatChangePct(o.theoreticalNetPct)})` : "—"}</td>
-                      <td class="tnum text-right font-medium" title={o.scoreFactors.map((f) => `${f.label}: ${f.points}/${f.max}`).join(" · ")}>{o.opportunityScore ?? "—"}</td>
+                      <td class="tnum text-right font-medium" title={o.scoreFactors.map((f) => `${f.label}: ${f.points}/${f.max}`).join(" · ")}>{o.opportunityScore ?? "—"} / {o.intelligence?.score ?? "—"}</td>
                       <td>{dealConfidenceLabel(o.dataConfidence)}</td>
                       <td>{liquidityTierLabel(o.liquidityTier)}</td>
                       <td class="whitespace-nowrap">{o.lastObservedAt ? formatRelative(o.lastObservedAt) : "—"}</td>

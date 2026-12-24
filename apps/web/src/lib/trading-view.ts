@@ -19,7 +19,7 @@ import type {
   TradingTransactionType,
 } from "@tornscope/shared";
 
-export const TRADING_TABS = ["overview", "market", "watchlist", "portfolio", "transactions", "item", "deals"] as const;
+export const TRADING_TABS = ["overview", "intelligence", "market", "watchlist", "portfolio", "transactions", "item", "deals"] as const;
 export type TradingTab = (typeof TRADING_TABS)[number];
 
 export function parseTradingTab(search: string): TradingTab {
@@ -254,6 +254,8 @@ export const DEAL_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "margin", label: "Margin %" },
   { value: "deviation", label: "Biggest dip" },
   { value: "freshness", label: "Freshest" },
+  { value: "roi", label: "Potential ROI" },
+  { value: "netProfit", label: "Potential net profit" },
 ];
 
 /** Human label for a liquidity-evidence tier. Always evidence wording —
