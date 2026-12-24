@@ -87,25 +87,58 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
 // hidden after letters/underscores (`profit99999`, `USD99999`, `_99999`),
 // scientific notation (`$420e9`), and magnitude-scaled values (`$420 million`)
 // regardless of token boundary or Unicode digit system.
-const NUMERIC_MARKER = /[$%€£¥\p{Nd}]/u;
-// 2.18.9: after an exact cited token is stripped, an adjacent sign can remain
-// (`-$420` / `+$420` -> `-` / `+`). Reject standalone signs so a positive fact
-// cannot legitimize a negated or otherwise signed claim; hyphens inside words
-// (e.g. `non-cash`) and ordinary em/en-dash punctuation remain untouched.
-const STANDALONE_SIGN = /(?<![\p{L}\p{N}_])[+\-\u2212\uFF0B\uFF0D](?![\p{L}\p{N}_])/u;
+// 2.18.10: NFKC-normalize both prose and allowed tokens before matching so
+// compatibility forms (superscript/small/fullwidth signs and digits) collapse
+// onto canonical characters. Residual prose is then token-boundary checked for
+// ANY Unicode number, currency/percent symbol, sign/dash variant, math/modifier
+// symbol or unit word.
+const NUMERIC_MARKER = /[\p{N}\p{Sc}%‰‱]/u;
+// After stripping cited tokens, the ONLY permitted dash-like characters are an
+// ASCII hyphen strictly between two letters (`non-cash`) and the typographic em
+// dash as prose punctuation. Every remaining symbol (`\p{S}` — includes ASCII
+// and Unicode plus/minus, `±`, `∓`, heavy signs, `^`, `~`, `<`, `>`, `=`,
+// `×`, `÷`, `√`, arrows and modifier/letterlike signs) and every remaining dash
+// (`\p{Pd}` — includes en/em/typographic/fullwidth dashes and hyphens) is
+// rejected. This closes attached, whitespace-separated and arbitrary Unicode
+// operator variants without enumerating every code point.
+const UNSUPPORTED_SYMBOL_OR_DASH = /[\p{S}\p{Pd}]/u;
+const WORD_INTERNAL_HYPHEN = /(?<=\p{L})-(?=\p{L})/gu;
+const PROSE_EM_DASH = /\u2014/g;
+// Tokens are stripped only when bounded on both sides by characters that are
+// NOT letters/numbers/combining marks/underscores/symbols/dashes. An attached
+// or symbol-adjacent token therefore stays in place and is rejected by the
+// numeric-marker/symbol checks instead of legitimizing the surrounding prose.
+const TOKEN_BOUNDARY_BLOCK = "\\p{L}\\p{N}\\p{M}_\\p{S}\\p{Pd}";
 const MAGNITUDE_OR_UNIT = /\b(?:(?:thousand|million|billion|trillion|hundred)s?|bn|mn|k|m|b|usd|eur|gbp|coins?|dollars?|percent|pct)\b/iu;
+
+function normalizeValidationText(value: string): string {
+  return value.normalize("NFKC");
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Strip exact allowlisted tokens only when they stand as whole tokens. */
+/**
+ * Strip exact allowlisted tokens only when they stand as whole tokens, after
+ * NFKC normalization. A token directly adjacent to a letter/digit/combining
+ * mark/underscore, OR directly adjacent to any symbol/dash character, is NOT
+ * stripped: token stripping can then never legitimize a signed or attached
+ * numeric expression (e.g. `-$420`, `profit-$420`, `⁺$420`, `profit^$420`).
+ * The unstripped digits/currency/sign/symbol are rejected by residual checks.
+ */
 function stripAllowedTokens(prose: string, tokens: readonly string[]): string {
-  let out = prose;
-  const unique = [...new Set(tokens.filter((token) => token.length > 0))].sort((a, b) => b.length - a.length);
+  let out = normalizeValidationText(prose);
+  const unique = [
+    ...new Set(
+      tokens
+        .map((token) => normalizeValidationText(token))
+        .filter((token) => token.length > 0)
+    ),
+  ].sort((a, b) => b.length - a.length);
   for (const token of unique) {
     const bounded = new RegExp(
-      `(?<![\\p{L}\\p{N}_])${escapeRegExp(token)}(?![\\p{L}\\p{N}_])`,
+      `(?<![${TOKEN_BOUNDARY_BLOCK}])${escapeRegExp(token)}(?![${TOKEN_BOUNDARY_BLOCK}])`,
       "gu"
     );
     out = out.replace(bounded, " ");
@@ -125,14 +158,19 @@ function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
 }
 
 function hasUnsupportedNumericStatement(prose: string): boolean {
-  // 2.18.6/2.18.8/2.18.9: catches signed/compound currency, percentages, bare
-  // numeric statements, scientific notation, Unicode digits, standalone signs
-  // left after token stripping and scale/unit suffixes. A stripped grounded
-  // value followed by a scale word (e.g. `$420 million`) leaves that word
-  // behind and is rejected here.
-  if (MAGNITUDE_OR_UNIT.test(prose)) return true;
-  if (STANDALONE_SIGN.test(prose)) return true;
-  return NUMERIC_MARKER.test(prose);
+  // 2.18.6/2.18.8/2.18.9/2.18.10: full residual-prose check after exact token
+  // stripping. NFKC normalization plus a single structured scan rejects:
+  // any Unicode number/currency/percent character, magnitude/unit suffix
+  // words, and every symbol or dash outside a word-internal ASCII hyphen or
+  // the em-dash punctuation character. This closes attached/Unicode sign and
+  // operator forms (`profit-$420`, `⁺$420`, `‐$420`, `–$420`, `±$420`,
+  // `profit^$420`, `profit➖$420`) without weakening valid exact cited facts,
+  // percentages, decimals, gap prose or metric IDs.
+  const normalized = normalizeValidationText(prose);
+  if (MAGNITUDE_OR_UNIT.test(normalized)) return true;
+  if (NUMERIC_MARKER.test(normalized)) return true;
+  const withoutAllowedDashes = normalized.replace(WORD_INTERNAL_HYPHEN, " ").replace(PROSE_EM_DASH, " ");
+  return UNSUPPORTED_SYMBOL_OR_DASH.test(withoutAllowedDashes);
 }
 
 /**

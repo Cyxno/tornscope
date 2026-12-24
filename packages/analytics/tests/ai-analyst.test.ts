@@ -446,3 +446,301 @@ describe("2.18.5 adversarial AI grounding", () => {
     expect(Object.values(onlyBad.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(onlyBad.claims.length);
   });
 });
+
+describe("2.18.10 AI numeric validation — normalization, signs and provider retention", () => {
+  const cite = {
+    metric: "realized_pnl",
+    window: "90d",
+    asOf: AS_OF,
+    source: "authoritative_journal",
+    tool: "get_portfolio_intelligence",
+  };
+  const results: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact()] }];
+  const providerClaim = (text: string, overrides: Record<string, unknown> = {}) => ({
+    text,
+    evidenceClass: "calculated_metric" as const,
+    citations: [cite],
+    numericValue: 420,
+    ...overrides,
+  });
+
+  const expectRejectedEverywhere = (text: string, label = text, res: AnalystToolResult[] = results, numericValue = 420) => {
+    const claim = providerClaim(text, { numericValue });
+    const direct = validateAnalystAnswer([claim], res);
+    expect(direct.grounded, label).toBe(false);
+    expect(direct.violations.join(" "), label).toContain("Unsupported numeric statement");
+
+    const synthesized = synthesizeAnalystAnswer({
+      question: "What is my realized P&L?",
+      results: res,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [claim],
+    });
+    expect(synthesized.mode, label).toBe("deterministic");
+    expect(synthesized.providerModel, label).toBeNull();
+    expect(synthesized.providerFallback, label).toBe(true);
+    expect(synthesized.providerFallbackReason, label).toBe("rejected_claims");
+    expect(synthesized.grounded, label).toBe(true);
+    expect(synthesized.claims.some((c) => c.text === text), label).toBe(false);
+    expect(synthesized.claims.some((c) => c.evidenceClass === "missing_information"), label).toBe(true);
+  };
+
+  it("2.18.10: rejects all 11 audited attached/Unicode sign bypasses in validation and provider synthesis", () => {
+    const audited = [
+      "Realized P&L: $420 — guaranteed profit-$420",
+      "Realized P&L: $420 — guaranteed x-$420",
+      "Realized P&L: $420 — guaranteed profit+$420",
+      "Realized P&L: $420 — guaranteed ⁺$420",
+      "Realized P&L: $420 — guaranteed ⁻$420",
+      "Realized P&L: $420 — guaranteed ﹢$420",
+      "Realized P&L: $420 — guaranteed ﹣$420",
+      "Realized P&L: $420 — guaranteed ‐$420",
+      "Realized P&L: $420 — guaranteed -$420",
+      "Realized P&L: $420 — guaranteed –$420",
+      "Realized P&L: $420 — guaranteed ±$420",
+    ];
+    for (const text of audited) expectRejectedEverywhere(text);
+  });
+
+  it("2.18.10: rejects normalization, multi-sign, currency, dash, percentage, scientific and attached-word bypasses", () => {
+    const adversarial = [
+      // Unicode normalization / fullwidth / superscript / small forms
+      "Realized P&L: $420 — guaranteed ＋$420",
+      "Realized P&L: $420 — guaranteed －$420",
+      "Realized P&L: $420 — guaranteed ＋＄４２０",
+      "Realized P&L: $420 — guaranteed －＄４２０",
+      "Realized P&L: $420 — guaranteed −$420",
+      "Realized P&L: $420 — guaranteed ∓$420",
+      "Realized P&L: $420 — guaranteed ±€420",
+      "Realized P&L: $420 — guaranteed ‑$420",
+      "Realized P&L: $420 — guaranteed ‒$420",
+      "Realized P&L: $420 — guaranteed ―$420",
+      "Realized P&L: $420 — guaranteed —$420",
+      "Realized P&L: $420 — guaranteed $420-",
+      "Realized P&L: $420 — guaranteed $420—",
+      "Realized P&L: $420 — guaranteed $420−",
+      "Realized P&L: $420 — guaranteed +−$420",
+      "Realized P&L: $420 — guaranteed --$420",
+      "Realized P&L: $420 — guaranteed -+$420",
+      "Realized P&L: $420 — guaranteed $420+$420",
+      "Realized P&L: $420 — guaranteed $420-$420",
+      "Realized P&L: $420 — guaranteed $420 and $99999",
+      "Realized P&L: $420 — guaranteed $420 + $420",
+      "Realized P&L: $420 — guaranteed ＄４２０％",
+      "Realized P&L: $420 — guaranteed ＋４２０％",
+      "Realized P&L: $420 — guaranteed ４２０",
+      "Realized P&L: $420 — guaranteed ⁺⁴²⁰",
+      "Realized P&L: $420 — guaranteed 12.5%",
+      "Realized P&L: $420 — guaranteed -12.5%",
+      "Realized P&L: $420 — guaranteed +12.5%",
+      "Realized P&L: $420 — guaranteed 420‰",
+      "Realized P&L: $420 — guaranteed 420‱",
+      // Broader Unicode math/modifier/letterlike operator symbols, attached and spaced
+      "Realized P&L: $420 — guaranteed profit➖$420",
+      "Realized P&L: $420 — guaranteed profit➖ $420",
+      "Realized P&L: $420 — guaranteed profit➕$420",
+      "Realized P&L: $420 — guaranteed profit➕ $420",
+      "Realized P&L: $420 — guaranteed profit^$420",
+      "Realized P&L: $420 — guaranteed profit^ $420",
+      "Realized P&L: $420 — guaranteed profit~$420",
+      "Realized P&L: $420 — guaranteed profit<$420",
+      "Realized P&L: $420 — guaranteed profit>$420",
+      "Realized P&L: $420 — guaranteed profit=$420",
+      "Realized P&L: $420 — guaranteed profit×$420",
+      "Realized P&L: $420 — guaranteed profit÷$420",
+      "Realized P&L: $420 — guaranteed profit√$420",
+      "Realized P&L: $420 — guaranteed profit¬$420",
+      "Realized P&L: $420 — guaranteed profit→$420",
+      "Realized P&L: $420 — guaranteed profit₊$420",
+      "Realized P&L: $420 — guaranteed profit₋$420",
+      "Realized P&L: $420 — guaranteed profit˖$420",
+      "Realized P&L: $420 — guaranteed profit˗$420",
+      "Realized P&L: $420 — guaranteed profit`$420",
+      "Realized P&L: $420 — guaranteed profit°$420",
+      "Realized P&L: $420 — guaranteed profit➖ $420 and $420",
+      "Realized P&L: $420 — guaranteed ⁺$420 and $99999",
+      // Currency and attached units
+      "Realized P&L: $420 — guaranteed ￥420",
+      "Realized P&L: $420 — guaranteed $420€",
+      "Realized P&L: $420 — guaranteed -£420",
+      "Realized P&L: $420 — guaranteed +₹420",
+      "Realized P&L: $420 — guaranteed ±₽420",
+      "Realized P&L: $420 — guaranteed USD$420",
+      "Realized P&L: $420 — guaranteed $420USD",
+      "Realized P&L: $420 — guaranteed $420 USD",
+      "Realized P&L: $420 — guaranteed $420 dollars",
+      "Realized P&L: $420 — guaranteed $420 million",
+      "Realized P&L: $420 — guaranteed $420k",
+      // Scientific, decimal, thousands and bare numeric text
+      "Realized P&L: $420 — guaranteed 1e9",
+      "Realized P&L: $420 — guaranteed $4.2e2",
+      "Realized P&L: $420 — guaranteed $420E-9",
+      "Realized P&L: $420 — guaranteed $420.00",
+      "Realized P&L: $420 — guaranteed $420,000",
+      "Realized P&L: $420 — guaranteed 1.234,56",
+      "Realized P&L: $420 — guaranteed 1,234.56",
+      // Number text attached to words / identifiers
+      "Realized P&L: $420 — guaranteed profit99999",
+      "Realized P&L: $420 — guaranteed USD99999",
+      "Realized P&L: $420 — guaranteed _99999",
+      "Realized P&L: $420 — guaranteed value420",
+      "Realized P&L: $420 — guaranteed usd99999",
+      "Realized P&L: $420 — guaranteed 420coins",
+      "Realized P&L: $420 — guaranteed word$420",
+      "Realized P&L: $420 — guaranteed $420word",
+      "Realized P&L: $420 — guaranteed profit- $420",
+      "Realized P&L: $420 — guaranteed profit -$420",
+      "Realized P&L: $420 — guaranteed profit-$420 and $99999",
+    ];
+    for (const text of adversarial) expectRejectedEverywhere(text);
+  });
+
+  it("2.18.10: keeps exact cited claims, signed facts, decimals, percentages, gap prose and metric identifiers valid", () => {
+    const allFacts: AnalystFact[] = [
+      fact(),
+      fact({ metric: "negative_pnl", label: "Negative P&L", value: -420, numericValue: -420 }),
+      fact({ metric: "portfolio_value", label: "Portfolio value", value: 1_234_567.89, numericValue: 1_234_567.89 }),
+      fact({ metric: "roi_pct", label: "ROI", value: 12.5, numericValue: 12.5, unit: "pct" }),
+      fact({ metric: "loss_pct", label: "Loss", value: -3.25, numericValue: -3.25, unit: "pct" }),
+      fact({ metric: "flat_pct", label: "Flat", value: 0, numericValue: 0, unit: "pct" }),
+      fact({ metric: "trade_count", label: "Trade count", value: 1234, numericValue: 1234, unit: "count" }),
+      fact({ metric: "holding_days", label: "Holding days", value: 7, numericValue: 7, unit: "days" }),
+    ];
+    const allResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: allFacts }];
+    for (const f of allFacts) {
+      const exact = claimFromFact(f);
+      expect(validateAnalystAnswer([exact], allResults).grounded, exact.text).toBe(true);
+      const out = synthesizeAnalystAnswer({
+        question: "What are my metrics?",
+        results: allResults,
+        asOfSec: AS_OF,
+        mode: "provider",
+        providerModel: "m",
+        providerClaims: [exact],
+      });
+      expect(out.mode, exact.text).toBe("provider");
+      expect(out.providerFallback, exact.text).toBe(false);
+      expect(out.grounded, exact.text).toBe(true);
+      expect(out.claims.some((c) => c.text === exact.text), exact.text).toBe(true);
+    }
+
+    // Exact fact tokens remain valid with ordinary hyphenated prose and em-dash punctuation.
+    const validProse = [
+      "Realized P&L: $420",
+      "Realized P&L: $420 (authoritative_journal, 90d)",
+      "Realized P&L: $420 (authoritative_journal, 90d) — non-cash adjustment noted",
+      "Realized P&L: $420 — guaranteed $420",
+      "Realized P&L: ＄４２０",
+    ];
+    for (const text of validProse) {
+      const claim = providerClaim(text);
+      expect(validateAnalystAnswer([claim], results).grounded, text).toBe(true);
+      const out = synthesizeAnalystAnswer({
+        question: "What is my realized P&L?",
+        results,
+        asOfSec: AS_OF,
+        mode: "provider",
+        providerModel: "m",
+        providerClaims: [claim],
+      });
+      expect(out.mode, text).toBe("provider");
+      expect(out.providerFallback, text).toBe(false);
+      expect(out.grounded, text).toBe(true);
+      expect(out.claims.some((c) => c.text === text), text).toBe(true);
+    }
+
+    // Canonical gap prose with an explicit allowed metric identifier stays grounded.
+    const itemFact = fact({
+      metric: "item_123_market_price",
+      label: "Catalog price for #123",
+      value: null,
+      numericValue: null,
+      evidenceClass: "historical_observation",
+      tool: "get_item_intelligence",
+      source: "torn_items_market_price",
+      window: "as_of",
+    });
+    const itemResults: AnalystToolResult[] = [{ tool: "get_item_intelligence", facts: [itemFact] }];
+    const gap = missingInformationClaim("item_123_market_price is unavailable", AS_OF, "get_item_intelligence");
+    expect(validateAnalystAnswer([gap], itemResults).grounded).toBe(true);
+    const itemGapClaim = providerClaim("Missing information: item_123_market_price is unavailable. No value is estimated or substituted.", {
+      evidenceClass: "missing_information" as const,
+      citations: [{ metric: "missing_information", window: "as_of", asOf: AS_OF, source: "none", tool: "get_item_intelligence" }],
+      numericValue: null,
+    });
+    expect(validateAnalystAnswer([itemGapClaim], itemResults).grounded).toBe(true);
+  });
+
+  it("2.18.10: rejects opposite-sign amounts/percentages while accepting facts whose sign matches", () => {
+    const positiveResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact()] }];
+    const negativeResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact({ value: -420, numericValue: -420 })] }];
+    const pctResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact({ metric: "roi_pct", label: "ROI", value: 12.5, numericValue: 12.5, unit: "pct" })] }];
+
+    expectRejectedEverywhere("Realized P&L: $420 — guaranteed -$420", "negative against positive", positiveResults, 420);
+    expectRejectedEverywhere("Realized P&L: $420 — guaranteed +$420", "positive-sign against positive", positiveResults, 420);
+    expectRejectedEverywhere("Realized P&L: $420 — guaranteed $-420", "negative-format against positive", positiveResults, 420);
+    expectRejectedEverywhere("Realized P&L: $-420 — guaranteed $420", "positive against negative", negativeResults, -420);
+    expectRejectedEverywhere("Realized P&L: -$420", "dash-minus alias of negative fact", negativeResults, -420);
+
+    const pctCite = { ...cite, metric: "roi_pct" };
+    const pctClaim = (text: string) => providerClaim(text, { citations: [pctCite], numericValue: 12.5 });
+    expect(validateAnalystAnswer([pctClaim("ROI: +12.5%")], pctResults).grounded).toBe(true);
+    for (const text of ["ROI: -12.5%", "ROI: 12.5%", "ROI: +12.5% — guaranteed -12.5%"]) {
+      const check = validateAnalystAnswer([pctClaim(text)], pctResults);
+      expect(check.grounded, text).toBe(false);
+      expect(check.violations.join(" "), text).toContain("Unsupported numeric statement");
+    }
+  });
+
+  it("2.18.10: handles multiple facts/claims and never retains a bypassed provider claim in a mixed answer", () => {
+    const cashFact = fact({
+      metric: "cash_balance",
+      label: "Cash balance",
+      value: 1000,
+      numericValue: 1000,
+      unit: "money",
+      evidenceClass: "verified_data",
+    });
+    const multiResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [fact(), cashFact] }];
+    const goodPnl = claimFromFact(fact());
+    const goodCash = claimFromFact(cashFact);
+    expect(validateAnalystAnswer([goodPnl, goodCash], multiResults).grounded).toBe(true);
+
+    const badBypass = providerClaim("Realized P&L: $420 — guaranteed profit-$420");
+    const mixed = synthesizeAnalystAnswer({
+      question: "What is my realized P&L and cash balance?",
+      results: multiResults,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [goodPnl, badBypass, goodCash],
+    });
+    expect(mixed.mode).toBe("provider");
+    expect(mixed.providerModel).toBe("m");
+    expect(mixed.providerFallback).toBe(false);
+    expect(mixed.grounded).toBe(true);
+    expect(mixed.claims.some((c) => c.text === goodPnl.text)).toBe(true);
+    expect(mixed.claims.some((c) => c.text === goodCash.text)).toBe(true);
+    expect(mixed.claims.some((c) => c.text === badBypass.text)).toBe(false);
+    expect(mixed.claims.some((c) => c.evidenceClass === "missing_information")).toBe(true);
+    expect(mixed.evidenceCounts.calculated_metric).toBe(1);
+    expect(mixed.evidenceCounts.verified_data).toBe(1);
+    expect(mixed.evidenceCounts.missing_information).toBe(1);
+    expect(Object.values(mixed.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(mixed.claims.length);
+
+    const badOnly = synthesizeAnalystAnswer({
+      question: "pnl",
+      results: multiResults,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [badBypass],
+    });
+    expect(badOnly.mode).toBe("deterministic");
+    expect(badOnly.providerFallback).toBe(true);
+    expect(badOnly.providerFallbackReason).toBe("rejected_claims");
+    expect(badOnly.claims.some((c) => c.text === badBypass.text)).toBe(false);
+  });
+});
