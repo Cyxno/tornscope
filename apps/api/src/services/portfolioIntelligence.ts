@@ -10,7 +10,7 @@ import {
   type PortfolioIntelligencePosition,
   type PortfolioIntelligenceTx,
 } from "@tornscope/analytics";
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, Prisma } from "@tornscope/database";
 import { getOpportunities } from "./dealFinder.js";
 import { listPortfolio } from "./trading.js";
 
@@ -21,9 +21,17 @@ import { listPortfolio } from "./trading.js";
  */
 const TX_CAP = 2_000;
 const PRICE_ROW_CAP = 40_000;
+const TX_ORDER = "occurredAt desc, createdAt desc, id desc";
+const PRICE_ORDER = "per item newest first (observedAt desc, id desc)";
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 const safeNum = (b: bigint | null | undefined): number | null =>
   b == null || b > MAX_SAFE_BIG || b < -MAX_SAFE_BIG ? null : Number(b);
+/**
+ * 2.18.7: Prisma stores timestamp-without-time-zone columns as UTC wall time,
+ * while raw-query Date parameters bind as session-local wall time. Use an
+ * explicit UTC wall-time literal for raw SQL bounds (see dealFinder).
+ */
+const utcWallTimestamp = (d: Date): string => d.toISOString().replace("T", " ").replace("Z", "");
 
 export async function getPortfolioIntelligence(
   userId: string,
@@ -74,15 +82,36 @@ export async function getPortfolioIntelligence(
   });
 
   const itemIds = [...new Set(portfolio.positions.map((p) => p.itemId))].sort((a, b) => a - b);
-  const [snapRows, saleDayGroups, circRows, opps] = await Promise.all([
+  // 2.18.7: fair per-item snapshot selection (total budget PRICE_ROW_CAP) so
+  // low item IDs can no longer consume the whole cap. Every item is ranked
+  // independently newest-first; LIMIT+1 per item detects truncation. Bounds
+  // are inclusive `observedAt <= asOfSec` so future-dated rows never enter
+  // or displace historical evidence.
+  const perItemLimit = itemIds.length > 0 ? Math.max(1, Math.floor(PRICE_ROW_CAP / itemIds.length)) : 0;
+  const asOfDate = new Date(nowSec * 1000);
+  const snapshotRows =
     itemIds.length > 0
-      ? db.tornItemPriceSnapshot.findMany({
-          where: { itemId: { in: itemIds }, observedAt: { gte: since }, price: { gt: 0 } },
-          orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
-          take: PRICE_ROW_CAP,
-          select: { itemId: true, observedAt: true, price: true },
-        })
-      : Promise.resolve([]),
+      ? await db.$queryRaw<Array<{ itemId: number; observedAtIso: string; price: bigint }>>(
+          Prisma.sql`
+            WITH ranked AS (
+              SELECT "itemId", "observedAt", "price",
+                     ROW_NUMBER() OVER (PARTITION BY "itemId" ORDER BY "observedAt" DESC, "id" DESC) AS rn
+              FROM "TornItemPriceSnapshot"
+              WHERE "itemId" IN (${Prisma.join(itemIds)})
+                AND "observedAt" >= ${utcWallTimestamp(since)}::timestamp
+                AND "observedAt" <= ${utcWallTimestamp(asOfDate)}::timestamp
+                AND "price" > 0
+            )
+            SELECT "itemId",
+                   to_char("observedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "observedAtIso",
+                   "price"
+            FROM ranked
+            WHERE rn <= ${perItemLimit + 1}
+            ORDER BY "itemId" ASC, rn ASC
+          `
+        )
+      : [];
+  const [saleDayGroups, circRows, opps] = await Promise.all([
     itemIds.length > 0
       ? db.tornItemSaleObservation.groupBy({
           by: ["itemId"],
@@ -101,12 +130,26 @@ export async function getPortfolioIntelligence(
   ]);
 
   const catalogPricesByItem = new Map<number, PortfolioCatalogPricePoint[]>();
-  for (const r of snapRows) {
-    const list = catalogPricesByItem.get(r.itemId) ?? [];
+  const perItemSeen = new Map<number, number>();
+  let snapshotsTruncated = false;
+  let snapshotReturned = 0;
+  for (const r of snapshotRows) {
+    const seen = perItemSeen.get(r.itemId) ?? 0;
+    perItemSeen.set(r.itemId, seen + 1);
+    if (seen >= perItemLimit) {
+      snapshotsTruncated = true;
+      continue;
+    }
     const price = safeNum(r.price);
-    if (price != null) list.push({ t: Math.floor(r.observedAt.getTime() / 1000), price });
+    if (price == null) continue;
+    const observedMs = Date.parse(r.observedAtIso);
+    if (!Number.isFinite(observedMs)) continue;
+    const list = catalogPricesByItem.get(r.itemId) ?? [];
+    list.push({ t: Math.floor(observedMs / 1000), price });
     catalogPricesByItem.set(r.itemId, list);
+    snapshotReturned += 1;
   }
+  for (const list of catalogPricesByItem.values()) list.sort((a, b) => a.t - b.t || a.price - b.price);
   const saleDaysByItem = new Map(saleDayGroups.map((g) => [g.itemId, g._count._all]));
   const circByItem = new Map(circRows.map((r) => [r.itemId, safeNum(r.circulation)]));
 
@@ -140,7 +183,25 @@ export async function getPortfolioIntelligence(
     window,
     nowSec,
     opportunityContext: { medianRoiPct: medianOpportunityRoiPct, candidateCount: opps.items.length },
+    journalTruncated: truncated,
+    priceHistoryTruncated: snapshotsTruncated,
   });
+  result.truncation = {
+    transactions: {
+      limit: TX_CAP,
+      returned: retained.length,
+      truncated,
+      order: TX_ORDER,
+    },
+    priceSnapshots: {
+      limit: PRICE_ROW_CAP,
+      perItemLimit,
+      returned: snapshotReturned,
+      truncated: snapshotsTruncated,
+      order: PRICE_ORDER,
+      asOfSec: nowSec,
+    },
+  };
   if (truncated && retained.length > 0) {
     const earliest = retained[0]!.occurredAt.toISOString();
     result.disclosures.push(

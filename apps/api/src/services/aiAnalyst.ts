@@ -83,18 +83,39 @@ export async function askAiAnalyst(userId: string, question: string): Promise<An
       const claims: AnalystClaim[] = response.claims
         .map((draft) => draftToClaim(draft, allFacts))
         .filter((c): c is AnalystClaim => c != null);
+      // 2.18.7: empty or fully rejected provider claims are a deterministic
+      // fallback; mode stays "provider" only when provider claims survive.
+      const fallbackReason =
+        response.claims.length === 0 ? "empty_claims" : claims.length === 0 ? "rejected_claims" : null;
+      if (fallbackReason) {
+        providerFailed = true;
+        answer = synthesizeAnalystAnswer({
+          question,
+          results,
+          asOfSec,
+          mode: "deterministic",
+          providerFallbackReason: fallbackReason,
+        });
+      } else {
+        answer = synthesizeAnalystAnswer({
+          question,
+          results,
+          asOfSec,
+          mode: "provider",
+          providerModel: response.model,
+          providerClaims: claims,
+        });
+        providerFailed = answer.providerFallback;
+      }
+    } catch {
+      providerFailed = true;
       answer = synthesizeAnalystAnswer({
         question,
         results,
         asOfSec,
-        mode: "provider",
-        providerModel: response.model,
-        providerClaims: claims,
+        mode: "deterministic",
+        providerFallbackReason: "provider_error",
       });
-    } catch {
-      providerFailed = true;
-      answer = synthesizeAnalystAnswer({ question, results, asOfSec, mode: "deterministic" });
-      answer.disclosures.push("Provider unavailable or returned invalid output — deterministic grounded answer returned instead.");
     }
   } else {
     answer = synthesizeAnalystAnswer({ question, results, asOfSec, mode: "deterministic" });

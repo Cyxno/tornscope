@@ -16,6 +16,9 @@ export const ANALYST_EVIDENCE_CLASSES = [
 ] as const;
 export type AnalystEvidenceClass = (typeof ANALYST_EVIDENCE_CLASSES)[number];
 
+/** 2.18.7: why an attempted provider answer fell back to deterministic synthesis. */
+export type AnalystProviderFallbackReason = "provider_error" | "empty_claims" | "rejected_claims";
+
 export interface AnalystCitation {
   /** Exact metric name from a read-only analytics tool. */
   metric: string;
@@ -42,6 +45,10 @@ export interface AnalystAnswer {
   insufficientData: boolean;
   toolsCalled: string[];
   asOfSec: number;
+  /** 2.18.7: true only when an attempted provider path fell back to deterministic synthesis. */
+  providerFallback: boolean;
+  /** Explicit fallback metadata; null when no fallback occurred. */
+  providerFallbackReason: AnalystProviderFallbackReason | null;
   disclosures: string[];
   grounded: boolean;
 }

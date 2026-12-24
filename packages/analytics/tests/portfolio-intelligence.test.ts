@@ -152,6 +152,31 @@ describe("portfolio intelligence output (2.18.2)", () => {
     expect(complete.disclosures.join(" ")).not.toContain("Average holding period is unavailable");
   });
 
+  it("2.18.7: truncated journal never treats a retained later purchase as the original acquisition", () => {
+    const input = baseInput();
+    input.transactions = [
+      tx("d", "deposit", ago(120), { amount: 5000 }),
+      // The earlier acquisition was dropped by the newest-2000 truncation;
+      // this retained buy is only a later purchase, not the first acquisition.
+      tx("later-buy", "buy", ago(5), { itemId: 1, quantity: 2, unitPrice: 500, fee: 0 }),
+    ];
+    input.journalTruncated = true;
+    const res = buildPortfolioIntelligence(input);
+    expect(res.performance.averageHoldingDays).toBeNull();
+    expect(res.investmentAnalysis.bestPerformers.find((p) => p.itemId === 1)?.holdingDays ?? null).toBeNull();
+    expect(res.disclosures.join(" ")).toContain("retained later purchase is never treated as the original acquisition");
+    // Without the truncation flag the same retained later buy would look like
+    // a 5-day-old original acquisition.
+    const unflagged = buildPortfolioIntelligence({ ...input, journalTruncated: false });
+    expect(unflagged.performance.averageHoldingDays).toBe(5);
+  });
+
+  it("2.18.7: truncated price history discloses partial historical equity/allocation/coverage", () => {
+    const res = buildPortfolioIntelligence({ ...baseInput(), priceHistoryTruncated: true });
+    expect(res.disclosures.join(" ")).toContain("Market price snapshot history was truncated");
+    expect(res.disclosures.join(" ")).toContain("must not be treated as complete history");
+  });
+
   it("reports concentration, HHI, cash, allocation, investment analysis and inferred opportunity cost", () => {
     const input = baseInput();
     input.opportunityContext = { medianRoiPct: 35, candidateCount: 4 };

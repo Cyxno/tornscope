@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
-import { clearDealFinderCaches } from "../src/services/dealFinder.js";
+import { clearDealFinderCaches, loadDealScan } from "../src/services/dealFinder.js";
 import { compareBacktests, createBacktest, getTradingSignals, listBacktests } from "../src/services/tradingSignals.js";
 
 /**
@@ -391,6 +391,54 @@ suite("2.18.3 Trading Signals & Backtesting", () => {
       await db.tornItemCatalog.deleteMany({ where: { itemId: TRUNC_HIGH } }).catch(() => undefined);
     }
   }, 120_000);
+
+  it("2.18.7: a historical backtest does not pollute the live 60s scan cache", async () => {
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    clearDealFinderCaches();
+    const today = utcDay(new Date(nowMs));
+    const original = await db.tornItemPriceSnapshot.findFirst({
+      where: { itemId: ITEM_A, observedDay: today },
+      select: { id: true, price: true },
+    });
+    expect(original).not.toBeNull();
+    try {
+      const asOfSec = nowSec - 20 * DAY;
+      await createBacktest(userA, {
+        strategy: "dip_reversion",
+        window: "30d",
+        asOfSec,
+        capital: 10_000,
+        sizingPct: 25,
+        feeBps: 500,
+        maxHoldingDays: 14,
+        entryDipPct: 15,
+        exitGainPct: 10,
+        breakoutPct: 10,
+        stopLossPct: 10,
+        takeProfitPct: 20,
+        minSaleDays: 3,
+        itemIds: [ITEM_A],
+      });
+      // Change today's live observation immediately after the historical run.
+      await db.tornItemPriceSnapshot.update({ where: { id: original!.id }, data: { price: 4321n } });
+      // A live scan within 60 seconds must use the current snapshot, not a
+      // historical scan cached by createBacktest.
+      const live = await loadDealScan(Date.now());
+      const points = live.pointsByItem.get(ITEM_A) ?? [];
+      expect(points.some((p) => p.price === 4321)).toBe(true);
+      expect(points.at(-1)?.price).toBe(4321);
+      expect(points.at(-1)?.t).toBeGreaterThan(nowSec - 120);
+
+      const signals = await getTradingSignals(userA);
+      const rise = signals.signals.find((s) => s.itemId === ITEM_A && s.kind === "sharp_price_rise");
+      expect(rise).toBeDefined();
+      expect(rise?.observedValue).toBe(4321);
+    } finally {
+      await db.tornItemPriceSnapshot.update({ where: { id: original!.id }, data: { price: original!.price } });
+      clearDealFinderCaches();
+    }
+  });
 
   it("rejects future asOfSec, unknown items and invalid HTTP payloads", async () => {
     await expect(

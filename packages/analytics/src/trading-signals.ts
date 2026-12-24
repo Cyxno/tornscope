@@ -82,11 +82,6 @@ function mad(values: readonly number[], median: number): number {
 export function buildTradingSignals(input: TradingSignalsInput): TradingSignalsResponse {
   const { pointsByItem, catalogByItem, noSaleDays7dByItem, circulationChangeByItem, economicsByItem, nowSec } = input;
   const signals: TradingSignalView[] = [];
-  const evidenceCounts: Record<SignalEvidenceClass, number> = {
-    confirmed_observation: 0,
-    statistical_indicator: 0,
-    inferred_opportunity: 0,
-  };
 
   const push = (
     item: SignalCatalogItem,
@@ -117,7 +112,6 @@ export function buildTradingSignals(input: TradingSignalsInput): TradingSignalsR
       evidence,
       sources,
     });
-    evidenceCounts[evidenceClass] += 1;
   };
 
   for (const [itemId, cat] of [...catalogByItem].sort(([a], [b]) => a - b)) {
@@ -206,13 +200,39 @@ export function buildTradingSignals(input: TradingSignalsInput): TradingSignalsR
     a.itemId - b.itemId ||
     a.kind.localeCompare(b.kind)
   );
+  const returnedSignals = signals.slice(0, SIGNAL_CAP);
+  // 2.18.7: counts always describe the signals actually returned after the
+  // 100-signal cap, never excluded tail entries.
+  const evidenceCounts: Record<SignalEvidenceClass, number> = {
+    confirmed_observation: 0,
+    statistical_indicator: 0,
+    inferred_opportunity: 0,
+  };
+  for (const signal of returnedSignals) evidenceCounts[signal.evidenceClass] += 1;
+  const signalsTruncated = signals.length > SIGNAL_CAP;
+  const signalTruncation = signalsTruncated
+    ? {
+        limit: SIGNAL_CAP,
+        produced: signals.length,
+        returned: returnedSignals.length,
+        truncated: true,
+        order: "severity desc, evidence class asc, itemId asc, kind asc",
+      }
+    : undefined;
+  const truncation: TradingSignalsTruncation | undefined =
+    input.truncation || signalTruncation
+      ? {
+          ...(input.truncation ?? {}),
+          ...(signalTruncation ? { signals: signalTruncation } : {}),
+        }
+      : undefined;
   const circTruncation = input.truncation?.circulation;
   return {
     generatedAt: input.generatedAt ?? nowSec * 1000,
     asOfSec: nowSec,
     evidenceCounts,
-    signals: signals.slice(0, SIGNAL_CAP),
-    ...(input.truncation ? { truncation: input.truncation } : {}),
+    signals: returnedSignals,
+    ...(truncation ? { truncation } : {}),
     disclosures: [
       "Rule-based descriptive signals only — never recommendations, probabilities of profit or live executable listings.",
       "Prices are Torn-reported catalog market_price observations (never sales); null sale days and circulation come only from explicitly collected /market/{id}/itemhistory.",
@@ -220,6 +240,9 @@ export function buildTradingSignals(input: TradingSignalsInput): TradingSignalsR
       "History is forward-only and fresh (<=48h) with >=7 distinct days in 30d; missing evidence produces no signal rather than a guessed one.",
       ...(circTruncation?.truncated
         ? [`Circulation observations were truncated to the newest ${circTruncation.limit} rows across all items (${circTruncation.order}); earlier circulation observations in the 30d window are excluded, so circulation-change signals may be incomplete.`]
+        : []),
+      ...(signalTruncation
+        ? [`Signals were truncated to the first ${SIGNAL_CAP} after deterministic ordering; ${signalTruncation.produced - signalTruncation.returned} qualifying signal(s) are excluded and evidenceCounts cover only the returned signals.`]
         : []),
     ],
   };

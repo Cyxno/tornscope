@@ -62,6 +62,27 @@
     </Notice>
   </div>
 
+  {#if data.truncation?.transactions.truncated || data.truncation?.priceSnapshots.truncated}
+    <div class="mt-4">
+      <Notice tone="warning">
+        {#if data.truncation.transactions.truncated}
+          <span class="block">
+            Transaction journal truncated: retained the newest {data.truncation.transactions.returned} entries within the
+            {data.truncation.transactions.limit}-entry limit ({data.truncation.transactions.order}). Earlier cash, equity and holding
+            history is incomplete, and acquisition dates are unavailable.
+          </span>
+        {/if}
+        {#if data.truncation.priceSnapshots.truncated}
+          <span class="block">
+            Price snapshot history truncated: retained {data.truncation.priceSnapshots.returned} rows under a fair
+            {data.truncation.priceSnapshots.perItemLimit}-per-item budget ({data.truncation.priceSnapshots.limit} total limit;
+            {data.truncation.priceSnapshots.order}, observedAt ≤ as-of). Historical equity, allocation and coverage are partial, not complete.
+          </span>
+        {/if}
+      </Notice>
+    </div>
+  {/if}
+
   <div class="mt-6 grid gap-6 lg:grid-cols-2">
     <Panel title="Capital allocation" caption={data.allocation.valuationComplete ? `Current exposure on a consistent ${data.allocation.valuationBasis === "cost_basis" ? "known cost-basis" : "estimated market-value"} basis` : "Current exposure — shares unavailable with incomplete valuation"}>
       {#if data.allocation.categories.length === 0}

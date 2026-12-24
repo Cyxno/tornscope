@@ -392,6 +392,99 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
     }
   });
 
+  it("2.18.7: empty or fully rejected provider claims fall back to deterministic mode and audit fallback metadata", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await createTransaction(userB, { type: "deposit", amount: 1357, occurredAt: now - 2 * 86_400 });
+    let providerHits = 0;
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        providerHits += 1;
+        const payload = JSON.parse(raw) as { messages?: Array<{ role: string; content: string }> };
+        const userText = payload.messages?.find((m) => m.role === "user")?.content ?? "";
+        const isEmptyProbe = userText.includes("empty-provider-probe");
+        const content = isEmptyProbe
+          ? JSON.stringify({ claims: [] })
+          : JSON.stringify({
+              claims: [
+                {
+                  text: "fabricated",
+                  evidenceClass: "verified_data",
+                  metric: "invented_metric",
+                  tool: "wrong_tool",
+                  window: "30d",
+                  asOf: now,
+                  numericValue: 999999999,
+                },
+              ],
+            });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no provider test port");
+    const savedEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      AI_ANALYST_ENABLED: process.env.AI_ANALYST_ENABLED,
+      AI_ANALYST_BASE_URL: process.env.AI_ANALYST_BASE_URL,
+      AI_ANALYST_API_KEY: process.env.AI_ANALYST_API_KEY,
+      AI_ANALYST_MODEL: process.env.AI_ANALYST_MODEL,
+    };
+    try {
+      process.env.NODE_ENV = "test";
+      process.env.AI_ANALYST_ENABLED = "true";
+      process.env.AI_ANALYST_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
+      process.env.AI_ANALYST_API_KEY = "test-secret-never-audited";
+      process.env.AI_ANALYST_MODEL = "fallback-test-model";
+      const auditOf = async (answer: typeof emptyAnswer, expectedCount: number) => {
+        const audits = await db.aiAnalystQuery.findMany({ where: { userId: userB } });
+        expect(audits).toHaveLength(expectedCount);
+        const audit = audits.find((a) => {
+          const counts = a.evidenceClasses as Record<string, number>;
+          return (
+            Object.entries(answer.evidenceCounts).every(([k, v]) => counts[k] === v) &&
+            Object.keys(counts).length === Object.keys(answer.evidenceCounts).length &&
+            a.citationCount === answer.claims.reduce((s, c) => s + c.citations.length, 0)
+          );
+        });
+        expect(audit).toBeDefined();
+        expect(audit!.mode).toBe("deterministic");
+        expect(audit!.status).toBe("provider_error");
+        expect(Object.values(audit!.evidenceClasses as Record<string, number>).reduce((s, n) => s + n, 0)).toBe(answer.claims.length);
+      };
+      const emptyAnswer = await askAiAnalyst(userB, "What is my journal cash balance? empty-provider-probe");
+      expect(emptyAnswer.mode).toBe("deterministic");
+      expect(emptyAnswer.providerModel).toBeNull();
+      expect(emptyAnswer.providerFallback).toBe(true);
+      expect(emptyAnswer.providerFallbackReason).toBe("empty_claims");
+      expect(emptyAnswer.grounded).toBe(true);
+      expect(emptyAnswer.disclosures.join(" ")).toContain("deterministic grounded answer");
+      await auditOf(emptyAnswer, 1);
+
+      const rejectedAnswer = await askAiAnalyst(userB, "What is my journal cash balance? rejected-provider-probe");
+      expect(rejectedAnswer.mode).toBe("deterministic");
+      expect(rejectedAnswer.providerModel).toBeNull();
+      expect(rejectedAnswer.providerFallback).toBe(true);
+      expect(rejectedAnswer.providerFallbackReason).toBe("rejected_claims");
+      expect(rejectedAnswer.grounded).toBe(true);
+      expect(rejectedAnswer.disclosures.join(" ")).toContain("deterministic grounded answer");
+      expect(providerHits).toBe(2);
+      await auditOf(rejectedAnswer, 2);
+      const serialized = JSON.stringify(await db.aiAnalystQuery.findMany({ where: { userId: userB } }));
+      expect(serialized).not.toContain("test-secret-never-audited");
+      expect(serialized).not.toContain("empty-provider-probe");
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("enforces strict Zod question validation over HTTP and exposes status", async () => {
     const app = await buildServer();
     try {

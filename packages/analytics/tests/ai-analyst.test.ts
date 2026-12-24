@@ -118,7 +118,7 @@ describe("2.18.5 adversarial AI grounding", () => {
 
   it("rejects evidence-class spoofing and estimate promotion", () => {
     expect(validateAnalystAnswer([providerClaim({ evidenceClass: "verified_data" })], results).violations.join(" ")).toContain("Evidence class mismatch");
-    const estimateResults: AnalystToolResult[] = [{ tool: "get_opportunities", facts: [fact({ metric: "top_opportunity_roi_pct", value: 35, numericValue: 35, unit: "pct", evidenceClass: "estimate", source: "estimated_economics" })] }];
+    const estimateResults: AnalystToolResult[] = [{ tool: "get_opportunities", facts: [fact({ metric: "top_opportunity_roi_pct", value: 35, numericValue: 35, unit: "pct", evidenceClass: "estimate", source: "estimated_economics", tool: "get_opportunities" })] }];
     const spoofed = providerClaim({
       text: "Verified 35% ROI",
       evidenceClass: "verified_data",
@@ -236,6 +236,70 @@ describe("2.18.5 adversarial AI grounding", () => {
     expect(nullAnswer.claims.some((c) => c.text.includes("item_123_market_price is unavailable"))).toBe(true);
   });
 
+  it("2.18.7: rejects scientific, unit-adjacent, multiplication, Unicode-digit, negative and compound numeric claims", () => {
+    const adversarial = [
+      "Realized P&L: $420 — expected 1e9 growth",
+      "Realized P&L: $420 — guaranteed 99999coins",
+      "Realized P&L: $420 — 5x upside",
+      "Realized P&L: $420 — guaranteed ٩٩٩٩٩",
+      "Realized P&L: $420 — guaranteed ９９９９９",
+      "Realized P&L: $420 — guaranteed -99999",
+      "Realized P&L: $420 — guaranteed +99999",
+      "Realized P&L: $420 — guaranteed 1,234.56",
+      "Realized P&L: $420 — guaranteed 10-20 coins",
+      "Realized P&L: $420 — guaranteed 2× upside",
+    ];
+    for (const text of adversarial) {
+      const check = validateAnalystAnswer([providerClaim({ text })], results);
+      expect(check.grounded, text).toBe(false);
+      expect(check.violations.join(" "), text).toContain("Unsupported numeric statement");
+    }
+  });
+
+  it("2.18.7: empty or fully rejected provider claims become deterministic fallback with metadata", () => {
+    const empty = synthesizeAnalystAnswer({
+      question: "pnl",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [],
+    });
+    expect(empty.mode).toBe("deterministic");
+    expect(empty.providerModel).toBeNull();
+    expect(empty.providerFallback).toBe(true);
+    expect(empty.providerFallbackReason).toBe("empty_claims");
+    expect(empty.disclosures.join(" ")).toContain("deterministic grounded answer");
+    expect(empty.claims.some((c) => c.evidenceClass === "calculated_metric")).toBe(true);
+    expect(empty.grounded).toBe(true);
+
+    const bad = { ...claimFromFact(fact()), numericValue: 9999 };
+    const rejected = synthesizeAnalystAnswer({
+      question: "pnl",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [bad],
+    });
+    expect(rejected.mode).toBe("deterministic");
+    expect(rejected.providerModel).toBeNull();
+    expect(rejected.providerFallback).toBe(true);
+    expect(rejected.providerFallbackReason).toBe("rejected_claims");
+    expect(rejected.disclosures.join(" ")).toContain("deterministic grounded answer");
+    expect(rejected.claims.some((c) => c.evidenceClass === "missing_information")).toBe(true);
+    expect(rejected.grounded).toBe(true);
+
+    const deterministic = synthesizeAnalystAnswer({
+      question: "pnl",
+      results,
+      asOfSec: AS_OF,
+      mode: "deterministic",
+    });
+    expect(deterministic.providerFallback).toBe(false);
+    expect(deterministic.providerFallbackReason).toBeNull();
+  });
+
   it("2.18.6: evidenceCounts describe only the final retained claims after provider cleanup", () => {
     const good = claimFromFact(fact());
     const bad = { ...good, numericValue: 9999 };
@@ -247,6 +311,8 @@ describe("2.18.5 adversarial AI grounding", () => {
       providerModel: "m",
       providerClaims: [good, bad],
     });
+    expect(out.mode).toBe("provider");
+    expect(out.providerFallback).toBe(false);
     expect(out.grounded).toBe(true);
     expect(out.evidenceCounts.calculated_metric).toBe(1);
     expect(out.evidenceCounts.missing_information).toBe(1);
@@ -262,8 +328,9 @@ describe("2.18.5 adversarial AI grounding", () => {
       providerModel: "m",
       providerClaims: [bad],
     });
+    expect(onlyBad.mode).toBe("deterministic");
     expect(onlyBad.grounded).toBe(true);
-    expect(onlyBad.evidenceCounts.calculated_metric).toBe(0);
+    expect(onlyBad.evidenceCounts.calculated_metric).toBe(1); // deterministic fallback claim
     expect(onlyBad.evidenceCounts.missing_information).toBe(1);
     expect(Object.values(onlyBad.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(onlyBad.claims.length);
   });

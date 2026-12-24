@@ -38,10 +38,18 @@ export interface TradingSignalView {
   sources: string[];
 }
 
-/** Bounded-read metadata for trading-signal inputs (2.18.6). */
+/** Bounded-read metadata for trading-signal inputs (2.18.6/2.18.7). */
 export interface TradingSignalsTruncation {
-  circulation: {
+  circulation?: {
     limit: number;
+    returned: number;
+    truncated: boolean;
+    order: string;
+  };
+  /** Present when more than 100 qualifying signals were produced. */
+  signals?: {
+    limit: number;
+    produced: number;
     returned: number;
     truncated: boolean;
     order: string;

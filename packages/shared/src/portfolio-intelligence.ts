@@ -111,6 +111,27 @@ export interface PortfolioRiskFlag {
   evidence: string;
 }
 
+export interface PortfolioIntelligenceTruncation {
+  /** Journal rows are bounded to the newest N; truncated means earlier history is unavailable. */
+  transactions: {
+    limit: number;
+    returned: number;
+    truncated: boolean;
+    order: string;
+  };
+  /** Price snapshots are bounded fairly per item and never include observations after asOf. */
+  priceSnapshots: {
+    /** Total row budget across all requested items. */
+    limit: number;
+    /** Fair per-item row budget derived from limit ÷ item count. */
+    perItemLimit: number;
+    returned: number;
+    truncated: boolean;
+    order: string;
+    asOfSec: number;
+  };
+}
+
 export interface PortfolioIntelligenceResponse {
   window: PortfolioIntelligenceWindow;
   generatedAt: number;
@@ -131,6 +152,8 @@ export interface PortfolioIntelligenceResponse {
     };
   };
   riskFlags: PortfolioRiskFlag[];
+  /** Bounded-read metadata (2.18.7) when returned by the service. */
+  truncation?: PortfolioIntelligenceTruncation;
   disclosures: string[];
 }
 

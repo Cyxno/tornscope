@@ -115,6 +115,33 @@ describe("runBacktest (2.18.3)", () => {
     expect(forced.tradeLog.every((tr) => tr.holdingDays <= 2 || tr.exitReason === "as_of_close")).toBe(true);
   });
 
+  it("2.18.7: benchmark is independent of caller point order (normalized/filtered/sorted chronologically)", () => {
+    const points: BacktestObservationPoint[] = [
+      { t: ago(10), price: 1000 },
+      { t: ago(6), price: 500 },
+      { t: ago(3), price: 900 },
+      { t: ago(0), price: 1100 },
+    ];
+    const base = baseInput({
+      pointsByItem: new Map([[ITEM, points]]),
+    });
+    const expected = runBacktest(base);
+    const reordered = [
+      [...points].reverse(),
+      [points[3]!, points[0]!, points[2]!, points[1]!],
+      [points[1]!, points[3]!, points[0]!, points[2]!],
+    ];
+    for (const order of reordered) {
+      const result = runBacktest({
+        ...base,
+        pointsByItem: new Map([[ITEM, order]]),
+      });
+      expect(result.benchmark).toEqual(expected.benchmark);
+      expect(result.benchmark.totalReturnPct).not.toBeNull();
+      expect(result).toEqual(expected);
+    }
+  });
+
   it("momentum strategy uses 7d breakout with stop-loss / take-profit exits", () => {
     const points: BacktestObservationPoint[] = Array.from({ length: 17 }, (_, i) => ({ t: ago(19 - i), price: 1000 }));
     points.push({ t: ago(2), price: 1050 }, { t: ago(1), price: 1150 }, { t: ago(0), price: 1400 });

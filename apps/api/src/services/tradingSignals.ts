@@ -10,8 +10,8 @@ import {
 } from "@tornscope/shared";
 import {
   buildIntelligenceForItem,
-  clearDealFinderCaches,
   loadDealScan,
+  loadDealScanUncached,
 } from "./dealFinder.js";
 import { buildTradingSignals, runBacktest, type SignalCatalogItem, type SignalEconomics, type SignalPricePoint } from "@tornscope/analytics";
 import { getPrismaClient } from "@tornscope/database";
@@ -190,8 +190,9 @@ export async function createBacktest(userId: string, input: BacktestCreateInput)
   const asOfSec = input.asOfSec ?? nowSec;
   if (asOfSec > nowSec + 300) throw errors.validation({ asOfSec: ["asOfSec must not be in the future"] });
   const fromSec = asOfSec - WINDOW_DAYS[input.window] * DAY;
-  clearDealFinderCaches();
-  const scan = await loadDealScan(asOfSec * 1000);
+  // 2.18.7: historical backtests use an isolated uncached scan so they can
+  // neither read nor overwrite/pollute the 60s live scan cache.
+  const scan = await loadDealScanUncached(asOfSec * 1000);
 
   // Candidate set: explicit user IDs (must be priced catalog items) or the
   // top 10 priced catalog items with >=7 distinct observation days in 30d.

@@ -310,6 +310,182 @@ suite("2.18.2 Portfolio Intelligence", () => {
     }
   });
 
+  it("2.18.7: truncated journal keeps a later purchase retained but never treats it as the original acquisition", async () => {
+    const truncUser = await db.user.create({ data: { displayName: `pi-later-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    try {
+      const now = NOW();
+      // Original acquisition (oldest) will be truncated out.
+      await createTransaction(truncUser.id, { type: "deposit", amount: 5000, occurredAt: now - 200 * DAY });
+      await createTransaction(truncUser.id, { type: "buy", itemId: ITEM_A, quantity: 3, unitPrice: 400, occurredAt: now - 190 * DAY });
+      // 1,000 mid-history rows; one of these is the oldest row dropped with the two originals.
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: 1_000 }, (_, i) => {
+          const ts = new Date((now - 100 * DAY + i * 60) * 1000);
+          return {
+            userId: truncUser.id,
+            type: "deposit",
+            itemId: null,
+            quantity: 0,
+            unitPrice: null,
+            fee: 0n,
+            totalValue: 1n,
+            occurredAt: ts,
+            createdAt: ts,
+            source: "manual",
+          };
+        }),
+      });
+      // Later purchase remains inside the newest-2,000 window.
+      await createTransaction(truncUser.id, { type: "buy", itemId: ITEM_A, quantity: 2, unitPrice: 500, occurredAt: now - 50 * DAY });
+      // 1,000 newest rows, all cash deposits after the later purchase.
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: 1_000 }, (_, i) => {
+          const ts = new Date((now - 10 * DAY + i * 60) * 1000);
+          return {
+            userId: truncUser.id,
+            type: "deposit",
+            itemId: null,
+            quantity: 0,
+            unitPrice: null,
+            fee: 0n,
+            totalValue: 1n,
+            occurredAt: ts,
+            createdAt: ts,
+            source: "manual",
+          };
+        }),
+      });
+      const res = await getPortfolioIntelligence(truncUser.id, "30d");
+      expect(res.truncation?.transactions).toMatchObject({ limit: 2_000, returned: 2_000, truncated: true });
+      // Retained later buy (-$1,000) affects cash: 1,999 retained $1 deposits - $1,000.
+      expect(res.allocation.cashBalance).toBe(999);
+      expect(res.performance.averageHoldingDays).toBeNull();
+      expect(Number.isNaN(res.performance.averageHoldingDays as unknown as number)).toBe(false);
+      expect(res.investmentAnalysis.bestPerformers.find((p) => p.itemId === ITEM_A)?.holdingDays ?? null).toBeNull();
+      expect(res.disclosures.join(" ")).toContain("retained later purchase is never treated as the original acquisition");
+      expect(res.disclosures.join(" ")).toContain("newest 2000 entries");
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: truncUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: truncUser.id } });
+      await db.user.delete({ where: { id: truncUser.id } }).catch(() => undefined);
+    }
+  });
+
+  it("2.18.7: fair per-item price snapshot selection bounds >40,000 rows, excludes future rows and discloses partial history", async () => {
+    const bigUser = await db.user.create({ data: { displayName: `pi-snap-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const LARGE_BASE = 995_000;
+    const ITEM_COUNT = 1_400;
+    const NORMAL_COUNT = ITEM_COUNT - 1;
+    const SPECIAL_ID = LARGE_BASE + ITEM_COUNT - 1;
+    const DAY_MS = 86_400_000;
+    const nowMs = Date.now();
+    try {
+      const nowSec = Math.floor(nowMs / 1000);
+      const todayStartMs = Math.floor(nowMs / DAY_MS) * DAY_MS;
+      await db.tradingPosition.createMany({
+        data: Array.from({ length: ITEM_COUNT }, (_, i) => ({
+          userId: bigUser.id,
+          itemId: LARGE_BASE + i,
+          quantity: 1,
+          totalCostBasis: 100n,
+          costBasisKnown: true,
+          realizedPnl: 0n,
+          realizedPnlComplete: true,
+          quantitySource: "manual",
+        })),
+      });
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: ITEM_COUNT }, (_, i) => {
+          const occurredAt = new Date((nowSec - 40 * 86_400) * 1000);
+          return {
+            userId: bigUser.id,
+            type: "buy",
+            itemId: LARGE_BASE + i,
+            quantity: 1,
+            unitPrice: 100n,
+            fee: 0n,
+            totalValue: 100n,
+            occurredAt,
+            createdAt: occurredAt,
+            source: "manual",
+          };
+        }),
+      });
+      const snapshots: Array<{
+        itemId: number;
+        price: bigint;
+        observedAt: Date;
+        observedDay: Date;
+        source: string;
+        quality: string;
+      }> = [];
+      for (let i = 0; i < NORMAL_COUNT; i += 1) {
+        const itemId = LARGE_BASE + i;
+        for (let d = 0; d < 30; d += 1) {
+          const dayStart = todayStartMs - d * DAY_MS;
+          snapshots.push({
+            itemId,
+            price: 100n,
+            observedAt: new Date(dayStart + 60_000),
+            observedDay: new Date(dayStart),
+            source: "torn_items_market_price",
+            quality: "observed",
+          });
+        }
+      }
+      // Special highest-id item: 1 current observation plus 1 future-dated row.
+      snapshots.push(
+        {
+          itemId: SPECIAL_ID,
+          price: 100n,
+          observedAt: new Date(todayStartMs + 60_000),
+          observedDay: new Date(todayStartMs),
+          source: "torn_items_market_price",
+          quality: "observed",
+        },
+        {
+          itemId: SPECIAL_ID,
+          price: 999_999n,
+          observedAt: new Date(todayStartMs + 3 * DAY_MS + 60_000),
+          observedDay: new Date(todayStartMs + 3 * DAY_MS),
+          source: "torn_items_market_price",
+          quality: "observed",
+        }
+      );
+      for (let i = 0; i < snapshots.length; i += 2_000) {
+        await db.tornItemPriceSnapshot.createMany({ data: snapshots.slice(i, i + 2_000) });
+      }
+      const res = await getPortfolioIntelligence(bigUser.id, "30d");
+      const expectedPerItem = Math.floor(40_000 / ITEM_COUNT); // 28
+      expect(res.truncation?.priceSnapshots).toEqual({
+        limit: 40_000,
+        perItemLimit: expectedPerItem,
+        returned: NORMAL_COUNT * expectedPerItem + 1,
+        truncated: true,
+        order: "per item newest first (observedAt desc, id desc)",
+        asOfSec: expect.any(Number),
+      });
+      expect(res.truncation!.priceSnapshots.asOfSec).toBeGreaterThanOrEqual(nowSec);
+      expect(res.disclosures.join(" ")).toContain("Market price snapshot history was truncated");
+      expect(res.disclosures.join(" ")).toContain("must not be treated as complete history");
+      // Fairness: newest 28 days retained per normal item plus the special
+      // high-id item's current price -> current checkpoint is fully covered.
+      const latest = res.performance.equityCurve.at(-1)!;
+      expect(latest.coveragePct).toBe(100);
+      expect(latest.marketValue).not.toBeNull();
+      // Oldest checkpoint lost older observations -> partial, explicitly null
+      // equity rather than presented as complete.
+      const earliest = res.performance.equityCurve[0]!;
+      expect(earliest.coveragePct).toBeLessThan(100);
+      expect(earliest.totalEquity).toBeNull();
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: bigUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: bigUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: LARGE_BASE, lt: LARGE_BASE + ITEM_COUNT } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: bigUser.id } }).catch(() => undefined);
+    }
+  }, 120_000);
+
   it("rebuilds a 500-transaction journal within the analytical time budget", async () => {
     const perfUser = await db.user.create({ data: { displayName: `pi-perf-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
     try {

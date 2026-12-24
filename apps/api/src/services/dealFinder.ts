@@ -225,60 +225,71 @@ export function clearDealFinderCaches(): void {
   scanCache = null;
 }
 
+async function fetchDealScan(nowMs: number): Promise<DealScanData> {
+  const db = getPrismaClient();
+  const since30 = new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000);
+  const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
+  const catalogRows = await db.tornItemCatalog.findMany({
+    where: { marketPrice: { not: null, gt: 0 } },
+    select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
+  });
+  const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
+  if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map(), saleDaysByItem: new Map() };
+  const candidateIds = catalogRows.map((r) => r.itemId);
+  const [snapRows, lastGroups, saleDayGroups] = await Promise.all([
+    db.tornItemPriceSnapshot.findMany({
+      where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
+      orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+      select: { itemId: true, price: true, observedAt: true },
+    }),
+    // AUD-10: bounded groupBy (was all-history, degrading with total
+    // snapshot history). A newest observation older than the fetch window
+    // is >48h stale either way — the summarizer gates it out with
+    // lastObservedAt=null just as with its true age — and >tolerance
+    // future rows are excluded here too, so they can never poison the
+    // caller-supplied freshness timestamp.
+    db.tornItemPriceSnapshot.groupBy({
+      by: ["itemId"],
+      where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
+      _max: { observedAt: true },
+    }),
+    // 2.18.1: real sale-day observations (never mixed with price snapshots).
+    // One row per (itemId, observedDay, source), so counting rows with a
+    // non-null price is exactly the distinct observed sale-day count.
+    db.tornItemSaleObservation.groupBy({
+      by: ["itemId"],
+      where: {
+        itemId: { in: candidateIds },
+        observedDay: { gte: new Date(since30), lte: new Date(untilFuture) },
+        salePrice: { not: null },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+  const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
+  const saleDaysByItem = new Map(saleDayGroups.map((g) => [g.itemId, g._count._all]));
+  const pointsByItem = new Map<number, TradingPricePoint[]>();
+  for (const row of snapRows) {
+    const list = pointsByItem.get(row.itemId) ?? [];
+    list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
+    pointsByItem.set(row.itemId, list);
+  }
+  return { catalog, pointsByItem, lastByItem, saleDaysByItem };
+}
+
+/**
+ * 2.18.7: historical backtests must never read or write the shared 60s live
+ * scan cache. They use this isolated uncached loader for their exact as-of
+ * window, while live scans keep the cached loader above untouched.
+ */
+export async function loadDealScanUncached(nowMs: number): Promise<DealScanData> {
+  return fetchDealScan(nowMs);
+}
+
 export async function loadDealScan(nowMs: number): Promise<DealScanData> {
   const now = Date.now();
   if (scanCache && scanCache.expiresAt > now) return scanCache.promise;
-  const db = getPrismaClient();
-  const promise = (async (): Promise<DealScanData> => {
-    const since30 = new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000);
-    const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
-    const catalogRows = await db.tornItemCatalog.findMany({
-      where: { marketPrice: { not: null, gt: 0 } },
-      select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
-    });
-    const catalog = new Map(catalogRows.map((r) => [r.itemId, r]));
-    if (catalogRows.length === 0) return { catalog, pointsByItem: new Map(), lastByItem: new Map(), saleDaysByItem: new Map() };
-    const candidateIds = catalogRows.map((r) => r.itemId);
-    const [snapRows, lastGroups, saleDayGroups] = await Promise.all([
-      db.tornItemPriceSnapshot.findMany({
-        where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
-        orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
-        select: { itemId: true, price: true, observedAt: true },
-      }),
-      // AUD-10: bounded groupBy (was all-history, degrading with total
-      // snapshot history). A newest observation older than the fetch window
-      // is >48h stale either way — the summarizer gates it out with
-      // lastObservedAt=null just as with its true age — and >tolerance
-      // future rows are excluded here too, so they can never poison the
-      // caller-supplied freshness timestamp.
-      db.tornItemPriceSnapshot.groupBy({
-        by: ["itemId"],
-        where: { itemId: { in: candidateIds }, observedAt: { gte: since30, lte: untilFuture } },
-        _max: { observedAt: true },
-      }),
-      // 2.18.1: real sale-day observations (never mixed with price snapshots).
-      // One row per (itemId, observedDay, source), so counting rows with a
-      // non-null price is exactly the distinct observed sale-day count.
-      db.tornItemSaleObservation.groupBy({
-        by: ["itemId"],
-        where: {
-          itemId: { in: candidateIds },
-          observedDay: { gte: new Date(since30), lte: new Date(untilFuture) },
-          salePrice: { not: null },
-        },
-        _count: { _all: true },
-      }),
-    ]);
-    const lastByItem = new Map(lastGroups.map((g) => [g.itemId, g._max.observedAt]));
-    const saleDaysByItem = new Map(saleDayGroups.map((g) => [g.itemId, g._count._all]));
-    const pointsByItem = new Map<number, TradingPricePoint[]>();
-    for (const row of snapRows) {
-      const list = pointsByItem.get(row.itemId) ?? [];
-      list.push({ t: Math.floor(row.observedAt.getTime() / 1000), price: Number(row.price) });
-      pointsByItem.set(row.itemId, list);
-    }
-    return { catalog, pointsByItem, lastByItem, saleDaysByItem };
-  })();
+  const promise = fetchDealScan(nowMs);
   // Evict on failure so the next caller retries instead of caching a rejection.
   promise.catch(() => {
     if (scanCache?.promise === promise) scanCache = null;

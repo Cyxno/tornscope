@@ -63,6 +63,10 @@ export interface PortfolioIntelligenceInput {
   nowSec: number;
   /** Optional gated opportunity ROI context (2.18.0) for explicit inference only. */
   opportunityContext?: { medianRoiPct: number | null; candidateCount: number };
+  /** 2.18.7: journal was truncated; retained acquisitions may not be original. */
+  journalTruncated?: boolean;
+  /** 2.18.7: price snapshot history was truncated; historical replay is partial. */
+  priceHistoryTruncated?: boolean;
 }
 
 const DAY = 86_400;
@@ -318,11 +322,15 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
   const totalReturn = unrealizedPnl != null && realizedPnlComplete ? unrealizedPnl + realizedPnl : null;
   const roiPct = totalReturn != null && investedCost > 0 ? pctChange(totalReturn, investedCost) : null;
   const held = open;
-  const holdingByItem = holdingDaysByItem(transactions, open, nowSec);
+  const journalTruncated = input.journalTruncated === true;
+  // 2.18.7: when the journal is truncated, a retained later buy/deposit may
+  // stand in front of an earlier acquisition that was outside the bounded
+  // window. Never treat that later row as the original acquisition.
+  const holdingByItem = journalTruncated ? new Map<number, number>() : holdingDaysByItem(transactions, open, nowSec);
   // 2.18.6: a truncated/missing acquisition history leaves a position's
   // holding period unknown. Never average only the known subset or let an
   // undefined map lookup poison the metric to NaN/JSON null silently.
-  const holdingIncomplete = held.some((p) => !holdingByItem.has(p.itemId));
+  const holdingIncomplete = held.length > 0 && (journalTruncated || held.some((p) => !holdingByItem.has(p.itemId)));
   let holdingNumerator = 0;
   let holdingDenominator = 0;
   for (const p of held) {
@@ -533,7 +541,14 @@ export function buildPortfolioIntelligence(input: PortfolioIntelligenceInput): P
   }
   if (holdingIncomplete) {
     disclosures.push(
-      "Average holding period is unavailable because acquisition history for one or more open positions is missing or incomplete (for example, truncated journal history); no partial-history average is reported."
+      journalTruncated
+        ? "Average holding period is unavailable because the transaction journal was truncated, so acquisition history is incomplete; a retained later purchase is never treated as the original acquisition, per-position holdingDays stays null, and no partial-history average is reported."
+        : "Average holding period is unavailable because acquisition history for one or more open positions is missing or incomplete (for example, truncated journal history); per-position holdingDays stays null and no partial-history average is reported."
+    );
+  }
+  if (input.priceHistoryTruncated === true) {
+    disclosures.push(
+      "Market price snapshot history was truncated to a bounded fair per-item selection; historical equity, allocation checkpoints and coverage are partial and must not be treated as complete history."
     );
   }
 

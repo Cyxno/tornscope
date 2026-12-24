@@ -14,6 +14,7 @@ import {
   type AnalystCitation,
   type AnalystClaim,
   type AnalystEvidenceClass,
+  type AnalystProviderFallbackReason,
 } from "@tornscope/shared";
 
 export interface AnalystFact {
@@ -80,7 +81,11 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
   };
 }
 
-const NUMERIC_STATEMENT = /[$%]|(?<![\p{L}\p{N}_])[-+]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?![\p{L}\p{N}_])/u;
+// 2.18.7: catches signed/compound currency values, Unicode decimal digits,
+// scientific notation (`1e9`), unit-suffixed numbers (`99999coins`) and
+// multiplication claims (`5x`) alike. The left boundary still avoids treating
+// digits inside identifier tokens (e.g. `item_123_market_price`) as prose.
+const NUMERIC_STATEMENT = /[$%€£¥]|(?<![\p{L}\p{N}_])[\p{Nd}]+/u;
 
 function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
   let out = prose;
@@ -225,11 +230,22 @@ export interface SynthesizeInput {
   providerModel?: string | null;
   /** Optional externally authored claims (provider mode); always validated. */
   providerClaims?: readonly AnalystClaim[];
+  /**
+   * 2.18.7: explicit fallback reason when the caller already fell back from a
+   * provider failure/empty/rejected response to deterministic synthesis.
+   */
+  providerFallbackReason?: AnalystProviderFallbackReason | null;
 }
+
+const FALLBACK_DISCLOSURES: Record<AnalystProviderFallbackReason, string> = {
+  provider_error: "Provider unavailable or returned invalid output — deterministic grounded answer returned instead (providerFallback=true).",
+  empty_claims: "Provider returned no claims — deterministic grounded answer returned instead (providerFallback=true).",
+  rejected_claims: "Provider claims were all rejected by grounding validation — deterministic grounded answer returned instead (providerFallback=true).",
+};
 
 /** Deterministic grounded answer; provider claims, if given, must pass the same validator. */
 export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
-  const { question, results, asOfSec, mode, providerModel = null } = input;
+  const { question, results, asOfSec } = input;
   const facts = results.flatMap((r) => r.facts);
   const claims: AnalystClaim[] = [];
 
@@ -238,9 +254,7 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
     claims.push(claim);
   };
 
-  if (input.providerClaims && input.providerClaims.length > 0) {
-    for (const c of input.providerClaims) push(c);
-  } else {
+  const pushDeterministicClaims = () => {
     // Prefer question-relevant facts, then exact/calculated over estimates.
     const tokens = question.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
     const score = (f: AnalystFact): number => {
@@ -266,6 +280,33 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
       }
       push(claimFromFact(f));
     }
+  };
+
+  let providerClaimsRetained = false;
+  let providerFallback = false;
+  let providerFallbackReason: AnalystProviderFallbackReason | null = input.providerFallbackReason ?? null;
+  if (input.mode === "provider") {
+    const attempted = input.providerClaims ?? [];
+    const valid = attempted.filter((c) => validateAnalystAnswer([c], results).grounded);
+    if (valid.length > 0) {
+      providerClaimsRetained = true;
+      for (const c of valid) push(c);
+      if (valid.length < attempted.length) {
+        push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
+      }
+    } else {
+      // 2.18.7: empty or fully rejected provider claims are a deterministic
+      // fallback, never mode "provider".
+      providerFallback = true;
+      providerFallbackReason = attempted.length > 0 ? "rejected_claims" : (providerFallbackReason ?? "empty_claims");
+      pushDeterministicClaims();
+      if (attempted.length > 0) {
+        push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
+      }
+    }
+  } else {
+    providerFallback = input.providerFallbackReason != null;
+    pushDeterministicClaims();
   }
 
   const factsWithData = facts.filter((f) => f.value != null);
@@ -275,32 +316,28 @@ export function synthesizeAnalystAnswer(input: SynthesizeInput): AnalystAnswer {
   if (insufficientData && !claims.some((c) => c.evidenceClass === "missing_information")) {
     push(missingInformationClaim("the read-only tools returned no usable observations for this question", asOfSec));
   }
-  const check = validateAnalystAnswer(claims, results);
-  if (!check.grounded && mode === "provider") {
-    // Never propagate ungrounded provider claims: drop those claims and state a gap.
-    const clean = claims.filter((c) => validateAnalystAnswer([c], results).grounded);
-    claims.length = 0;
-    for (const c of clean) push(c);
-    push(missingInformationClaim("some provider output failed numeric grounding and was removed", asOfSec));
-  }
 
-  // 2.18.6: counts always describe the FINAL retained claims. Incrementing
-  // during push counted dropped provider claims and double-counted survivors
-  // after the cleanup re-push, so audit evidence classes disagreed with output.
+  // 2.18.6: counts always describe the FINAL retained claims after cleanup.
   const evidenceCounts = Object.fromEntries(
     ANALYST_EVIDENCE_CLASSES.map((c) => [c, claims.filter((claim) => claim.evidenceClass === c).length])
   ) as Record<AnalystEvidenceClass, number>;
 
+  const effectiveMode: "deterministic" | "provider" = providerClaimsRetained ? "provider" : "deterministic";
   return {
     question,
-    mode,
-    providerModel: mode === "provider" ? providerModel : null,
+    mode: effectiveMode,
+    providerModel: effectiveMode === "provider" ? (input.providerModel ?? null) : null,
     claims,
     evidenceCounts,
     insufficientData,
     toolsCalled: [...new Set(results.map((r) => r.tool))].sort(),
     asOfSec,
-    disclosures: [...AI_ANALYST_DISCLOSURES],
+    providerFallback,
+    providerFallbackReason: providerFallback ? providerFallbackReason : null,
+    disclosures: [
+      ...AI_ANALYST_DISCLOSURES,
+      ...(providerFallback && providerFallbackReason ? [FALLBACK_DISCLOSURES[providerFallbackReason]] : []),
+    ],
     grounded: validateAnalystAnswer(claims, results).grounded,
   };
 }

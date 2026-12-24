@@ -80,4 +80,40 @@ describe("buildTradingSignals (2.18.3)", () => {
     expect(res.signals).toHaveLength(0);
     expect(res.asOfSec).toBe(NOW);
   });
+
+  it("2.18.7: evidenceCounts and truncation metadata describe only returned signals after the 100 cap", () => {
+    const drop = series([...Array.from({ length: 23 }, (_, d) => [d + 7, 1000] as const), [6, 990], [3, 970], [0, 700]]);
+    const pointsByItem = new Map<number, SignalPricePoint[]>();
+    const catalogByItem = new Map<number, SignalCatalogItem>();
+    const noSaleDays7dByItem = new Map<number, number>();
+    const circulationChangeByItem = new Map<number, { first: number; last: number; count: number }>();
+    const economicsByItem = new Map<number, { roiPct: number; netProfit: number; feeAssumptionNote: string }>();
+    for (let itemId = 1; itemId <= 30; itemId += 1) {
+      pointsByItem.set(itemId, drop);
+      catalogByItem.set(itemId, { ...cat, itemId, name: `Item ${itemId}` });
+      noSaleDays7dByItem.set(itemId, 5);
+      circulationChangeByItem.set(itemId, { first: 100, last: 600, count: 8 });
+      economicsByItem.set(itemId, { roiPct: 25, netProfit: 200, feeAssumptionNote: "flat fee assumption" });
+    }
+    const res = buildTradingSignals({
+      pointsByItem,
+      catalogByItem,
+      noSaleDays7dByItem,
+      circulationChangeByItem,
+      economicsByItem,
+      nowSec: NOW,
+    });
+    expect(res.signals).toHaveLength(100);
+    expect(res.truncation?.signals).toMatchObject({ limit: 100, returned: 100, truncated: true });
+    expect(res.truncation?.signals?.produced).toBeGreaterThan(100);
+    expect(res.disclosures.join(" ")).toContain("evidenceCounts cover only the returned signals");
+    const recomputed = {
+      confirmed_observation: 0,
+      statistical_indicator: 0,
+      inferred_opportunity: 0,
+    };
+    for (const signal of res.signals) recomputed[signal.evidenceClass] += 1;
+    expect(res.evidenceCounts).toEqual(recomputed);
+    expect(Object.values(res.evidenceCounts).reduce((a, b) => a + b, 0)).toBe(100);
+  });
 });

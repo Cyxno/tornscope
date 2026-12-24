@@ -177,8 +177,19 @@ function benchmarkReturn(input: BacktestInput, itemIds: readonly number[]): numb
   let finalValue = 0;
   let priced = 0;
   for (const itemId of itemIds) {
-    const points = (input.pointsByItem.get(itemId) ?? []).filter((p) => p.t <= input.toSec && p.price > 0);
-    const entry = points.find((p) => p.t >= input.fromSec);
+    // 2.18.7: normalize/filter/sort chronologically internally so the
+    // benchmark is independent of the caller's array order.
+    const points = (input.pointsByItem.get(itemId) ?? [])
+      .filter(
+        (p) =>
+          Number.isFinite(p.t) &&
+          Number.isFinite(p.price) &&
+          p.price > 0 &&
+          p.t >= input.fromSec &&
+          p.t <= input.toSec
+      )
+      .sort((a, b) => a.t - b.t || a.price - b.price);
+    const entry = points[0];
     const exit = priceAt(points, input.toSec);
     if (!entry || exit == null) continue;
     const qty = Math.floor(perItem / (entry.price + floorFee(entry.price, input.feeBps)));
