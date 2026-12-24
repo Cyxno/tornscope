@@ -30,10 +30,20 @@ validation, remediation rounds, merge and post-merge integration evidence are
 in [2.18.11-PR-FINAL-REVIEW.md](roadmap/2.18.11-PR-FINAL-REVIEW.md) and
 [2.18.11-MERGE-AND-INTEGRATION-REPORT.md](roadmap/2.18.11-MERGE-AND-INTEGRATION-REPORT.md).
 
+**Release-engineering status (2.18.11 candidate): READY FOR REVIEW — NOT
+PUBLISHED.** The root manifest and all seven app-package versions, README /
+docs version claims and `.env.example` now name 2.18.11 on the preparation
+branch (`node scripts/version-check.mjs` passes); the independently versioned
+Companion remains 2.17.0. Production stays at 2.17.0 / database baseline 42
+migrations (`20261215130000_syncrun_partial_status`). 2.18.11 adds no
+migration of its own, and migrations 43–47 remain unapplied in production.
+No `v2.18.11` tag, GHCR image, GitHub Release, deployment or production
+change exists yet; publication requires the open gates above and below.
+
 ## Upgrading
 
-- **No new migration, no schema change and migration 47 untouched** in this
-  patch. Migration 47
+- **No new migration in this patch; upgrading from production 2.17.0 (DB42)
+  carries pending migrations 43–47.** Migration 47
   (`20261229120000_trading_intelligence_user_cascades`, introduced in 2.18.5)
   remains additive and gated exactly as documented in
   [DATABASE-MIGRATIONS.md](DATABASE-MIGRATIONS.md#production-copy-rehearsal-checklist-mandatory-not-yet-performed).

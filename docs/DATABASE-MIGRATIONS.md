@@ -9,15 +9,26 @@ single rule:
 > `prisma migrate deploy` against a copy of the real production schema.
 
 **Current production baseline (verified read-only against production,
-2026-12-10):** latest applied `20261210120000_p0_walk_resume_columns`
-(36 migrations, TornScope 2.11.0 — deployed and verified 2026-12-10).
-The 2.11.0 delta — `20261210090000_p0_money_education_snapshots`
+2026-12-24; TornScope 2.17.0 deployed and verified 2026-12-15):** latest
+applied `20261215130000_syncrun_partial_status` (42 migrations, TornScope
+2.17.0 — see
+[2.17.0-RELEASE-EXECUTION-REPORT.md](releases/2.17.0-RELEASE-EXECUTION-REPORT.md)).
+Migrations 43–47 (`20261224120000_trading_intelligence_circulation` through
+`20261229120000_trading_intelligence_user_cascades`) are committed and
+inventoried below but are **not** applied to production; migration 47
+remains gated on the production-copy rehearsal checklist below. **2.18.11
+adds no migration**, so the production baseline stays at 42 migrations.
+
+Historical baseline (verified read-only against production, 2026-12-10):
+latest applied `20261210120000_p0_walk_resume_columns` (36 migrations,
+TornScope 2.11.0 — deployed and verified 2026-12-10). The 2.11.0 delta —
+`20261210090000_p0_money_education_snapshots`
 and `20261210120000_p0_walk_resume_columns` — is inventoried below.
 Rehearsal against a genuine production copy (2026-12-10): both migrations applied
 cleanly, every pre-existing row count identical, new tables empty, walk
-columns NULL, second `migrate deploy` a no-op. **2.12.0 adds no migration**
-(UI-only release; see the 2.12.0 delta at the end of this document), so the
-production baseline stays at 36 migrations through 2.13.3.
+columns NULL, second `migrate deploy` a no-op. The production baseline stayed
+at 36 migrations through 2.13.3; 2.17.0 then applied migration 42 (with 41
+applied before it).
 
 ## The rules
 
