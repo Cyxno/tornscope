@@ -175,6 +175,31 @@ export async function getMarketAnomalies(window: MarketWindow): Promise<MarketAn
   return buildMarketAnomalies(await loadMarketInputs(window, nowSec));
 }
 
+export interface MarketExpansionResponse {
+  heatmap: MarketHeatmapResponse;
+  trends: MarketTrendsResponse;
+  liquidity: MarketLiquidityResponse;
+  anomalies: MarketAnomaliesResponse;
+}
+
+/**
+ * 2.18.5: one bounded DB snapshot feeds all four Market Expansion panels.
+ * Previously the UI fired 4 parallel HTTP requests, each independently calling
+ * loadMarketInputs (12 identical DB reads per window change). One call here
+ * costs 3 DB reads, preserves the exact individual endpoint payloads and keeps
+ * generatedAt consistent across all four views.
+ */
+export async function getMarketExpansion(window: MarketWindow, items = 50): Promise<MarketExpansionResponse> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const inputs = await loadMarketInputs(window, nowSec);
+  return {
+    heatmap: buildCategoryHeatmap(inputs),
+    trends: buildMarketTrends(inputs),
+    liquidity: buildMarketLiquidity(inputs, items),
+    anomalies: buildMarketAnomalies(inputs),
+  };
+}
+
 /**
  * Convert one Torn itemhistory payload into day-level sale observations.
  * Multiple same-day entries average the positive prices; an all-null day is

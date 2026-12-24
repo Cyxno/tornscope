@@ -10,7 +10,7 @@ import { createSavedDeal, deleteSavedDeal, getItemAnalysis, getMarketOverview, g
 import { createPriceTarget, createTransaction, createWatchlistItem, deletePriceTarget, deleteTransaction, deleteWatchlistItem, getItemIntelligence, getItemPriceHistory, getTradingOverview, listPortfolio, listPriceTargets, listTransactions, listWatchlist, searchTradingCatalog, updatePositionNote, updatePriceTarget, updateTransaction, updateWatchlistItem } from "../services/trading.js";
 import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, IntelligenceChannelsSchema, IntelligenceSellPriceBasisSchema, SavedDealCreateInputSchema, SavedDealUpdateInputSchema, TradingPositionUpdateInputSchema, TradingPriceHistoryRangeSchema, TradingPriceTargetCreateInputSchema, TradingPriceTargetUpdateInputSchema, TradingTransactionCreateInputSchema, TradingTransactionTypeSchema, TradingWatchlistCreateInputSchema, TradingWatchlistUpdateInputSchema } from "@tornscope/shared";
 import { getIntelligenceDashboard } from "../services/tradingIntelligence.js";
-import { collectSaleHistory, getMarketAnomalies, getMarketHeatmap, getMarketLiquidity, getMarketTrends } from "../services/marketIntelligence.js";
+import { collectSaleHistory, getMarketAnomalies, getMarketExpansion, getMarketHeatmap, getMarketLiquidity, getMarketTrends } from "../services/marketIntelligence.js";
 import { getPortfolioIntelligence } from "../services/portfolioIntelligence.js";
 import { compareBacktests, createBacktest, getTradingSignals, listBacktests } from "../services/tradingSignals.js";
 import { BacktestCreateInputSchema, BacktestStrategySchema, BacktestWindowSchema, CollectSaleHistoryInputSchema, MarketWindowSchema, PortfolioIntelligenceWindowSchema } from "@tornscope/shared";
@@ -215,6 +215,13 @@ export function registerTradingRoutes(app: FastifyInstance): void {
     return getMarketLiquidity(q.data.window, q.data.items);
   });
   app.get("/api/trading/market/anomalies", async (req) => getMarketAnomalies(windowQuery(req)));
+  // 2.18.5: single snapshot for all four Market Expansion views (3 DB reads
+  // instead of 12); the four individual endpoints remain for API consumers.
+  app.get("/api/trading/market/expansion", async (req) => {
+    const q = z.object({ window: MarketWindowSchema.default("30d"), items: z.coerce.number().int().min(1).max(200).default(50) }).safeParse(req.query);
+    if (!q.success) throw errors.validation(q.error.flatten());
+    return getMarketExpansion(q.data.window, q.data.items);
+  });
 
   // Opt-in, explicitly user-triggered Torn itemhistory collection (<=5 items).
   app.post("/api/trading/market/collect-sale-history", async (req) => {

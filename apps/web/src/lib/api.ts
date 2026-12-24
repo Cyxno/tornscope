@@ -457,6 +457,10 @@ export const endpoints = {
   tradingMarketLiquidity: (window: MarketWindow, items = 50) =>
     api.get<MarketLiquidityResponse>(`/trading/market/liquidity?window=${window}&items=${items}`),
   tradingMarketAnomalies: (window: MarketWindow) => api.get<MarketAnomaliesResponse>(`/trading/market/anomalies?window=${window}`),
+  tradingMarketExpansion: (window: MarketWindow, items = 50) =>
+    api.get<{ heatmap: MarketHeatmapResponse; trends: MarketTrendsResponse; liquidity: MarketLiquidityResponse; anomalies: MarketAnomaliesResponse }>(
+      `/trading/market/expansion?window=${window}&items=${items}`
+    ),
   tradingCollectSaleHistory: (itemIds: number[]) =>
     api.post<CollectSaleHistoryResponse>("/trading/market/collect-sale-history", { itemIds }),
 

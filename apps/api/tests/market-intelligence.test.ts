@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
@@ -8,6 +8,7 @@ import {
   MAX_SNAPSHOT_ROWS,
   collectSaleHistory,
   getMarketAnomalies,
+  getMarketExpansion,
   getMarketHeatmap,
   getMarketLiquidity,
   getMarketTrends,
@@ -364,4 +365,69 @@ suite("2.18.5 deterministic, disclosed market truncation", () => {
       await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
     }
   }, 60_000);
+});
+
+suite("2.18.5 single-snapshot market expansion", () => {
+  it("serves all four views from one DB snapshot and cuts DB reads from 12 to 3", async () => {
+    const catalogFind = db.tornItemCatalog.findMany.bind(db.tornItemCatalog);
+    const saleFind = db.tornItemSaleObservation.findMany.bind(db.tornItemSaleObservation);
+    const snapFind = db.tornItemPriceSnapshot.findMany.bind(db.tornItemPriceSnapshot);
+    const catalogSpy = vi.spyOn(db.tornItemCatalog, "findMany").mockImplementation((args) => catalogFind(args));
+    const saleSpy = vi.spyOn(db.tornItemSaleObservation, "findMany").mockImplementation((args) => saleFind(args));
+    const snapSpy = vi.spyOn(db.tornItemPriceSnapshot, "findMany").mockImplementation((args) => snapFind(args));
+    try {
+      const expansion = await getMarketExpansion("30d");
+      const combinedReads = catalogSpy.mock.calls.length + saleSpy.mock.calls.length + snapSpy.mock.calls.length;
+      expect([catalogSpy.mock.calls.length, saleSpy.mock.calls.length, snapSpy.mock.calls.length]).toEqual([1, 1, 1]);
+
+      catalogSpy.mockClear();
+      saleSpy.mockClear();
+      snapSpy.mockClear();
+      const [heatmap, trends, liquidity, anomalies] = await Promise.all([
+        getMarketHeatmap("30d"),
+        getMarketTrends("30d"),
+        getMarketLiquidity("30d"),
+        getMarketAnomalies("30d"),
+      ]);
+      const separateReads = catalogSpy.mock.calls.length + saleSpy.mock.calls.length + snapSpy.mock.calls.length;
+      expect([catalogSpy.mock.calls.length, saleSpy.mock.calls.length, snapSpy.mock.calls.length]).toEqual([4, 4, 4]);
+
+      expect(combinedReads).toBe(3);
+      expect(separateReads).toBe(12);
+      expect(expansion.heatmap.generatedAt).toBe(expansion.trends.generatedAt);
+      expect(expansion.heatmap.generatedAt).toBe(expansion.liquidity.generatedAt);
+      expect(expansion.heatmap.generatedAt).toBe(expansion.anomalies.generatedAt);
+      expect(expansion.heatmap).toEqual(heatmap);
+      expect(expansion.trends).toEqual(trends);
+      expect(expansion.liquidity).toEqual(liquidity);
+      expect(expansion.anomalies).toEqual(anomalies);
+    } finally {
+      // Prisma's delegate proxy does not support clean spy restoration; leave
+      // the pass-through spy in place (cleared) so every later test behaves
+      // identically and no query counter leaks.
+      catalogSpy.mockClear();
+      saleSpy.mockClear();
+      snapSpy.mockClear();
+    }
+  });
+
+  it("exposes the combined endpoint over HTTP with strict window validation", async () => {
+    const app = await buildServer();
+    try {
+      const boot = await app.inject({ method: "GET", url: "/api/me", headers: { "x-forwarded-for": `10.9.4.${randomBytes(1)[0]! % 200 + 2}` } });
+      const cookies = boot.headers["set-cookie"];
+      const cookie = (Array.isArray(cookies) ? cookies[0] : (cookies as string | undefined))?.split(";")[0];
+      expect(cookie).toBeDefined();
+      const bad = await app.inject({ method: "GET", url: "/api/trading/market/expansion?window=bogus", headers: { cookie } });
+      expect(bad.statusCode).toBe(400);
+      const badItems = await app.inject({ method: "GET", url: "/api/trading/market/expansion?window=30d&items=999", headers: { cookie } });
+      expect(badItems.statusCode).toBe(400);
+      const ok = await app.inject({ method: "GET", url: "/api/trading/market/expansion?window=30d", headers: { cookie } });
+      expect(ok.statusCode, ok.body.slice(0, 500)).toBe(200);
+      const body = ok.json<{ heatmap: unknown; trends: unknown; liquidity: unknown; anomalies: unknown }>();
+      expect(Object.keys(body).sort()).toEqual(["anomalies", "heatmap", "liquidity", "trends"]);
+    } finally {
+      await app.close();
+    }
+  });
 });

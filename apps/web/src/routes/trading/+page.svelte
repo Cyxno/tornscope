@@ -590,17 +590,14 @@
     marketExpansionLoading = true;
     marketExpansionError = null;
     try {
-      const [heatmap, trends, liquidity, anomalies] = await Promise.all([
-        endpoints.tradingMarketHeatmap(marketWindow),
-        endpoints.tradingMarketTrends(marketWindow),
-        endpoints.tradingMarketLiquidity(marketWindow),
-        endpoints.tradingMarketAnomalies(marketWindow),
-      ]);
+      // 2.18.5: one HTTP request / one DB snapshot instead of 4 parallel
+      // requests each re-reading the same market inputs (12 DB reads → 3).
+      const expansion = await endpoints.tradingMarketExpansion(marketWindow);
       if (seq === marketExpansionSeq) {
-        marketHeatmap = heatmap;
-        marketTrends = trends;
-        marketLiquidity = liquidity;
-        marketAnomalies = anomalies;
+        marketHeatmap = expansion.heatmap;
+        marketTrends = expansion.trends;
+        marketLiquidity = expansion.liquidity;
+        marketAnomalies = expansion.anomalies;
       }
     } catch (err) {
       if (seq === marketExpansionSeq) marketExpansionError = err instanceof ApiClientError ? err.message : (err as Error).message;
