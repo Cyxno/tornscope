@@ -123,8 +123,10 @@ export interface PortfolioIntelligenceTruncation {
   priceSnapshots: {
     /** Total row budget across all requested items. */
     limit: number;
-    /** Fair per-item row budget derived from limit ÷ item count. */
+    /** Water-filled base fair per-item level (limit ÷ items with enough history). */
     perItemLimit: number;
+    /** Highest per-item cap after water-filling; at most perItemLimit + 1. */
+    maxPerItemLimit: number;
     returned: number;
     truncated: boolean;
     order: string;

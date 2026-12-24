@@ -117,11 +117,23 @@ export async function askAiAnalyst(userId: string, question: string): Promise<An
         providerFallbackReason: "provider_error",
       });
     }
+  } else if (config.enabled && !config.configured) {
+    // 2.18.8: enabled-but-missing/invalid configuration is an attempted
+    // provider path that fell back deterministically; surface it as
+    // provider fallback and audit it as provider_error, never status "ok".
+    providerFailed = true;
+    answer = synthesizeAnalystAnswer({
+      question,
+      results,
+      asOfSec,
+      mode: "deterministic",
+      providerFallbackReason: "provider_error",
+    });
+    if (config.error) {
+      answer.disclosures.push("Provider configuration invalid — deterministic grounded answer returned instead.");
+    }
   } else {
     answer = synthesizeAnalystAnswer({ question, results, asOfSec, mode: "deterministic" });
-  }
-  if (config.enabled && !config.configured && config.error) {
-    answer.disclosures.push("Provider configuration invalid — deterministic grounded answer returned instead.");
   }
 
   // Bounded audit metadata only: hashed question, tool names, evidence-class

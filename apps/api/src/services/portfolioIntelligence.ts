@@ -33,6 +33,61 @@ const safeNum = (b: bigint | null | undefined): number | null =>
  */
 const utcWallTimestamp = (d: Date): string => d.toISOString().replace("T", " ").replace("Z", "");
 
+/**
+ * 2.18.8: max-min fair (water-filling) allocation of the total snapshot row
+ * budget across items that actually have qualifying observations. Items with
+ * less history keep all their rows; unused capacity is redistributed to items
+ * with more history. Any remainder below one full level goes deterministically
+ * to the lowest item IDs (at most +1 row per item), so caps differ by at most
+ * one and the global row limit is respected.
+ */
+function allocatePriceSnapshotCaps(availableByItem: ReadonlyMap<number, number>): {
+  caps: Map<number, number>;
+  perItemLimit: number;
+  maxPerItemLimit: number;
+} {
+  const caps = new Map<number, number>();
+  const items = [...availableByItem.entries()].filter(([, count]) => count > 0).sort(([a], [b]) => a - b);
+  if (items.length === 0) return { caps, perItemLimit: 0, maxPerItemLimit: 0 };
+  const totalAvailable = items.reduce((sum, [, count]) => sum + count, 0);
+  if (totalAvailable <= PRICE_ROW_CAP) {
+    let maxCount = 0;
+    for (const [itemId, count] of items) {
+      caps.set(itemId, count);
+      if (count > maxCount) maxCount = count;
+    }
+    return { caps, perItemLimit: maxCount, maxPerItemLimit: maxCount };
+  }
+  let low = 0;
+  let high = Math.max(...items.map(([, count]) => count));
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    let used = 0;
+    for (const [, count] of items) used += Math.min(count, mid);
+    if (used <= PRICE_ROW_CAP) low = mid;
+    else high = mid - 1;
+  }
+  const base = low;
+  let used = 0;
+  for (const [itemId, count] of items) {
+    const cap = Math.min(count, base);
+    caps.set(itemId, cap);
+    used += cap;
+  }
+  let remaining = PRICE_ROW_CAP - used;
+  for (const [itemId, count] of items) {
+    if (remaining <= 0) break;
+    const cap = caps.get(itemId)!;
+    if (count > cap) {
+      caps.set(itemId, cap + 1);
+      remaining -= 1;
+    }
+  }
+  let maxPerItemLimit = 0;
+  for (const cap of caps.values()) if (cap > maxPerItemLimit) maxPerItemLimit = cap;
+  return { caps, perItemLimit: base, maxPerItemLimit };
+}
+
 export async function getPortfolioIntelligence(
   userId: string,
   window: PortfolioIntelligenceWindow = "90d"
@@ -81,50 +136,89 @@ export async function getPortfolioIntelligence(
     };
   });
 
-  const itemIds = [...new Set(portfolio.positions.map((p) => p.itemId))].sort((a, b) => a - b);
-  // 2.18.7: fair per-item snapshot selection (total budget PRICE_ROW_CAP) so
-  // low item IDs can no longer consume the whole cap. Every item is ranked
-  // independently newest-first; LIMIT+1 per item detects truncation. Bounds
-  // are inclusive `observedAt <= asOfSec` so future-dated rows never enter
-  // or displace historical evidence.
-  const perItemLimit = itemIds.length > 0 ? Math.max(1, Math.floor(PRICE_ROW_CAP / itemIds.length)) : 0;
+  // 2.18.8: only open long positions (quantity > 0) may influence the
+  // snapshot/sale/catalog reads or consume the fair snapshot budget. Closed
+  // ghost rows and shorts stay in `portfolio.positions` for realized P&L and
+  // historical analytics, but never dilute the 40,000-row price-history budget.
+  const openItemIds = [
+    ...new Set(portfolio.positions.filter((p) => p.quantity > 0).map((p) => p.itemId)),
+  ].sort((a, b) => a - b);
+  // 2.18.7/2.18.8: fair per-item snapshot selection under the global
+  // PRICE_ROW_CAP. First count each open item's qualifying observations, then
+  // water-fill unused budget to items with more history; selection remains
+  // deterministic newest-first per item and every cap is probed with +1 row.
+  // Bounds are inclusive `observedAt <= asOfSec` so future-dated rows never
+  // enter or displace historical evidence.
   const asOfDate = new Date(nowSec * 1000);
+  const sinceWall = utcWallTimestamp(since);
+  const asOfWall = utcWallTimestamp(asOfDate);
+  const snapshotCountRows =
+    openItemIds.length > 0
+      ? await db.$queryRaw<Array<{ itemId: number; count: number }>>(
+          Prisma.sql`
+            SELECT "itemId", COUNT(*)::int AS "count"
+            FROM "TornItemPriceSnapshot"
+            WHERE "itemId" IN (${Prisma.join(openItemIds)})
+              AND "observedAt" >= ${sinceWall}::timestamp
+              AND "observedAt" <= ${asOfWall}::timestamp
+              AND "price" > 0
+            GROUP BY "itemId"
+            ORDER BY "itemId" ASC
+          `
+        )
+      : [];
+  const availableByItem = new Map<number, number>();
+  for (const row of snapshotCountRows) {
+    const count = Math.max(0, Math.floor(Number(row.count)));
+    if (count > 0) availableByItem.set(row.itemId, count);
+  }
+  const {
+    caps: snapshotCaps,
+    perItemLimit,
+    maxPerItemLimit,
+  } = allocatePriceSnapshotCaps(availableByItem);
+  const allocatedItems = [...snapshotCaps.entries()].sort(([a], [b]) => a - b);
   const snapshotRows =
-    itemIds.length > 0
+    allocatedItems.length > 0
       ? await db.$queryRaw<Array<{ itemId: number; observedAtIso: string; price: bigint }>>(
           Prisma.sql`
-            WITH ranked AS (
-              SELECT "itemId", "observedAt", "price",
-                     ROW_NUMBER() OVER (PARTITION BY "itemId" ORDER BY "observedAt" DESC, "id" DESC) AS rn
-              FROM "TornItemPriceSnapshot"
-              WHERE "itemId" IN (${Prisma.join(itemIds)})
-                AND "observedAt" >= ${utcWallTimestamp(since)}::timestamp
-                AND "observedAt" <= ${utcWallTimestamp(asOfDate)}::timestamp
-                AND "price" > 0
+            WITH caps("itemId", cap) AS (
+              VALUES ${Prisma.join(
+                allocatedItems.map(([itemId, cap]) => Prisma.sql`(${itemId}::int, ${cap}::int)`)
+              )}
+            ), ranked AS (
+              SELECT s."itemId", s."observedAt", s."price",
+                     ROW_NUMBER() OVER (PARTITION BY s."itemId" ORDER BY s."observedAt" DESC, s."id" DESC) AS rn
+              FROM "TornItemPriceSnapshot" s
+              JOIN caps c ON c."itemId" = s."itemId"
+              WHERE s."observedAt" >= ${sinceWall}::timestamp
+                AND s."observedAt" <= ${asOfWall}::timestamp
+                AND s."price" > 0
             )
-            SELECT "itemId",
-                   to_char("observedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "observedAtIso",
-                   "price"
-            FROM ranked
-            WHERE rn <= ${perItemLimit + 1}
-            ORDER BY "itemId" ASC, rn ASC
+            SELECT r."itemId",
+                   to_char(r."observedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "observedAtIso",
+                   r."price"
+            FROM ranked r
+            JOIN caps c ON c."itemId" = r."itemId"
+            WHERE r.rn <= c.cap + 1
+            ORDER BY r."itemId" ASC, r.rn ASC
           `
         )
       : [];
   const [saleDayGroups, circRows, opps] = await Promise.all([
-    itemIds.length > 0
+    openItemIds.length > 0
       ? db.tornItemSaleObservation.groupBy({
           by: ["itemId"],
           where: {
-            itemId: { in: itemIds },
+            itemId: { in: openItemIds },
             salePrice: { not: null },
             observedDay: { gte: new Date((nowSec - 30 * 86_400) * 1000) },
           },
           _count: { _all: true },
         })
       : Promise.resolve([]),
-    itemIds.length > 0
-      ? db.tornItemCatalog.findMany({ where: { itemId: { in: itemIds } }, select: { itemId: true, circulation: true } })
+    openItemIds.length > 0
+      ? db.tornItemCatalog.findMany({ where: { itemId: { in: openItemIds } }, select: { itemId: true, circulation: true } })
       : Promise.resolve([]),
     getOpportunities(userId, { limit: 100 }),
   ]);
@@ -134,9 +228,10 @@ export async function getPortfolioIntelligence(
   let snapshotsTruncated = false;
   let snapshotReturned = 0;
   for (const r of snapshotRows) {
+    const cap = snapshotCaps.get(r.itemId) ?? 0;
     const seen = perItemSeen.get(r.itemId) ?? 0;
     perItemSeen.set(r.itemId, seen + 1);
-    if (seen >= perItemLimit) {
+    if (seen >= cap) {
       snapshotsTruncated = true;
       continue;
     }
@@ -196,6 +291,7 @@ export async function getPortfolioIntelligence(
     priceSnapshots: {
       limit: PRICE_ROW_CAP,
       perItemLimit,
+      maxPerItemLimit,
       returned: snapshotReturned,
       truncated: snapshotsTruncated,
       order: PRICE_ORDER,
@@ -206,6 +302,11 @@ export async function getPortfolioIntelligence(
     const earliest = retained[0]!.occurredAt.toISOString();
     result.disclosures.push(
       `Transaction journal truncated to the newest ${TX_CAP} entries (earliest retained ${earliest}); earlier history is excluded from cash reconstruction and as-of replays, so historical coverage is incomplete.`
+    );
+  }
+  if (portfolio.truncated) {
+    result.disclosures.push(
+      "Portfolio position list was truncated to the newest-updated 2,000 rows; older position rows are excluded from current allocation, valuation and realized P&L context, so results are incomplete."
     );
   }
   return result;

@@ -460,7 +460,8 @@ suite("2.18.2 Portfolio Intelligence", () => {
       expect(res.truncation?.priceSnapshots).toEqual({
         limit: 40_000,
         perItemLimit: expectedPerItem,
-        returned: NORMAL_COUNT * expectedPerItem + 1,
+        maxPerItemLimit: expectedPerItem + 1,
+        returned: 40_000,
         truncated: true,
         order: "per item newest first (observedAt desc, id desc)",
         asOfSec: expect.any(Number),
@@ -468,8 +469,9 @@ suite("2.18.2 Portfolio Intelligence", () => {
       expect(res.truncation!.priceSnapshots.asOfSec).toBeGreaterThanOrEqual(nowSec);
       expect(res.disclosures.join(" ")).toContain("Market price snapshot history was truncated");
       expect(res.disclosures.join(" ")).toContain("must not be treated as complete history");
-      // Fairness: newest 28 days retained per normal item plus the special
-      // high-id item's current price -> current checkpoint is fully covered.
+      // Fairness: 2.18.8 water-fills unused special-item capacity into 827
+      // normal items (29 rows each; the rest keep 28), so the total budget is
+      // fully used and the current checkpoint is fully covered.
       const latest = res.performance.equityCurve.at(-1)!;
       expect(latest.coveragePct).toBe(100);
       expect(latest.marketValue).not.toBeNull();
@@ -485,6 +487,272 @@ suite("2.18.2 Portfolio Intelligence", () => {
       await db.user.delete({ where: { id: bigUser.id } }).catch(() => undefined);
     }
   }, 120_000);
+
+  it("2.18.8: closed ghost positions never dilute the snapshot budget or coverage of an open position", async () => {
+    const ghostUser = await db.user.create({ data: { displayName: `pi-ghost-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const OPEN_ID = 997_001;
+    const GHOST_BASE = 997_100;
+    const GHOST_COUNT = 300;
+    const DAY_MS = 86_400_000;
+    const now = NOW();
+    const todayStartMs = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    try {
+      await db.tornItemCatalog.upsert({
+        where: { itemId: OPEN_ID },
+        create: { itemId: OPEN_ID, name: "PI-Ghost-Open", type: "Plushie", marketPrice: 100n, circulation: 1000n },
+        update: { name: "PI-Ghost-Open", type: "Plushie", marketPrice: 100n, circulation: 1000n },
+      });
+      await createTransaction(ghostUser.id, { type: "deposit", amount: 10_000, occurredAt: now - 200 * DAY });
+      await createTransaction(ghostUser.id, { type: "buy", itemId: OPEN_ID, quantity: 1, unitPrice: 100, occurredAt: now - 190 * DAY });
+      const snapshots = Array.from({ length: 181 }, (_, d) => {
+        const dayStart = todayStartMs - d * DAY_MS;
+        const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+        return {
+          itemId: OPEN_ID,
+          price: 100n,
+          observedAt,
+          observedDay: utcDay(observedAt),
+          source: "torn_items_market_price",
+          quality: "observed",
+        };
+      });
+      await db.tornItemPriceSnapshot.createMany({ data: snapshots });
+
+      const before = await getPortfolioIntelligence(ghostUser.id, "180d");
+      expect(before.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 181,
+        maxPerItemLimit: 181,
+        returned: 181,
+        truncated: false,
+      });
+      expect(before.disclosures.join(" ")).not.toContain("Market price snapshot history was truncated");
+      const beforeCurve = before.performance.equityCurve.map((p) => ({
+        day: p.day,
+        coveragePct: p.coveragePct,
+        marketValue: p.marketValue,
+        totalEquity: p.totalEquity,
+      }));
+      expect(beforeCurve.at(-1)!.coveragePct).toBe(100);
+      expect(beforeCurve[0]!.coveragePct).toBe(100);
+
+      await db.tradingPosition.createMany({
+        data: Array.from({ length: GHOST_COUNT }, (_, i) => ({
+          userId: ghostUser.id,
+          itemId: GHOST_BASE + i,
+          quantity: 0,
+          totalCostBasis: 0n,
+          costBasisKnown: true,
+          realizedPnl: 10n,
+          realizedPnlComplete: true,
+          quantitySource: "manual",
+        })),
+      });
+
+      const after = await getPortfolioIntelligence(ghostUser.id, "180d");
+      expect(after.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 181,
+        maxPerItemLimit: 181,
+        returned: 181,
+        truncated: false,
+      });
+      expect(after.disclosures.join(" ")).not.toContain("Market price snapshot history was truncated");
+      const afterCurve = after.performance.equityCurve.map((p) => ({
+        day: p.day,
+        coveragePct: p.coveragePct,
+        marketValue: p.marketValue,
+        totalEquity: p.totalEquity,
+      }));
+      expect(afterCurve).toEqual(beforeCurve);
+      // Closed rows remain in the full position list for realized P&L.
+      expect(after.performance.realizedPnl).toBe(GHOST_COUNT * 10);
+      expect(after.performance.realizedPnlComplete).toBe(true);
+    } finally {
+      await db.tradingPosition.deleteMany({ where: { userId: ghostUser.id } });
+      await db.tradingTransaction.deleteMany({ where: { userId: ghostUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: OPEN_ID, lt: GHOST_BASE + GHOST_COUNT } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: OPEN_ID, lt: GHOST_BASE + GHOST_COUNT } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: ghostUser.id } }).catch(() => undefined);
+    }
+  }, 60_000);
+
+  it("2.18.8: uneven item histories below the global snapshot cap retain every observation", async () => {
+    const unevenUser = await db.user.create({ data: { displayName: `pi-uneven-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const FIRST_ID = 997_401;
+    const SECOND_ID = 997_402;
+    const DAY_MS = 86_400_000;
+    const now = NOW();
+    const todayStartMs = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    try {
+      await createTransaction(unevenUser.id, { type: "deposit", amount: 10_000, occurredAt: now - 200 * DAY });
+      await createTransaction(unevenUser.id, { type: "buy", itemId: FIRST_ID, quantity: 1, unitPrice: 100, occurredAt: now - 190 * DAY });
+      await createTransaction(unevenUser.id, { type: "buy", itemId: SECOND_ID, quantity: 1, unitPrice: 100, occurredAt: now - 190 * DAY });
+      await db.tornItemPriceSnapshot.createMany({
+        data: [
+          ...Array.from({ length: 181 }, (_, d) => {
+            const dayStart = todayStartMs - d * DAY_MS;
+            const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+            return { itemId: FIRST_ID, price: 100n, observedAt, observedDay: utcDay(observedAt), source: "torn_items_market_price", quality: "observed" };
+          }),
+          {
+            itemId: SECOND_ID,
+            price: 100n,
+            observedAt: new Date(todayStartMs),
+            observedDay: utcDay(new Date(todayStartMs)),
+            source: "torn_items_market_price",
+            quality: "observed",
+          },
+        ],
+      });
+      const res = await getPortfolioIntelligence(unevenUser.id, "180d");
+      expect(res.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 181,
+        maxPerItemLimit: 181,
+        returned: 182,
+        truncated: false,
+      });
+      expect(res.disclosures.join(" ")).not.toContain("Market price snapshot history was truncated");
+      expect(res.performance.equityCurve.at(-1)!.coveragePct).toBe(100);
+    } finally {
+      await db.tradingPosition.deleteMany({ where: { userId: unevenUser.id } });
+      await db.tradingTransaction.deleteMany({ where: { userId: unevenUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: FIRST_ID, lte: SECOND_ID } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: FIRST_ID, lte: SECOND_ID } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: unevenUser.id } }).catch(() => undefined);
+    }
+  }, 60_000);
+
+  it("2.18.8: water-fills unused snapshot budget across unequal histories above the global cap", async () => {
+    const waterUser = await db.user.create({ data: { displayName: `pi-water-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const START_ID = 997_600;
+    const HEAVY_ITEMS = 221;
+    const LIGHT_ITEMS = 10;
+    const ITEM_COUNT = HEAVY_ITEMS + LIGHT_ITEMS;
+    const HEAVY_DAYS = 181;
+    const LIGHT_DAYS = 10;
+    const DAY_MS = 86_400_000;
+    const now = NOW();
+    const todayStartMs = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    try {
+      await db.tradingPosition.createMany({
+        data: Array.from({ length: ITEM_COUNT }, (_, i) => ({
+          userId: waterUser.id,
+          itemId: START_ID + i,
+          quantity: 1,
+          totalCostBasis: 100n,
+          costBasisKnown: true,
+          realizedPnl: 0n,
+          realizedPnlComplete: true,
+          quantitySource: "manual",
+        })),
+      });
+      const occurredAt = new Date((now - 190 * DAY) * 1000);
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: ITEM_COUNT }, (_, i) => ({
+          userId: waterUser.id,
+          type: "buy",
+          itemId: START_ID + i,
+          quantity: 1,
+          unitPrice: 100n,
+          fee: 0n,
+          totalValue: 100n,
+          occurredAt,
+          createdAt: occurredAt,
+          source: "manual",
+        })),
+      });
+      const snapshots: Array<{
+        itemId: number;
+        price: bigint;
+        observedAt: Date;
+        observedDay: Date;
+        source: string;
+        quality: string;
+      }> = [];
+      for (let i = 0; i < HEAVY_ITEMS; i += 1) {
+        const itemId = START_ID + i;
+        for (let d = 0; d < HEAVY_DAYS; d += 1) {
+          const dayStart = todayStartMs - d * DAY_MS;
+          const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+          snapshots.push({
+            itemId,
+            price: 100n,
+            observedAt,
+            observedDay: utcDay(observedAt),
+            source: "torn_items_market_price",
+            quality: "observed",
+          });
+        }
+      }
+      for (let i = HEAVY_ITEMS; i < ITEM_COUNT; i += 1) {
+        const itemId = START_ID + i;
+        for (let d = 0; d < LIGHT_DAYS; d += 1) {
+          const dayStart = todayStartMs - d * DAY_MS;
+          const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+          snapshots.push({
+            itemId,
+            price: 100n,
+            observedAt,
+            observedDay: utcDay(observedAt),
+            source: "torn_items_market_price",
+            quality: "observed",
+          });
+        }
+      }
+      for (let i = 0; i < snapshots.length; i += 2_000) {
+        await db.tornItemPriceSnapshot.createMany({ data: snapshots.slice(i, i + 2_000) });
+      }
+
+      const res = await getPortfolioIntelligence(waterUser.id, "180d");
+      // 221 items with 181 observations + 10 items with 10 = 40,101 rows.
+      // Water-filling keeps all 10 light rows, gives 180 to every heavy item
+      // (39,880 used) and redistributes the remaining 120 rows to the lowest
+      // 120 heavy item IDs -> 120×181 + 101×180 + 10×10 = 40,000 rows.
+      expect(res.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 180,
+        maxPerItemLimit: 181,
+        returned: 40_000,
+        truncated: true,
+      });
+      expect(res.truncation!.priceSnapshots.returned).toBeLessThanOrEqual(40_000);
+      expect(res.disclosures.join(" ")).toContain("Market price snapshot history was truncated");
+      expect(res.performance.equityCurve.at(-1)!.coveragePct).toBe(100);
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: waterUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: waterUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: START_ID, lt: START_ID + ITEM_COUNT } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: waterUser.id } }).catch(() => undefined);
+    }
+  }, 120_000);
+
+  it("2.18.8: discloses listPortfolio position truncation in portfolio intelligence", async () => {
+    const truncUser = await db.user.create({ data: { displayName: `pi-ptrunc-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const POS_BASE = 998_000;
+    const POS_COUNT = 2_001;
+    try {
+      await db.tradingPosition.createMany({
+        data: Array.from({ length: POS_COUNT }, (_, i) => ({
+          userId: truncUser.id,
+          itemId: POS_BASE + i,
+          quantity: 0,
+          totalCostBasis: 0n,
+          costBasisKnown: true,
+          realizedPnl: 0n,
+          realizedPnlComplete: true,
+          quantitySource: "manual",
+        })),
+      });
+      const res = await getPortfolioIntelligence(truncUser.id, "30d");
+      expect(res.disclosures.join(" ")).toContain("Portfolio position list was truncated to the newest-updated 2,000 rows");
+      expect(res.disclosures.join(" ")).toContain("results are incomplete");
+    } finally {
+      await db.tradingPosition.deleteMany({ where: { userId: truncUser.id } });
+      await db.user.delete({ where: { id: truncUser.id } }).catch(() => undefined);
+    }
+  }, 60_000);
 
   it("rebuilds a 500-transaction journal within the analytical time budget", async () => {
     const perfUser = await db.user.create({ data: { displayName: `pi-perf-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });

@@ -256,6 +256,66 @@ describe("2.18.5 adversarial AI grounding", () => {
     }
   });
 
+  it("2.18.8: rejects attached-letter, underscore, scientific and magnitude/unit numeric bypasses in validation and provider synthesis", () => {
+    const adversarial = [
+      "Realized P&L: $420 — guaranteed profit99999",
+      "Realized P&L: $420 — guaranteed USD99999",
+      "Realized P&L: $420 — guaranteed _99999",
+      "Realized P&L: $420 — expected $420e9 growth",
+      "Realized P&L: $420 — expected $420E+9 growth",
+      "Realized P&L: $420 — expected $420 million growth",
+      "Realized P&L: $420 — expected $420 millions growth",
+      "Realized P&L: $420 — expected $420bn growth",
+      "Realized P&L: $420 — expected $420m growth",
+      "Realized P&L: $420 — expected $420 coins",
+      "Realized P&L: $420 — expected $420coins",
+      "Realized P&L: $420 — expected profit٩٩٩٩٩",
+      "Realized P&L: $420 — expected USD９９９９９",
+    ];
+    for (const text of adversarial) {
+      const claim = providerClaim({ text });
+      const check = validateAnalystAnswer([claim], results);
+      expect(check.grounded, text).toBe(false);
+      expect(check.violations.join(" "), text).toContain("Unsupported numeric statement");
+
+      const out = synthesizeAnalystAnswer({
+        question: "What is my realized P&L?",
+        results,
+        asOfSec: AS_OF,
+        mode: "provider",
+        providerModel: "m",
+        providerClaims: [claim],
+      });
+      expect(out.mode, text).toBe("deterministic");
+      expect(out.providerModel, text).toBeNull();
+      expect(out.providerFallback, text).toBe(true);
+      expect(out.providerFallbackReason, text).toBe("rejected_claims");
+      expect(out.grounded, text).toBe(true);
+      expect(out.claims.some((c) => c.text === text), text).toBe(false);
+      expect(out.claims.some((c) => c.evidenceClass === "missing_information"), text).toBe(true);
+    }
+  });
+
+  it("2.18.8: keeps grounded fact claims and explicit known metric identifiers valid", () => {
+    const good = providerClaim({ text: "Realized P&L: $420 (authoritative_journal, 90d)" });
+    expect(validateAnalystAnswer([good], results).grounded).toBe(true);
+    const itemFact = fact({
+      metric: "item_123_market_price",
+      label: "Catalog price for #123",
+      value: null,
+      numericValue: null,
+      evidenceClass: "historical_observation",
+      tool: "get_item_intelligence",
+      source: "torn_items_market_price",
+      window: "as_of",
+    });
+    const itemResults: AnalystToolResult[] = [{ tool: "get_item_intelligence", facts: [itemFact] }];
+    const gap = missingInformationClaim("item_123_market_price is unavailable", AS_OF, "get_item_intelligence");
+    expect(validateAnalystAnswer([gap], itemResults).grounded).toBe(true);
+    const badGap = missingInformationClaim("item_123_market_price profit99999", AS_OF, "get_item_intelligence");
+    expect(validateAnalystAnswer([badGap], itemResults).grounded).toBe(false);
+  });
+
   it("2.18.7: empty or fully rejected provider claims become deterministic fallback with metadata", () => {
     const empty = synthesizeAnalystAnswer({
       question: "pnl",

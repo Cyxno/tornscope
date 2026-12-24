@@ -74,9 +74,10 @@
         {/if}
         {#if data.truncation.priceSnapshots.truncated}
           <span class="block">
-            Price snapshot history truncated: retained {data.truncation.priceSnapshots.returned} rows under a fair
-            {data.truncation.priceSnapshots.perItemLimit}-per-item budget ({data.truncation.priceSnapshots.limit} total limit;
-            {data.truncation.priceSnapshots.order}, observedAt ≤ as-of). Historical equity, allocation and coverage are partial, not complete.
+            Price snapshot history truncated: retained {data.truncation.priceSnapshots.returned} rows under a water-filled fair
+            per-item budget (base {data.truncation.priceSnapshots.perItemLimit}, up to {data.truncation.priceSnapshots.maxPerItemLimit} rows/item;
+            {data.truncation.priceSnapshots.limit} total limit; {data.truncation.priceSnapshots.order}, observedAt ≤ as-of).
+            Historical equity, allocation and coverage are partial, not complete.
           </span>
         {/if}
       </Notice>

@@ -485,6 +485,108 @@ suite("2.18.4 AI Analyst grounded answers & audit", () => {
     }
   });
 
+  it("2.18.8: missing or invalid enabled-provider configuration records fallback metadata and provider_error audit", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await createTransaction(userB, { type: "deposit", amount: 2469, occurredAt: now - 2 * 86_400 });
+    const savedEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      AI_ANALYST_ENABLED: process.env.AI_ANALYST_ENABLED,
+      AI_ANALYST_BASE_URL: process.env.AI_ANALYST_BASE_URL,
+      AI_ANALYST_API_KEY: process.env.AI_ANALYST_API_KEY,
+      AI_ANALYST_MODEL: process.env.AI_ANALYST_MODEL,
+    };
+    try {
+      process.env.NODE_ENV = "test";
+      process.env.AI_ANALYST_ENABLED = "true";
+      for (const scenario of [
+        { name: "missing", baseUrl: undefined, apiKey: undefined, model: undefined },
+        { name: "invalid", baseUrl: "http://api.example.com/v1", apiKey: "test-secret-never-audited", model: "m" },
+      ] as const) {
+        if (scenario.baseUrl === undefined) delete process.env.AI_ANALYST_BASE_URL;
+        else process.env.AI_ANALYST_BASE_URL = scenario.baseUrl;
+        if (scenario.apiKey === undefined) delete process.env.AI_ANALYST_API_KEY;
+        else process.env.AI_ANALYST_API_KEY = scenario.apiKey;
+        if (scenario.model === undefined) delete process.env.AI_ANALYST_MODEL;
+        else process.env.AI_ANALYST_MODEL = scenario.model;
+
+        const question = `What is my journal cash balance? config-${scenario.name}-probe`;
+        const answer = await askAiAnalyst(userB, question);
+        expect(answer.mode).toBe("deterministic");
+        expect(answer.providerModel).toBeNull();
+        expect(answer.providerFallback).toBe(true);
+        expect(answer.providerFallbackReason).toBe("provider_error");
+        expect(answer.grounded).toBe(true);
+        expect(answer.disclosures.join(" ")).toContain("deterministic grounded answer");
+        expect(answer.disclosures.join(" ")).toContain("Provider configuration invalid");
+
+        const questionHash = createHash("sha256").update(question.trim().toLowerCase()).digest("hex");
+        const audit = await db.aiAnalystQuery.findFirst({ where: { userId: userB, questionHash } });
+        expect(audit).not.toBeNull();
+        expect(audit!.mode).toBe("deterministic");
+        expect(audit!.status).toBe("provider_error");
+        expect(audit!.evidenceClasses).toEqual(answer.evidenceCounts);
+        expect(audit!.citationCount).toBe(answer.claims.reduce((s, c) => s + c.citations.length, 0));
+      }
+      const serialized = JSON.stringify(await db.aiAnalystQuery.findMany({ where: { userId: userB } }));
+      expect(serialized).not.toContain("test-secret-never-audited");
+      expect(serialized).not.toContain("config-missing-probe");
+      expect(serialized).not.toContain("config-invalid-probe");
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it("2.18.8: provider exception/error response falls back deterministically with provider_error audit", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await createTransaction(userB, { type: "deposit", amount: 2468, occurredAt: now - 2 * 86_400 });
+    let providerHits = 0;
+    const server = http.createServer((_req, res) => {
+      providerHits += 1;
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end("provider exploded");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no provider test port");
+    const savedEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      AI_ANALYST_ENABLED: process.env.AI_ANALYST_ENABLED,
+      AI_ANALYST_BASE_URL: process.env.AI_ANALYST_BASE_URL,
+      AI_ANALYST_API_KEY: process.env.AI_ANALYST_API_KEY,
+      AI_ANALYST_MODEL: process.env.AI_ANALYST_MODEL,
+    };
+    try {
+      process.env.NODE_ENV = "test";
+      process.env.AI_ANALYST_ENABLED = "true";
+      process.env.AI_ANALYST_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
+      process.env.AI_ANALYST_API_KEY = "test-secret-never-audited";
+      process.env.AI_ANALYST_MODEL = "error-test-model";
+      const question = "What is my journal cash balance? provider-error-probe";
+      const answer = await askAiAnalyst(userB, question);
+      expect(providerHits).toBe(1);
+      expect(answer.mode).toBe("deterministic");
+      expect(answer.providerModel).toBeNull();
+      expect(answer.providerFallback).toBe(true);
+      expect(answer.providerFallbackReason).toBe("provider_error");
+      expect(answer.grounded).toBe(true);
+      expect(answer.disclosures.join(" ")).toContain("deterministic grounded answer");
+      const questionHash = createHash("sha256").update(question.trim().toLowerCase()).digest("hex");
+      const audit = await db.aiAnalystQuery.findFirst({ where: { userId: userB, questionHash } });
+      expect(audit).not.toBeNull();
+      expect(audit!.mode).toBe("deterministic");
+      expect(audit!.status).toBe("provider_error");
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("enforces strict Zod question validation over HTTP and exposes status", async () => {
     const app = await buildServer();
     try {

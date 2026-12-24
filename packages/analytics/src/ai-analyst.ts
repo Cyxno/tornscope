@@ -81,31 +81,51 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
   };
 }
 
-// 2.18.7: catches signed/compound currency values, Unicode decimal digits,
-// scientific notation (`1e9`), unit-suffixed numbers (`99999coins`) and
-// multiplication claims (`5x`) alike. The left boundary still avoids treating
-// digits inside identifier tokens (e.g. `item_123_market_price`) as prose.
-const NUMERIC_STATEMENT = /[$%€£¥]|(?<![\p{L}\p{N}_])[\p{Nd}]+/u;
+// 2.18.8: after stripping exact cited fact tokens and explicitly allowlisted
+// metric identifiers, ANY remaining Unicode decimal digit, currency/percent
+// marker or scale/unit word is unsupported prose. This closes digit runs
+// hidden after letters/underscores (`profit99999`, `USD99999`, `_99999`),
+// scientific notation (`$420e9`), and magnitude-scaled values (`$420 million`)
+// regardless of token boundary or Unicode digit system.
+const NUMERIC_MARKER = /[$%€£¥\p{Nd}]/u;
+const MAGNITUDE_OR_UNIT = /\b(?:(?:thousand|million|billion|trillion|hundred)s?|bn|mn|k|m|b|usd|eur|gbp|coins?|dollars?|percent|pct)\b/iu;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Strip exact allowlisted tokens only when they stand as whole tokens. */
+function stripAllowedTokens(prose: string, tokens: readonly string[]): string {
+  let out = prose;
+  const unique = [...new Set(tokens.filter((token) => token.length > 0))].sort((a, b) => b.length - a.length);
+  for (const token of unique) {
+    const bounded = new RegExp(
+      `(?<![\\p{L}\\p{N}_])${escapeRegExp(token)}(?![\\p{L}\\p{N}_])`,
+      "gu"
+    );
+    out = out.replace(bounded, " ");
+  }
+  return out;
+}
 
 function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
-  let out = prose;
-  const tokens = [
+  return stripAllowedTokens(prose, [
     formatFactValue(fact),
     fact.label,
     fact.source,
     fact.window,
     fact.tool,
     fact.metric,
-  ].filter((token) => token.length > 0).sort((a, b) => b.length - a.length);
-  for (const token of tokens) out = out.replaceAll(token, " ");
-  return out;
+  ]);
 }
 
 function hasUnsupportedNumericStatement(prose: string): boolean {
-  // 2.18.6: catches negative/signed currency (`$-99999`, `$ -99999`),
-  // percentages and bare numeric statements ("99999 coins"), not only
-  // unsigned `$N` / `N%` tokens.
-  return NUMERIC_STATEMENT.test(prose);
+  // 2.18.6/2.18.8: catches signed/compound currency, percentages, bare
+  // numeric statements, scientific notation, Unicode digits and scale/unit
+  // suffixes. A stripped grounded value followed by a scale word (e.g.
+  // `$420 million`) leaves that word behind and is rejected here.
+  if (MAGNITUDE_OR_UNIT.test(prose)) return true;
+  return NUMERIC_MARKER.test(prose);
 }
 
 /**
@@ -134,6 +154,10 @@ export function validateAnalystAnswer(
       factIndex.set(key, list);
     }
   }
+  // Explicit allowlist for gap prose: only exact metric identifiers returned
+  // by the trusted read-only tools may contain digits (e.g.
+  // `item_123_market_price`). Arbitrary digit-bearing text remains rejected.
+  const knownMetricIdentifiers = [...new Set([...factIndex.values()].flat().map((f) => f.metric))];
   const violations: string[] = [];
   for (const c of claims) {
     if (c.citations.length === 0) {
@@ -202,6 +226,9 @@ export function validateAnalystAnswer(
         } else {
           prose = prose.slice(prefix.length, prose.length - suffix.length);
         }
+      }
+      if (matchedFacts.length === 0 && syntheticGapCitation) {
+        prose = stripAllowedTokens(prose, knownMetricIdentifiers);
       }
       if (hasUnsupportedNumericStatement(prose)) violations.push("Unsupported numeric statement in claim text");
     } else if (matchedFacts.length > 0) {
