@@ -159,10 +159,10 @@ beforeAll(async () => {
   ]);
   userA = a.id;
   userB = b.id;
-  await upsertCatalog(STRONG, "Deal Strong", 800n);
-  await upsertCatalog(THIN, "Deal Thin", 500n);
-  await upsertCatalog(STALE, "Deal Stale", 500n);
-  await upsertCatalog(UNPRICED, "Deal Unpriced", 0n);
+  await upsertCatalog(STRONG, "DFDeal Strong", 800n);
+  await upsertCatalog(THIN, "DFDeal Thin", 500n);
+  await upsertCatalog(STALE, "DFDeal Stale", 500n);
+  await upsertCatalog(UNPRICED, "DFDeal Unpriced", 0n);
   await clearItem(STRONG);
   await seedSnapshots(
     STRONG,
@@ -178,7 +178,7 @@ beforeAll(async () => {
   );
   await seedSnapshots(UNPRICED, [[1, 100n], [0, 100n]]);
   // Second gated item (deep dip) for sort/cursor/filter coverage.
-  await upsertCatalog(980_005, "Deal Dipper", 500n);
+  await upsertCatalog(980_005, "DFDeal Dipper", 500n);
   await clearItem(980_005);
   await seedSnapshots(980_005, [
     [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
@@ -207,7 +207,7 @@ suite("deal finder service", () => {
     const tx = await createTransaction(userA, { type: "buy", itemId: STRONG, quantity: 2, unitPrice: 900 });
     const target = await createPriceTarget(userA, { itemId: STRONG, direction: "below", thresholdPrice: 900 });
     try {
-      const { items, nextCursor } = await getOpportunities(userA, { limit: 50 });
+      const { items, nextCursor } = await getOpportunities(userA, { limit: 50, q: "DFDeal" });
       const ids = items.map((i) => i.itemId);
       expect(ids).toContain(STRONG);
       expect(ids).not.toContain(THIN);
@@ -230,7 +230,7 @@ suite("deal finder service", () => {
       expect(strong.inPortfolio).toBe(true);
       expect(strong.targetMatches).toBe(true);
 
-      const other = await getOpportunities(userB, { limit: 50 });
+      const other = await getOpportunities(userB, { limit: 50, q: "DFDeal" });
       const otherStrong = other.items.find((i) => i.itemId === STRONG)!;
       expect(otherStrong.onWatchlist).toBe(false);
       expect(otherStrong.inPortfolio).toBe(false);
@@ -243,37 +243,37 @@ suite("deal finder service", () => {
   });
 
   it("opportunities filters: watchlistOnly, portfolioOnly, minScore, maxBuyPrice, minMarginPct, cursor", async () => {
-    const none = await getOpportunities(userA, { limit: 50, watchlistOnly: true });
+    const none = await getOpportunities(userA, { limit: 50, watchlistOnly: true, q: "DFDeal" });
     expect(none.items.map((i) => i.itemId)).not.toContain(STRONG);
 
     const w = await createWatchlistItem(userA, { itemId: STRONG });
     try {
-      const watched = await getOpportunities(userA, { limit: 50, watchlistOnly: true });
+      const watched = await getOpportunities(userA, { limit: 50, watchlistOnly: true, q: "DFDeal" });
       expect(watched.items.map((i) => i.itemId)).toContain(STRONG);
 
-      const cheapOnly = await getOpportunities(userA, { limit: 50, maxBuyPrice: 700 });
+      const cheapOnly = await getOpportunities(userA, { limit: 50, maxBuyPrice: 700, q: "DFDeal" });
       expect(cheapOnly.items.map((i) => i.itemId)).not.toContain(STRONG);
 
-      const richOnly = await getOpportunities(userA, { limit: 50, minScore: 100 });
+      const richOnly = await getOpportunities(userA, { limit: 50, minScore: 100, q: "DFDeal" });
       expect(richOnly.items.map((i) => i.itemId)).not.toContain(STRONG);
 
-      const marginOnly = await getOpportunities(userA, { limit: 50, minMarginPct: 20 });
+      const marginOnly = await getOpportunities(userA, { limit: 50, minMarginPct: 20, q: "DFDeal" });
       expect(marginOnly.items.map((i) => i.itemId)).not.toContain(STRONG); // theoretical ≈18.75%
 
-      const page1 = await getOpportunities(userA, { limit: 1 });
+      const page1 = await getOpportunities(userA, { limit: 1, q: "DFDeal" });
       expect(page1.items).toHaveLength(1);
       expect(page1.nextCursor).not.toBeNull(); // STRONG + DIPPER both pass gates
-      const page2 = await getOpportunities(userA, { limit: 50, cursor: page1.nextCursor! });
+      const page2 = await getOpportunities(userA, { limit: 50, cursor: page1.nextCursor!, q: "DFDeal" });
       const page2ids = new Set(page2.items.map((i) => i.itemId));
       expect(page2ids.has(page1.items[0]!.itemId)).toBe(false);
       expect(page2ids.has(STRONG) || page2ids.has(980_005)).toBe(true);
 
-      const completeOnly = await getOpportunities(userA, { limit: 50, minConfidence: "complete" });
+      const completeOnly = await getOpportunities(userA, { limit: 50, minConfidence: "complete", q: "DFDeal" });
       expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);
 
       const tx = await createTransaction(userA, { type: "buy", itemId: STRONG, quantity: 1, unitPrice: 900 });
       try {
-        const mine = await getOpportunities(userA, { limit: 50, portfolioOnly: true });
+        const mine = await getOpportunities(userA, { limit: 50, portfolioOnly: true, q: "DFDeal" });
         expect(mine.items.map((i) => i.itemId)).toContain(STRONG);
         expect(mine.items.map((i) => i.itemId)).not.toContain(980_005);
       } finally {
@@ -345,7 +345,7 @@ suite("deal finder service", () => {
     expect(deal.expectedNet).toBe(450); // 3000 − 2400 − 150 fee
     expect(deal.expectedNetPct).toBe(18.75);
     expect(deal.status).toBe("watching");
-    expect(deal.name).toBe("Deal Strong");
+    expect(deal.name).toBe("DFDeal Strong");
 
     const updated = await updateSavedDeal(userA, deal.id, { sellPrice: 1200, status: "interested" });
     expect(updated.expectedNet).toBe(1020); // 3600 − 2400 − 180 fee
@@ -385,9 +385,9 @@ suite("deal finder service", () => {
       [13, MAX], [11, MAX], [9, MAX], [7, MAX], [5, MAX], [3, MAX], [1, MAX], [0, MAX],
     ] as const;
     for (const [id, name, price] of [
-      [PARTIAL, "Deal Partial", 600n],
-      [OVERFLOW, "Deal Overflow", MAX],
-      [OVERFLOW2, "Deal Overflow Two", MAX],
+      [PARTIAL, "DFDeal Partial", 600n],
+      [OVERFLOW, "DFDeal Overflow", MAX],
+      [OVERFLOW2, "DFDeal Overflow Two", MAX],
     ] as const) {
       await clearItem(id);
       await upsertCatalog(id, name, price);
@@ -396,9 +396,9 @@ suite("deal finder service", () => {
     await seedSnapshots(OVERFLOW, maxSeries);
     await seedSnapshots(OVERFLOW2, maxSeries);
 
-    // q:"Deal" scopes to this suite's fixtures (see margin-sort note below):
+    // q:"DFDeal" scopes to this suite's fixtures (see margin-sort note below):
     // unscoped, parallel suites' gated items can push PARTIAL off page 1.
-    const partialOnly = await getOpportunities(userA, { limit: 100, minConfidence: "partial", q: "Deal" });
+    const partialOnly = await getOpportunities(userA, { limit: 100, minConfidence: "partial", q: "DFDeal" });
     const partialItem = partialOnly.items.find((i) => i.itemId === PARTIAL);
     expect(partialItem).toBeDefined();
     expect(partialItem!.dataConfidence).toBe("partial");
@@ -408,22 +408,22 @@ suite("deal finder service", () => {
     const overflowAnalysis = await getItemAnalysis(userA, OVERFLOW);
     expect(overflowAnalysis.gatesPassed).toBe(true);
     expect(overflowAnalysis.theoreticalNetPct).toBeNull();
-    const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete", q: "Deal" });
+    const completeOnly = await getOpportunities(userA, { limit: 100, minConfidence: "complete", q: "DFDeal" });
     expect(completeOnly.items.map((i) => i.itemId)).not.toContain(PARTIAL);
     expect(completeOnly.items.map((i) => i.itemId)).toContain(STRONG);
 
     // Margin sort: DIPPER (90%) > PARTIAL (58%) > STRONG (18.75%) > overflow items (null → sentinel).
     // Page boundary lands on a null-margin item — the old -Infinity cursor
     // encoded to JSON null and page 2 would 400; the sentinel must survive.
-    // q:"Deal" scopes the global catalog scan to this suite's own fixtures
-    // (all named "Deal …") so parallel suites' gated items (e.g. companion
-    // STRONG) cannot shift the page boundary — test isolation, assertions
-    // unchanged.
-    const page1 = await getOpportunities(userA, { limit: 4, sort: "margin", q: "Deal" });
+    // q:"DFDeal" scopes the global catalog scan to this suite's own fixtures
+    // (all named "DFDeal …") so parallel suites' gated items (e.g. companion
+    // STRONG or alerts-engine's 975xxx cap fixtures) cannot shift the page
+    // boundary — test isolation, assertions unchanged.
+    const page1 = await getOpportunities(userA, { limit: 4, sort: "margin", q: "DFDeal" });
     expect(page1.items).toHaveLength(4);
     expect(page1.items[3]!.theoreticalNetPct).toBeNull();
     expect(page1.nextCursor).not.toBeNull();
-    const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", q: "Deal", cursor: page1.nextCursor! });
+    const page2 = await getOpportunities(userA, { limit: 50, sort: "margin", q: "DFDeal", cursor: page1.nextCursor! });
     expect(page2.items.map((i) => i.itemId)).toEqual([OVERFLOW2]);
   });
 
@@ -472,7 +472,9 @@ suite("deal finder service", () => {
     expect(mover).toBeDefined();
     expect(mover!.change7dPct).toBeLessThan(0);
     expect(mover!.points7d).toBeGreaterThanOrEqual(7);
-    expect(overview.topSignals.map((s) => s.itemId)).toContain(STRONG);
+    // Global top-5 ranking can include concurrent suites' fixtures; DIPPER
+    // (score 100) is still this suite's guaranteed top-ranked signal.
+    expect(overview.topSignals.map((s) => s.itemId)).toContain(980_005);
     expect(overview.topSignals[0]!.opportunityScore).toBeGreaterThan(0);
     // AUD-17/AUD-46 additive DTO fields are always present on the overview.
     expect(overview.moverCandidateLimit).toBe(500);
@@ -819,23 +821,23 @@ suite("deal finder service", () => {
       [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
     ];
     await clearItem(DIP2);
-    await upsertCatalog(DIP2, "Deal Dipper", 500n);
+    await upsertCatalog(DIP2, "DFDeal Dipper", 500n);
     await seedSnapshots(DIP2, strongSeries);
     try {
-      const byDeviation = await getOpportunities(userA, { limit: 50, sort: "deviation" });
+      const byDeviation = await getOpportunities(userA, { limit: 50, sort: "deviation", q: "DFDeal" });
       const idxDip = byDeviation.items.findIndex((i) => i.itemId === DIP2);
       const idxStrong = byDeviation.items.findIndex((i) => i.itemId === STRONG);
       expect(idxDip).toBeGreaterThanOrEqual(0);
       expect(idxStrong).toBeGreaterThanOrEqual(0);
       expect(idxDip).toBeLessThan(idxStrong); // −50% deviation sorts before −20%
 
-      const searched = await getOpportunities(userA, { limit: 50, q: "Dipper" });
+      const searched = await getOpportunities(userA, { limit: 50, q: "DFDeal Dipper" });
       expect(searched.items.map((i) => i.itemId)).toEqual([DIP2]);
 
-      const page1 = await getOpportunities(userA, { limit: 1, sort: "deviation" });
+      const page1 = await getOpportunities(userA, { limit: 1, sort: "deviation", q: "DFDeal" });
       expect(page1.items).toHaveLength(1);
       expect(page1.nextCursor).not.toBeNull();
-      const page2 = await getOpportunities(userA, { limit: 50, sort: "deviation", cursor: page1.nextCursor! });
+      const page2 = await getOpportunities(userA, { limit: 50, sort: "deviation", cursor: page1.nextCursor!, q: "DFDeal" });
       expect(page2.items.map((i) => i.itemId)).not.toContain(page1.items[0]!.itemId);
       expect(page2.items.map((i) => i.itemId)).toContain(STRONG);
     } finally {
@@ -862,19 +864,64 @@ suite("deal finder service", () => {
   });
 
   it("opportunities sorts: margin desc and freshness desc order the two gated items correctly", async () => {
-    const byMargin = await getOpportunities(userA, { limit: 50, sort: "margin" });
+    const byMargin = await getOpportunities(userA, { limit: 50, sort: "margin", q: "DFDeal" });
     const marginItems = byMargin.items.filter((i) => i.itemId === STRONG || i.itemId === 980_005);
     expect(marginItems).toHaveLength(2);
     expect(marginItems[0]!.itemId).toBe(980_005); // theoretical ≈ +90% vs STRONG ≈ +18.75%
     expect(marginItems[0]!.theoreticalNetPct!).toBeGreaterThan(marginItems[1]!.theoreticalNetPct!);
 
-    const byFreshness = await getOpportunities(userA, { limit: 50, sort: "freshness" });
+    const byFreshness = await getOpportunities(userA, { limit: 50, sort: "freshness", q: "DFDeal" });
     const freshItems = byFreshness.items.filter((i) => i.itemId === STRONG || i.itemId === 980_005);
     expect(freshItems).toHaveLength(2);
     expect(new Set(freshItems.map((i) => i.itemId))).toEqual(new Set([STRONG, 980_005]));
     // Descending freshness (ties broken by itemId — both seeds can share a
     // second, so assert the ordering property, not a fragile identity).
     expect(freshItems[0]!.lastObservedAt!).toBeGreaterThanOrEqual(freshItems[1]!.lastObservedAt!);
+  });
+
+  it("2.18.11 CI regression: q-scoped opportunities ignore unrelated parallel-suite catalog fixtures", async () => {
+    // A parallel worker can temporarily seed >50 gated catalog items (for
+    // example alerts-engine's 975xxx 200-item cap fixture). Unscoped limit-50
+    // assertions were displaced by those rows in GitHub CI; q:"DFDeal" must
+    // keep this suite's top-50 window deterministic under that interference.
+    const FOREIGN_BASE = 983_000;
+    const FOREIGN_COUNT = 60;
+    const strongSeries: readonly (readonly [number, bigint])[] = [
+      [29, 1000n], [27, 1020n], [25, 990n], [23, 1010n], [21, 1005n], [19, 995n], [17, 1000n], [15, 1015n],
+      [13, 985n], [11, 1000n], [9, 1010n], [8, 990n], [5, 1000n], [3, 1005n], [1, 995n], [0, 1000n],
+    ];
+    const now = Date.now();
+    const foreignRows = Array.from({ length: FOREIGN_COUNT }, (_, i) => ({
+      itemId: FOREIGN_BASE + i,
+      name: `Unrelated Cap Item ${i}`,
+      type: "Plushie",
+      marketPrice: 800n,
+    }));
+    const foreignSnapshots = foreignRows.flatMap((row) =>
+      strongSeries.map(([daysAgo, price]) => {
+        const observedAt = new Date(now - daysAgo * DAY_MS);
+        return {
+          itemId: row.itemId,
+          price,
+          observedAt,
+          observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+          source: "torn_items_market_price",
+          quality: "observed",
+        };
+      })
+    );
+    await db.tornItemCatalog.createMany({ data: foreignRows, skipDuplicates: true });
+    await db.tornItemPriceSnapshot.createMany({ data: foreignSnapshots, skipDuplicates: true });
+    try {
+      const scoped = await getOpportunities(userA, { limit: 50, q: "DFDeal" });
+      const ids = scoped.items.map((i) => i.itemId);
+      expect(ids).toContain(STRONG);
+      expect(ids.every((id) => [STRONG, 980_005, 980_006, 980_007, 980_008].includes(id))).toBe(true);
+      expect(scoped.nextCursor).toBeNull();
+    } finally {
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: FOREIGN_BASE, lt: FOREIGN_BASE + FOREIGN_COUNT } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: FOREIGN_BASE, lt: FOREIGN_BASE + FOREIGN_COUNT } } }).catch(() => undefined);
+    }
   });
 
   it("perf: 1500 items × 90d snapshots aggregate + paginate within budget", async () => {
