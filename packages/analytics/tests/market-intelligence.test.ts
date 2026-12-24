@@ -8,6 +8,7 @@ import {
   buildMarketTrends,
   marketDayKey,
   marketMedian,
+  marketTruncationDisclosures,
   marketWindowDays,
   type MarketAnalyticsInputs,
   type SalePointsByItem,
@@ -175,5 +176,29 @@ describe("metric definitions (2.18.1)", () => {
     expect(kinds).toContain("circulation_change");
     expect(res.anomalies.every((a) => a.evidence.length > 20)).toBe(true);
     expect(res.anomalies.find((a) => a.kind === "misleading_catalog_price")!.misleadingCatalogPrice).toBe(true);
+  });
+});
+
+describe("2.18.5 truncation disclosures", () => {
+  it("appends exact per-source truncation notes to every analytics response", () => {
+    const truncation = {
+      truncated: true,
+      catalog: { limit: 2000, returned: 2000, truncated: true, order: "circulation desc, marketPrice desc, itemId asc" },
+      sales: { limit: 20_000, returned: 20_000, truncated: true, order: "newest observedDay first" },
+      snapshots: { limit: 40_000, returned: 40_000, truncated: true, order: "newest observedAt first" },
+    };
+    const notes = marketTruncationDisclosures(truncation);
+    expect(notes).toHaveLength(3);
+    expect(notes.join(" ")).toContain("2000 items");
+    expect(notes.join(" ")).toContain("newest 20000 rows");
+    expect(notes.join(" ")).toContain("newest 40000 rows");
+    expect(marketTruncationDisclosures(undefined)).toEqual([]);
+    expect(marketTruncationDisclosures({ ...truncation, truncated: false })).toEqual([]);
+
+    const base = inputs();
+    const withTruncation = { ...base, truncation };
+    for (const build of [buildCategoryHeatmap, buildMarketTrends, buildMarketLiquidity, buildMarketAnomalies]) {
+      expect(build(withTruncation).disclosures).toEqual([...build(base).disclosures, ...notes]);
+    }
   });
 });

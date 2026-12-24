@@ -1,6 +1,7 @@
 import {
   MARKET_INTELLIGENCE_DISCLOSURES,
   MARKET_SALE_SOURCE,
+  type MarketDataTruncation,
   type CollectSaleHistoryInput,
   type CollectSaleHistoryResponse,
   type MarketAnomaliesResponse,
@@ -39,9 +40,9 @@ import { checkRateLimit } from "../ratelimit.js";
 const COLLECT_LIMIT = 6;
 const COLLECT_WINDOW_MS = 10 * 60_000;
 const COLLECT_CACHE_MS = 24 * 60 * 60_000;
-const MAX_OBSERVATION_ROWS = 20_000;
-const MAX_CATALOG_ITEMS = 2_000;
-const MAX_SNAPSHOT_ROWS = 40_000;
+export const MAX_OBSERVATION_ROWS = 20_000;
+export const MAX_CATALOG_ITEMS = 2_000;
+export const MAX_SNAPSHOT_ROWS = 40_000;
 
 /** Per-item single-flight so concurrent requests never double-fetch one item. */
 const inFlight = new Map<number, Promise<void>>();
@@ -54,32 +55,74 @@ const safeInt = (v: unknown): number | null =>
 const safeNullableInt = (v: unknown): number | null =>
   v == null ? null : safeInt(v);
 
-/** Load two strictly separate observed series into the pure analytics input. */
+/**
+ * 2.18.5: deterministic, relevance-ordered bounded reads. The previous
+ * `itemId asc, day asc` caps silently retained only the lowest item IDs and
+ * oldest dates with no disclosure. Now:
+ *   - catalog: most liquid/priced items first (circulation desc, price desc,
+ *     itemId asc) — relevant to market liquidity, not an arbitrary ID prefix;
+ *   - sale observations & snapshots: NEWEST rows first across all items, then
+ *     reversed into chronological order for analytics.
+ * Each query takes LIMIT+1 so truncation is detected exactly (no count(*), no
+ * unbounded memory) and reported in `truncation` + response disclosures.
+ */
 export async function loadMarketInputs(window: MarketWindow, nowSec: number): Promise<MarketAnalyticsInputs> {
   const db = getPrismaClient();
   const since = new Date((nowSec - MARKET_WINDOW_DAYS[window] * 86_400 - 86_400) * 1000);
-  const [catalogRows, saleRows, snapRows] = await Promise.all([
+  const [catalogRows, saleRowsDesc, snapRowsDesc] = await Promise.all([
     db.tornItemCatalog.findMany({
       where: { marketPrice: { not: null, gt: 0 } },
-      orderBy: { itemId: "asc" },
-      take: MAX_CATALOG_ITEMS,
+      orderBy: [
+        { circulation: { sort: "desc", nulls: "last" } },
+        { marketPrice: { sort: "desc", nulls: "last" } },
+        { itemId: "asc" },
+      ],
+      take: MAX_CATALOG_ITEMS + 1,
       select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
     }),
     db.tornItemSaleObservation.findMany({
       where: { observedDay: { gte: since }, source: MARKET_SALE_SOURCE },
-      orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
-      take: MAX_OBSERVATION_ROWS,
+      orderBy: [{ observedDay: "desc" }, { itemId: "asc" }],
+      take: MAX_OBSERVATION_ROWS + 1,
       select: { itemId: true, observedDay: true, salePrice: true, circulation: true },
     }),
     db.tornItemPriceSnapshot.findMany({
       where: { observedAt: { gte: since }, price: { gt: 0 } },
-      orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
-      take: MAX_SNAPSHOT_ROWS,
+      orderBy: [{ observedAt: "desc" }, { itemId: "asc" }],
+      take: MAX_SNAPSHOT_ROWS + 1,
       select: { itemId: true, observedAt: true, price: true },
     }),
   ]);
+  const catalogTruncated = catalogRows.length > MAX_CATALOG_ITEMS;
+  const salesTruncated = saleRowsDesc.length > MAX_OBSERVATION_ROWS;
+  const snapshotsTruncated = snapRowsDesc.length > MAX_SNAPSHOT_ROWS;
+  const catalogRowsKept = catalogRows.slice(0, MAX_CATALOG_ITEMS);
+  // Reverse DESC selections into deterministic ascending chronological order.
+  const saleRows = saleRowsDesc.slice(0, MAX_OBSERVATION_ROWS).reverse();
+  const snapRows = snapRowsDesc.slice(0, MAX_SNAPSHOT_ROWS).reverse();
+  const truncation: MarketDataTruncation = {
+    truncated: catalogTruncated || salesTruncated || snapshotsTruncated,
+    catalog: {
+      limit: MAX_CATALOG_ITEMS,
+      returned: catalogRowsKept.length,
+      truncated: catalogTruncated,
+      order: "circulation desc, marketPrice desc, itemId asc",
+    },
+    sales: {
+      limit: MAX_OBSERVATION_ROWS,
+      returned: saleRows.length,
+      truncated: salesTruncated,
+      order: "newest observedDay first",
+    },
+    snapshots: {
+      limit: MAX_SNAPSHOT_ROWS,
+      returned: snapRows.length,
+      truncated: snapshotsTruncated,
+      order: "newest observedAt first",
+    },
+  };
   const catalogByItem = new Map<number, MarketCatalogItem>();
-  for (const r of catalogRows) {
+  for (const r of catalogRowsKept) {
     catalogByItem.set(r.itemId, {
       itemId: r.itemId,
       name: r.name,
@@ -109,7 +152,7 @@ export async function loadMarketInputs(window: MarketWindow, nowSec: number): Pr
       catalogPricesByItem.set(r.itemId, list);
     }
   }
-  return { salesByItem, catalogByItem, catalogPricesByItem, window, nowSec, generatedAt: nowSec * 1000 };
+  return { salesByItem, catalogByItem, catalogPricesByItem, window, nowSec, generatedAt: nowSec * 1000, truncation };
 }
 
 export async function getMarketHeatmap(window: MarketWindow): Promise<MarketHeatmapResponse> {

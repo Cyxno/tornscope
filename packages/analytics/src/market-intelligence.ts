@@ -16,6 +16,7 @@ import {
   type LiquidityItemView,
   type MarketAnomaliesResponse,
   type MarketAnomalyView,
+  type MarketDataTruncation,
   type MarketHeatmapResponse,
   type MarketLiquidityResponse,
   type MarketTrendPoint,
@@ -63,6 +64,24 @@ export interface MarketAnalyticsInputs {
   window: MarketWindow;
   nowSec: number;
   generatedAt?: number;
+  /** Explicit bounded-read metadata (2.18.5); appended to response disclosures. */
+  truncation?: MarketDataTruncation;
+}
+
+/** Human-readable truncation notes derived from the exact bounded read metadata. */
+export function marketTruncationDisclosures(t?: MarketDataTruncation): string[] {
+  if (!t || !t.truncated) return [];
+  const notes: string[] = [];
+  if (t.catalog.truncated) {
+    notes.push(`Catalog selection was truncated at ${t.catalog.limit} items (${t.catalog.order}); other priced items are excluded from this view.`);
+  }
+  if (t.sales.truncated) {
+    notes.push(`Sale observations were truncated to the newest ${t.sales.limit} rows across all items (${t.sales.order}); earlier days in this window are excluded and coverage may be understated.`);
+  }
+  if (t.snapshots.truncated) {
+    notes.push(`Catalog price snapshots were truncated to the newest ${t.snapshots.limit} rows across all items (${t.snapshots.order}); earlier history in this window is excluded.`);
+  }
+  return notes;
 }
 
 const DAY_MS = 86_400_000;
@@ -233,7 +252,7 @@ export function buildCategoryHeatmap(input: MarketAnalyticsInputs): MarketHeatma
     generatedAt: input.generatedAt ?? nowSec * 1000,
     coverage,
     categories,
-    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES],
+    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES, ...marketTruncationDisclosures(input.truncation)],
   };
 }
 
@@ -284,7 +303,7 @@ export function buildMarketTrends(input: MarketAnalyticsInputs): MarketTrendsRes
     change7dSalePct: changePct(medianLast7, medianPrev7),
     change7dCatalogPct: changePct(catalogLast, catalogFirst),
     provenance: "observed",
-    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES],
+    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES, ...marketTruncationDisclosures(input.truncation)],
   };
 }
 
@@ -336,7 +355,7 @@ export function buildMarketLiquidity(input: MarketAnalyticsInputs, limit = 50): 
     generatedAt: input.generatedAt ?? nowSec * 1000,
     coverage,
     items: items.slice(0, Math.max(1, Math.min(limit, 200))),
-    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES],
+    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES, ...marketTruncationDisclosures(input.truncation)],
   };
 }
 
@@ -419,6 +438,6 @@ export function buildMarketAnomalies(input: MarketAnalyticsInputs): MarketAnomal
     generatedAt: input.generatedAt ?? nowSec * 1000,
     coverage,
     anomalies: anomalies.slice(0, 200),
-    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES],
+    disclosures: [...MARKET_INTELLIGENCE_DISCLOSURES, ...marketTruncationDisclosures(input.truncation)],
   };
 }

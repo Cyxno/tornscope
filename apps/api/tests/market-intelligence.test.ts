@@ -4,11 +4,14 @@ import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
 import { clearDealFinderCaches, getOpportunities } from "../src/services/dealFinder.js";
 import {
+  MAX_OBSERVATION_ROWS,
+  MAX_SNAPSHOT_ROWS,
   collectSaleHistory,
   getMarketAnomalies,
   getMarketHeatmap,
   getMarketLiquidity,
   getMarketTrends,
+  loadMarketInputs,
   toSaleObservationRows,
 } from "../src/services/marketIntelligence.js";
 
@@ -249,4 +252,116 @@ suite("2.18.1 market endpoints and Deal Finder integration", () => {
     const elapsed = Date.now() - started;
     expect(elapsed).toBeLessThan(3000);
   });
+});
+
+suite("2.18.5 deterministic, disclosed market truncation", () => {
+  // Reserved disjoint blocks: 960000..961999 (low-circulation catalog fillers),
+  // 988100..988115 (low item IDs, low circulation, OLD days),
+  // 988200..988413 (high item IDs, high circulation, RECENT full window).
+  const FILLER_BASE = 960_000;
+  const FILLER_COUNT = 2001;
+  const LOW_START = BASE + 100;
+  const LOW_COUNT = 16;
+  const HIGH_START = BASE + 200;
+  const HIGH_COUNT = 214;
+  const DAYS = 181;
+
+  const batchCreate = async <T>(rows: T[], insert: (chunk: T[]) => Promise<unknown>) => {
+    for (let i = 0; i < rows.length; i += 5000) await insert(rows.slice(i, i + 5000));
+  };
+
+  it("exceeds all three caps with relevance-ordered selection, no low-ID bias, determinism and disclosures", async () => {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const utcDays = Array.from({ length: DAYS }, (_, i) => utcDay(new Date(now - i * DAY_MS)));
+    const lowIds = Array.from({ length: LOW_COUNT }, (_, i) => LOW_START + i);
+    const highIds = Array.from({ length: HIGH_COUNT }, (_, i) => HIGH_START + i);
+    const allIds = [...lowIds, ...highIds];
+    const saleRows: Array<{ itemId: number; observedDay: Date; observedAt: Date; salePrice: bigint; circulation: bigint; source: string; quality: string }> = [];
+    const snapRows: Array<{ itemId: number; observedDay: Date; observedAt: Date; price: bigint; circulation: bigint; source: string; quality: string }> = [];
+    for (const itemId of allIds) {
+      const isLow = lowIds.includes(itemId);
+      for (let d = 0; d < (isLow ? 81 : DAYS); d += 1) {
+        // LOW items have only the oldest 81 distinct days; HIGH items cover the
+        // whole window. Distinct intra-day timestamps remove tie ambiguity.
+        const dayIdx = isLow ? 100 + d : d;
+        const observedDay = utcDays[dayIdx]!;
+        const observedAt = new Date(observedDay.getTime() + 12 * 3600_000 + itemId * 60_000);
+        const circ = isLow ? 1n : 5000n;
+        saleRows.push({ itemId, observedDay, observedAt, salePrice: 1000n, circulation: circ, source: "market_itemhistory_daily_average", quality: "observed" });
+        snapRows.push({ itemId, observedDay, observedAt, price: 1000n, circulation: circ, source: "torn_items_market_price", quality: "observed" });
+      }
+    }
+    expect(saleRows.length).toBe(LOW_COUNT * 81 + HIGH_COUNT * DAYS); // 40,030
+    expect(saleRows.length).toBeGreaterThan(MAX_OBSERVATION_ROWS);
+    expect(snapRows.length).toBeGreaterThan(MAX_SNAPSHOT_ROWS);
+    const fillerCatalog = Array.from({ length: FILLER_COUNT }, (_, i) => ({
+      itemId: FILLER_BASE + i,
+      name: `ZMIQ-Filler-${i}`,
+      type: "Plushie",
+      marketPrice: 1n,
+      circulation: 1n,
+    }));
+
+    try {
+      await batchCreate(
+        [...fillerCatalog, ...allIds.map((itemId) => ({
+          itemId,
+          name: `ZMIQ-Cap-${itemId}`,
+          type: "Plushie",
+          marketPrice: lowIds.includes(itemId) ? 1n : 1000n,
+          circulation: lowIds.includes(itemId) ? 1n : 5000n,
+        }))],
+        (chunk) => db.tornItemCatalog.createMany({ data: chunk, skipDuplicates: true })
+      );
+      await batchCreate(saleRows, (chunk) => db.tornItemSaleObservation.createMany({ data: chunk, skipDuplicates: true }));
+      await batchCreate(snapRows, (chunk) => db.tornItemPriceSnapshot.createMany({ data: chunk, skipDuplicates: true }));
+
+      const a = await loadMarketInputs("180d", nowSec);
+      const b = await loadMarketInputs("180d", nowSec);
+      expect(a.truncation).toEqual(b.truncation);
+      expect(a.truncation?.truncated).toBe(true);
+      expect(a.truncation?.catalog).toMatchObject({ limit: 2000, returned: 2000, truncated: true });
+      expect(a.truncation?.sales).toMatchObject({ limit: MAX_OBSERVATION_ROWS, returned: MAX_OBSERVATION_ROWS, truncated: true });
+      expect(a.truncation?.snapshots).toMatchObject({ limit: MAX_SNAPSHOT_ROWS, returned: MAX_SNAPSHOT_ROWS, truncated: true });
+      // Deterministic across repeated calls and multiple item IDs retained.
+      expect([...a.salesByItem.entries()]).toEqual([...b.salesByItem.entries()]);
+      expect([...a.catalogPricesByItem.entries()]).toEqual([...b.catalogPricesByItem.entries()]);
+      expect(a.salesByItem.size).toBeGreaterThan(100);
+      // Catalog relevance (circulation desc) beats low item IDs: high-ID
+      // liquid items survive even with 2001 lower-ID filler rows present.
+      expect(a.catalogByItem.has(HIGH_START)).toBe(true);
+      expect(a.catalogByItem.has(LOW_START)).toBe(false);
+      // Newest sale observations beat old low-ID rows.
+      expect(a.salesByItem.has(HIGH_START)).toBe(true);
+      expect(a.salesByItem.has(HIGH_START + 100)).toBe(true);
+      expect(a.salesByItem.has(LOW_START)).toBe(false);
+      expect(a.catalogPricesByItem.has(HIGH_START)).toBe(true);
+
+      const [heatmap, trends, liquidity, anomalies] = await Promise.all([
+        getMarketHeatmap("180d"),
+        getMarketTrends("180d"),
+        getMarketLiquidity("180d"),
+        getMarketAnomalies("180d"),
+      ]);
+      for (const res of [heatmap, trends, liquidity, anomalies]) {
+        const notes = res.disclosures.join(" ");
+        expect(notes).toContain("Catalog selection was truncated at 2000 items");
+        expect(notes).toContain(`newest ${MAX_OBSERVATION_ROWS} rows`);
+        expect(notes).toContain(`newest ${MAX_SNAPSHOT_ROWS} rows`);
+        expect(notes).toContain("newest observedDay first");
+      }
+      const heatmap2 = await getMarketHeatmap("180d");
+      expect(heatmap2.disclosures).toEqual(heatmap.disclosures);
+      expect(heatmap2.coverage).toEqual(heatmap.coverage);
+    } finally {
+      await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: FILLER_BASE, lt: FILLER_BASE + FILLER_COUNT } } });
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+    }
+  }, 60_000);
 });

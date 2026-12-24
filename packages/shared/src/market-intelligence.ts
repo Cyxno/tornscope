@@ -157,6 +157,14 @@ export interface CollectSaleHistoryResponse {
   disclosures: string[];
 }
 
+/** Explicit bounded-read metadata for market analytics inputs (2.18.5). */
+export interface MarketDataTruncation {
+  truncated: boolean;
+  catalog: { limit: number; returned: number; truncated: boolean; order: string };
+  sales: { limit: number; returned: number; truncated: boolean; order: string };
+  snapshots: { limit: number; returned: number; truncated: boolean; order: string };
+}
+
 /** Shared disclosure strings — reused verbatim by API and UI. */
 export const MARKET_INTELLIGENCE_DISCLOSURES = [
   "Sale observations come from Torn's public /market/{id}/itemhistory (Unstable), collected only by explicit user action, at most 5 items per call and cached 24h per item.",
