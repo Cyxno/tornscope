@@ -13,6 +13,23 @@ branch state (see [docs/audits/2.16.0-remediation-manifest.md](../audits/2.16.0-
 | [master-key-rotation.md](master-key-rotation.md) | Rotating `API_KEY_ENCRYPTION_KEY` (decrypt-all / re-encrypt) |
 | [prod-rehearsal-check-migration.md](prod-rehearsal-check-migration.md) | Required rehearsal before the DB CHECK-constraints migration (AUD-26) |
 
+## 2.18.4 expand-only migration 46 (`20261228120000_ai_analyst_audit`)
+
+Creates `AiAnalystQuery` plus two indexes (no existing object is touched).
+No CHECK rehearsal needed. Verify afterwards:
+
+```sql
+SELECT count(*) FROM "AiAnalystQuery";
+SELECT count(*) FROM "AiAnalystQuery" WHERE "status" = 'provider_error';
+```
+
+Rows are written only by `POST /api/ai-analyst/ask` (20 asks/10min/user) and
+store only a SHA-256 question hash, tool names, evidence-class counts, citation
+count and status/duration — no raw prompts or provider secrets. If an optional
+provider is configured and fails, claims fall back to deterministic grounded
+synthesis and the ask is audited as `provider_error`. Rollback is
+application-only (ADR-0001): leave the table in place.
+
 ## 2.18.3 expand-only migration 45 (`20261227120000_trading_backtest_runs`)
 
 Creates `TradingBacktestRun` plus two indexes (no existing object is touched).

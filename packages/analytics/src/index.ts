@@ -24,6 +24,7 @@ export * from "./market-intelligence.js";
 export * from "./portfolio-intelligence.js";
 export * from "./trading-signals.js";
 export * from "./backtest.js";
+export * from "./ai-analyst.js";
 export * from "./stat-projection.js";
 export * from "./insights.js";
 export * from "./economy-intelligence.js";

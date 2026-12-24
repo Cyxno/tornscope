@@ -78,6 +78,8 @@ import type {
   BacktestRunView,
   BacktestStrategy,
   BacktestWindow,
+  AiAnalystStatusResponse,
+  AnalystAnswer,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -428,6 +430,10 @@ export const endpoints = {
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
   // ---- 2.18.0 Trading Intelligence ----
+  // ---- 2.18.4 AI Trading Analyst (optional, disabled by default) ----
+  aiAnalystStatus: () => api.get<AiAnalystStatusResponse>("/ai-analyst/status"),
+  aiAnalystAsk: (question: string) => api.post<AnalystAnswer>("/ai-analyst/ask", { question }),
+
   // ---- 2.18.3 Trading Signals & Backtesting ----
   tradingSignals: () => api.get<TradingSignalsResponse>("/trading/signals"),
   tradingRunBacktest: (body: BacktestCreatePayload) => api.post<BacktestRunView>("/trading/backtests", body),

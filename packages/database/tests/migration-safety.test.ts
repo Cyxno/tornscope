@@ -263,6 +263,19 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
   });
 
+  it("2.18.4: ai-analyst-audit migration is expand-only CREATE TABLE + indexes", () => {
+    const name = "20261228120000_ai_analyst_audit";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql).toContain('CREATE TABLE "AiAnalystQuery"');
+    expect(sql).toContain('"questionHash" VARCHAR NOT NULL');
+    expect(sql.match(/CREATE\s+(UNIQUE\s+)?INDEX/g) ?? []).toHaveLength(2);
+    expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
+  });
+
   /* ---------------------------------------------------------------------- */
   /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
   /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */

@@ -480,6 +480,17 @@ SHARE ROW EXCLUSIVE for the validating scan.
 
 One additive migration: `20261224120000_trading_intelligence_circulation` (43rd). Adds nullable `circulation BIGINT` to `TornItemCatalog` and `TornItemPriceSnapshot`, capturing Torn's real `/torn/items?cat=All` circulation from the existing daily catalog sync (zero marginal Torn API calls). No row is rewritten, no index or constraint is changed; pre-2.18.0 rows read as unknown (`null`), never `0`. Both columns are metadata-only `ADD COLUMN` (brief ACCESS EXCLUSIVE metadata lock, no table rewrite). Rollback is application-only (ADR-0001): older code ignores the new columns; do not drop them during rollback.
 
+## 2.18.4 AI Trading Analyst migration delta
+
+One additive migration: `20261228120000_ai_analyst_audit` (46th). Creates
+`AiAnalystQuery` plus two non-unique indexes for a bounded audit log of
+optional AI Trading Analyst asks: SHA-256 hash of the normalized question,
+tool names, evidence-class counts, citation count, status and duration.
+**Never** raw prompts, provider keys, credentials, personal journal rows or
+trade instructions. No existing table, column, constraint or row is touched;
+the table starts empty. Rollback is application-only (ADR-0001): older code
+ignores the new table; never drop it during rollback.
+
 ## 2.18.3 Trading Signals & Backtesting migration delta
 
 One additive migration: `20261227120000_trading_backtest_runs` (45th). Creates

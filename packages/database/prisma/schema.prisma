@@ -978,6 +978,28 @@ model TradingBacktestRun {
   @@index([userId, strategy])
 }
 
+/// 2.18.4: bounded audit metadata for AI Trading Analyst asks. Stores a hash
+/// of the normalized question, tool names and evidence-class counts — NEVER
+/// raw prompts, provider secrets, credentials or personal journal rows.
+model AiAnalystQuery {
+  id              String   @id @default(cuid())
+  userId          String
+  /// `deterministic` (default) or `provider` (optional external model).
+  mode            String
+  /// SHA-256 of the normalized question (no raw prompt retained).
+  questionHash    String
+  toolsCalled     Json
+  evidenceClasses Json
+  citationCount   Int
+  /// `ok`, `insufficient_data` or `provider_error`.
+  status          String
+  durationMs      Int
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
 /// A user's saved Deal Finder plan (2.14.2) — a personal note about a
 /// considered trade, stored WITH the inputs and the calculator expectation
 /// at save time. Deliberately separate from TradingTransaction: a SavedDeal

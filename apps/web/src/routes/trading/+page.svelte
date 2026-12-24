@@ -36,6 +36,8 @@
     type TradingSignalsResponse,
     type BacktestCreatePayload,
     type BacktestRunView,
+    type AiAnalystStatusResponse,
+    type AnalystAnswer,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -58,6 +60,7 @@
   import PortfolioIntelligencePanel from "$lib/components/trading/PortfolioIntelligencePanel.svelte";
   import TradingSignalsPanel from "$lib/components/trading/TradingSignalsPanel.svelte";
   import BacktestingPanel from "$lib/components/trading/BacktestingPanel.svelte";
+  import AnalystPanel from "$lib/components/trading/AnalystPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -146,6 +149,13 @@
   let targetError = $state<string | null>(null);
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
+
+  // AI Trading Analyst (2.18.4) state — optional, disabled by default.
+  let analystStatus = $state<AiAnalystStatusResponse | null>(null);
+  let analystStatusError = $state<string | null>(null);
+  let analystAnswer = $state<AnalystAnswer | null>(null);
+  let analystAsking = $state(false);
+  let analystError = $state<string | null>(null);
 
   // Trading Signals & Backtesting (2.18.3) state.
   let signals = $state<TradingSignalsResponse | null>(null);
@@ -236,6 +246,7 @@
     { value: "market", label: "Market" },
     { value: "signals", label: "Signals" },
     { value: "backtests", label: "Backtesting" },
+    { value: "analyst", label: "Analyst" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
     { value: "transactions", label: "Transactions" },
@@ -484,6 +495,27 @@
     }
   }
 
+  async function loadAnalystStatus() {
+    analystStatusError = null;
+    try {
+      analystStatus = await endpoints.aiAnalystStatus();
+    } catch (err) {
+      analystStatusError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    }
+  }
+
+  async function askAnalyst(question: string) {
+    analystAsking = true;
+    analystError = null;
+    try {
+      analystAnswer = await endpoints.aiAnalystAsk(question);
+    } catch (err) {
+      analystError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      analystAsking = false;
+    }
+  }
+
   async function loadSignals() {
     const seq = ++signalsSeq;
     signalsLoading = true;
@@ -623,6 +655,7 @@
     if (tab === "portfolio") void loadPortfolioIntelligence();
     if (tab === "signals") void loadSignals();
     if (tab === "backtests") void loadBacktests();
+    if (tab === "analyst") void loadAnalystStatus();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -638,6 +671,7 @@
     if (next === "portfolio" && portfolioIntel == null) void loadPortfolioIntelligence();
     if (next === "signals" && signals == null) void loadSignals();
     if (next === "backtests" && backtestRuns.length === 0) void loadBacktests();
+    if (next === "analyst" && analystStatus == null) void loadAnalystStatus();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -975,6 +1009,18 @@
         onRetry={() => void loadBacktests()}
       />
     </div>
+  {/if}
+
+  {#if tab === "analyst"}
+    <AnalystPanel
+      status={analystStatus}
+      answer={analystAnswer}
+      statusError={analystStatusError}
+      asking={analystAsking}
+      error={analystError}
+      onAsk={(q) => void askAnalyst(q)}
+      onRetryStatus={() => void loadAnalystStatus()}
+    />
   {/if}
 
   {#if tab === "watchlist"}

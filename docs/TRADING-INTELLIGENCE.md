@@ -198,3 +198,28 @@ candidate set. Results are `evidenceClass: "backtest"` only — never paper,
 actual or personal journal trades, never recommendations. Rate-limited to
 20 runs / 10 min / user; ≤1000 observations per simulation; profile-isolated
 run history and comparison (foreign IDs → 404).
+
+## 11. AI Trading Analyst (2.18.4)
+
+Additive migration `20261228120000_ai_analyst_audit` (46th) creates
+`AiAnalystQuery` (SHA-256 hashed question, tool names, evidence-class counts,
+citation count, status, duration — **no** raw prompts, keys or personal rows).
+
+Optional and **disabled by default** (`AI_ANALYST_ENABLED=true` plus
+`AI_ANALYST_BASE_URL`, `AI_ANALYST_API_KEY`, `AI_ANALYST_MODEL` for an
+OpenAI-compatible adapter; HTTPS, SSRF-guarded, 8s timeout, 64 KiB cap, zero
+new runtime deps). Without a provider, deterministic grounded synthesis runs
+unchanged; core app is unaffected.
+
+Read-only tool registry (`apps/api/src/services/aiAnalystTools.ts`): 7 Zod
+tools bound to `currentUser(req).id`, ≤4 calls/ask, 2.5s timeout/tool, 64 KiB
+output cap, no mutating functions. Claims are graded
+`verified_data | calculated_metric | historical_observation | estimate |
+inference | missing_information` and carry citations (metric, window, asOf,
+source, tool). `validateAnalystAnswer` requires every numeric claim to match
+the exact numeric value of a cited tool fact; provider output that fails
+grounding is dropped and replaced with an explicit `missing_information` gap.
+
+API: `GET /api/ai-analyst/status`, `POST /api/ai-analyst/ask` (20 asks /
+10 min / user). UI: optional Analyst tab with sample questions, citations,
+evidence tags and capability status.

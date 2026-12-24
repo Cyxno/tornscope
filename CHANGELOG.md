@@ -4,6 +4,19 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.4 — AI Trading Analyst
+
+Adds an optional, disabled-by-default provider-independent AI Trading Analyst
+with expand-only migration 46 (`20261228120000_ai_analyst_audit`). Deterministic
+grounded synthesis works with no provider configured; when an
+OpenAI-compatible provider is explicitly enabled (SSRF-guarded HTTPS, timeouts,
+byte cap, zero new dependencies), every numeric claim is validated against
+exact read-only tool facts and ungrounded claims are removed. Seven Zod
+read-only tools bound to the session profile, evidence classes and citations,
+hashed-only audit log, status/ask routes and an optional Analyst tab.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.4.md) · [definitions](docs/TRADING-INTELLIGENCE.md).
+
 ## 2.18.3 — Trading Signals & Backtesting
 
 Adds deterministic evidence-graded trading signals and reproducible,
