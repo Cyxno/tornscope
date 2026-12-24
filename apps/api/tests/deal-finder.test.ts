@@ -78,39 +78,72 @@ async function seedSnapshotsAt(itemId: number, instants: readonly Date[]): Promi
   });
 }
 
-const bucketDelta = async (
-  run: () => Promise<void>,
-  opts?: { cleanup?: () => Promise<void>; expectD7?: number; expectD14?: number },
+const upsertCatalogTx = (tx: Prisma.TransactionClient, itemId: number, name: string, marketPrice: bigint | null) =>
+  tx.tornItemCatalog.upsert({
+    where: { itemId },
+    create: { itemId, name, type: "Plushie", marketPrice },
+    update: { name, type: "Plushie", marketPrice },
+  });
+
+async function seedSeriesTx(
+  tx: Prisma.TransactionClient,
+  itemId: number,
+  nowMs: number,
+  series: readonly (readonly [daysAgo: number, price: bigint])[],
+): Promise<void> {
+  await tx.tornItemPriceSnapshot.createMany({
+    data: series.map(([daysAgo, price]) => {
+      const observedAt = new Date(nowMs - daysAgo * DAY_MS);
+      return {
+        itemId,
+        price,
+        observedAt,
+        observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+        source: "torn_items_market_price",
+        quality: "observed",
+      };
+    }),
+  });
+}
+
+async function seedInstantsTx(tx: Prisma.TransactionClient, itemId: number, instants: readonly Date[]): Promise<void> {
+  await tx.tornItemPriceSnapshot.createMany({
+    data: instants.map((observedAt) => ({
+      itemId,
+      price: 1000n,
+      observedAt,
+      observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+      source: "torn_items_market_price",
+      quality: "observed",
+    })),
+  });
+}
+
+/**
+ * 2.18.6: isolated coverage-bucket probe. Parallel suites seed/cleanup the
+ * shared global tables; a repeatable-read transaction plus frozen whole-second
+ * clock makes before/after deltas depend only on this transaction's seed, and
+ * rolls the fixture back automatically (no cleanup/retry races).
+ */
+const bucketDeltaTx = async (
+  seed: (tx: Prisma.TransactionClient, nowMs: number) => Promise<void>,
+  nowMs = Math.floor(Date.now() / 1_000) * 1_000,
 ) => {
-  // AUD-10: the scan cache (60s TTL) must not mask just-seeded fixtures.
-  const measureOnce = async () => {
-    clearDealFinderCaches();
-    const before = await getMarketOverview(userA);
-    await run();
-    clearDealFinderCaches();
-    const after = await getMarketOverview(userA);
-    return {
-      d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
-      d14: after.coverage.itemsWith14DistinctDays - before.coverage.itemsWith14DistinctDays,
-      after,
-    };
-  };
-  let result = await measureOnce();
-  // Parallel suites seed the shared catalog concurrently; their items
-  // crossing a coverage bucket inside our measurement window inflates the
-  // GLOBAL delta (observed repeatedly in CI coverage runs: +1..+3). Each
-  // crossing is a one-time event, so with an expected delta + cleanup we
-  // re-measure from a clean slate (max 3 attempts) before asserting.
-  let attempts = 0;
-  const matches = () =>
-    (opts?.expectD7 === undefined || result.d7 === opts.expectD7) &&
-    (opts?.expectD14 === undefined || result.d14 === opts.expectD14);
-  while (!matches() && opts?.cleanup && attempts < 2) {
-    attempts += 1;
-    await opts.cleanup();
-    result = await measureOnce();
-  }
-  return result;
+  clearDealFinderCaches();
+  return db.$transaction(
+    async (tx) => {
+      const before = await getMarketOverview(userA, { db: tx, nowMs });
+      await seed(tx, nowMs);
+      const after = await getMarketOverview(userA, { db: tx, nowMs });
+      return {
+        d7: after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays,
+        d14: after.coverage.itemsWith14DistinctDays - before.coverage.itemsWith14DistinctDays,
+        before,
+        after,
+      };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 10_000, timeout: 30_000 },
+  );
 };
 
 const cleanupItem = async (itemId: number) => {
@@ -578,121 +611,87 @@ suite("deal finder service", () => {
   });
 
   // 2.15.2 P1-1 remediation: coverage buckets count distinct UTC days within
-  // the trailing 30d window only (never all-time). Delta assertions keep each
-  // case independent of items seeded by earlier tests in this suite.
+  // the trailing 30d window only. 2.18.6 runs every bucket probe in an
+  // isolated repeatable-read transaction with a frozen clock so concurrent
+  // suites can never move the global counters during the assertion.
   it("P1-1 buckets: snapshots within the last 30d count toward >=7 and >=14", async () => {
     const RECENT7 = 989_101;
     const RECENT14 = 989_102;
-    for (const id of [RECENT7, RECENT14]) { await clearItem(id); await upsertCatalog(id, `P1 Recent ${id}`, 1000n); }
-    const r7 = await bucketDelta(
-      async () => {
-        await seedSnapshots(RECENT7, Array.from({ length: 7 }, (_, i) => [i, 1000n] as const));
-      },
-      { cleanup: () => clearItem(RECENT7), expectD7: 1, expectD14: 0 },
-    );
+    const r7 = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, RECENT7, `P1 Recent ${RECENT7}`, 1000n);
+      await seedSeriesTx(tx, RECENT7, nowMs, Array.from({ length: 7 }, (_, i) => [i, 1000n] as const));
+    });
     expect(r7.d7).toBe(1);
     expect(r7.d14).toBe(0);
-    const r14 = await bucketDelta(
-      async () => {
-        await seedSnapshots(RECENT14, Array.from({ length: 14 }, (_, i) => [i, 1000n] as const));
-      },
-      { cleanup: () => clearItem(RECENT14), expectD7: 1, expectD14: 1 },
-    );
+    const r14 = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, RECENT14, `P1 Recent ${RECENT14}`, 1000n);
+      await seedSeriesTx(tx, RECENT14, nowMs, Array.from({ length: 14 }, (_, i) => [i, 1000n] as const));
+    });
     expect(r14.d7).toBe(1);
     expect(r14.d14).toBe(1);
-    await cleanupItem(RECENT7);
-    await cleanupItem(RECENT14);
   });
 
   it("P1-1 buckets: snapshots only older than 30d never count (8 old distinct days)", async () => {
     const OLDONLY = 989_103;
-    await clearItem(OLDONLY);
-    await upsertCatalog(OLDONLY, "P1 Old Only", 1000n);
-    const r = await bucketDelta(
-      async () => {
-        await seedSnapshots(OLDONLY, Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const));
-      },
-      { cleanup: () => clearItem(OLDONLY), expectD7: 0, expectD14: 0 },
-    );
+    const r = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, OLDONLY, "P1 Old Only", 1000n);
+      await seedSeriesTx(tx, OLDONLY, nowMs, Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const));
+    });
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
-    await cleanupItem(OLDONLY);
   });
 
   it("P1-1 buckets: old + recent combination counts recent window only", async () => {
     const COMBO = 989_104;
-    await clearItem(COMBO);
-    await upsertCatalog(COMBO, "P1 Combo", 1000n);
-    const r = await bucketDelta(
-      async () => {
-        await seedSnapshots(COMBO, [
-          ...Array.from({ length: 8 }, (_, i) => [40 + i, 1000n] as const),
-          ...Array.from({ length: 7 }, (_, i) => [i, 1000n] as const),
-        ]);
-      },
-      { cleanup: () => clearItem(COMBO), expectD7: 1, expectD14: 0 },
-    );
+    const r = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, COMBO, "P1 Combo", 1000n);
+      await seedSeriesTx(tx, COMBO, nowMs, [
+        ...Array.from({ length: 8 }, (_, i) => [40 + i, 1000n] as const),
+        ...Array.from({ length: 7 }, (_, i) => [i, 1000n] as const),
+      ]);
+    });
     // 8 old + 7 recent = 7 distinct days in-window: crosses >=7, not >=14.
     expect(r.d7).toBe(1);
     expect(r.d14).toBe(0);
-    await cleanupItem(COMBO);
   });
 
   it("P1-1 buckets: 8 old distinct days + 1 recent day do not cross >=7", async () => {
     const OLDPLUS1 = 989_105;
-    await clearItem(OLDPLUS1);
-    await upsertCatalog(OLDPLUS1, "P1 Old Plus One", 1000n);
-    const r = await bucketDelta(
-      async () => {
-        await seedSnapshots(OLDPLUS1, [
-          ...Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const),
-          [0, 1000n] as const,
-        ]);
-      },
-      { cleanup: () => clearItem(OLDPLUS1), expectD7: 0, expectD14: 0 },
-    );
+    const r = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, OLDPLUS1, "P1 Old Plus One", 1000n);
+      await seedSeriesTx(tx, OLDPLUS1, nowMs, [
+        ...Array.from({ length: 8 }, (_, i) => [60 + i, 1000n] as const),
+        [0, 1000n] as const,
+      ]);
+    });
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
-    await cleanupItem(OLDPLUS1);
   });
 
   it("P1-1 buckets: exact 30d boundary — just inside counts, just outside does not", async () => {
     const INSIDE = 989_106;
     const OUTSIDE = 989_107;
-    for (const id of [INSIDE, OUTSIDE]) { await clearItem(id); await upsertCatalog(id, `P1 Boundary ${id}`, 1000n); }
     const sixRecent: readonly (readonly [number, bigint])[] = [[1, 1000n], [2, 1000n], [3, 1000n], [4, 1000n], [5, 1000n], [6, 1000n]];
-    // 2.18.6: freeze Date.now at a whole second so seeding and both reads use
-    // the same nowMs. Previously the 5s margin still flaked under load when
-    // service time moved; the ±1s boundary is now exactly deterministic.
-    const frozenNow = Math.floor(Date.now() / 1_000) * 1_000;
-    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(frozenNow);
-    try {
-      const inside = await bucketDelta(
-        async () => {
-          await seedSnapshots(INSIDE, sixRecent);
-          await seedSnapshotsAt(INSIDE, [new Date(frozenNow - 30 * DAY_MS + 1_000)]);
-        },
-        { cleanup: () => clearItem(INSIDE), expectD7: 1 },
-      );
-      expect(inside.d7).toBe(1);
-      const outside = await bucketDelta(
-        async () => {
-          await seedSnapshots(OUTSIDE, sixRecent);
-          await seedSnapshotsAt(OUTSIDE, [new Date(frozenNow - 30 * DAY_MS - 1_000)]);
-        },
-        { cleanup: () => clearItem(OUTSIDE), expectD7: 0 },
-      );
-      expect(outside.d7).toBe(0);
-    } finally {
-      nowSpy.mockRestore();
-      await cleanupItem(INSIDE);
-      await cleanupItem(OUTSIDE);
-    }
+    // 2.18.6: frozen whole-second clock inside a repeatable-read transaction.
+    // The ±1s boundary is exact, and unrelated parallel suites cannot alter
+    // the global bucket delta while the probe is running.
+    const inside = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, INSIDE, `P1 Boundary ${INSIDE}`, 1000n);
+      await seedSeriesTx(tx, INSIDE, nowMs, sixRecent);
+      await seedInstantsTx(tx, INSIDE, [new Date(nowMs - 30 * DAY_MS + 1_000)]);
+    });
+    expect(inside.d7).toBe(1);
+    const outside = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, OUTSIDE, `P1 Boundary ${OUTSIDE}`, 1000n);
+      await seedSeriesTx(tx, OUTSIDE, nowMs, sixRecent);
+      await seedInstantsTx(tx, OUTSIDE, [new Date(nowMs - 30 * DAY_MS - 1_000)]);
+    });
+    expect(outside.d7).toBe(0);
   });
 
   it("2.18.6: market overview raw window uses UTC wall time on a Europe/Amsterdam session", async () => {
-    const INSIDE_AMS = 989_110;
-    const OUTSIDE_AMS = 989_111;
+    const INSIDE_AMS = 989_112;
+    const OUTSIDE_AMS = 989_113;
     // Whole-second frozen clock so the ±1s boundary is deterministic.
     const frozenNow = Math.floor(Date.now() / 1_000) * 1_000;
     const dayMs = DAY_MS;
@@ -757,76 +756,60 @@ suite("deal finder service", () => {
 
   it("P1-1 buckets: UTC midnight straddle counts two distinct UTC days", async () => {
     const UTCPAIR = 989_108;
-    await clearItem(UTCPAIR);
-    await upsertCatalog(UTCPAIR, "P1 Utc Pair", 1000n);
-    const now = new Date();
-    const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const seedStraddle = async () => {
-      await seedSnapshots(UTCPAIR, [[7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n]]);
-      await seedSnapshotsAt(UTCPAIR, [new Date(utcMidnight - 60_000), new Date(utcMidnight + 60_000)]);
-    };
-    const r = await bucketDelta(seedStraddle, { cleanup: () => clearItem(UTCPAIR), expectD7: 1 });
+    const r = await bucketDeltaTx(async (tx, nowMs) => {
+      await upsertCatalogTx(tx, UTCPAIR, "P1 Utc Pair", 1000n);
+      const now = new Date(nowMs);
+      const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      await seedSeriesTx(tx, UTCPAIR, nowMs, [[7, 1000n], [6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n]]);
+      await seedInstantsTx(tx, UTCPAIR, [new Date(utcMidnight - 60_000), new Date(utcMidnight + 60_000)]);
+    });
     // 5 distinct days + the two UTC days straddling midnight = 7 distinct days.
     expect(r.d7).toBe(1);
-    await cleanupItem(UTCPAIR);
   });
 
   it("P1-1 buckets: multiple snapshots on the same UTC day cannot inflate distinct days", async () => {
     const SAMEDAY = 989_109;
-    await clearItem(SAMEDAY);
+    await cleanupItem(SAMEDAY);
     await upsertCatalog(SAMEDAY, "P1 Same Day", 1000n);
     // DB invariant @@unique([itemId, observedDay]) makes a second snapshot on
     // the same UTC day impossible; distinct-day counting therefore rests on
     // that invariant plus COUNT(DISTINCT observedDay) in the bucket SQL.
-    await seedSnapshots(SAMEDAY, [[6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n], [2, 1000n], [1, 1000n]]);
-    const sameDayRow = await db.tornItemPriceSnapshot.findFirst({ where: { itemId: SAMEDAY } });
-    expect(sameDayRow).not.toBeNull();
-    await expect(
-      db.tornItemPriceSnapshot.create({
-        data: {
-          itemId: SAMEDAY,
-          price: 1000n,
-          observedAt: new Date(sameDayRow!.observedAt.getTime() + 3_600_000),
-          observedDay: sameDayRow!.observedDay,
-          source: "torn_items_market_price",
-          quality: "observed",
-        },
-      })
-    ).rejects.toThrow();
-    const ov = await getMarketOverview(userA);
-    // Still exactly 6 distinct days from this item: it must not cross >=7.
-    const seedToday = async () => {
-      await seedSnapshots(SAMEDAY, [[0, 1000n]]);
-    };
-    const probe = await bucketDelta(seedToday, {
-      expectD7: 1,
-      cleanup: async () => {
-        // Remove only the probe seed (today's row), keep the 6 seeded days.
-        const nowD = new Date();
-        const todayStart = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate()));
-        await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: SAMEDAY, observedDay: { gte: todayStart } } });
-      },
-    });
-    expect(probe.d7).toBe(1); // the 7th DISTINCT day (today) crosses the bucket
-    expect(ov.coverage.itemsWith7DistinctDays).toBeGreaterThanOrEqual(0);
-    await cleanupItem(SAMEDAY);
+    try {
+      await seedSnapshots(SAMEDAY, [[6, 1000n], [5, 1000n], [4, 1000n], [3, 1000n], [2, 1000n], [1, 1000n]]);
+      const sameDayRow = await db.tornItemPriceSnapshot.findFirst({ where: { itemId: SAMEDAY } });
+      expect(sameDayRow).not.toBeNull();
+      await expect(
+        db.tornItemPriceSnapshot.create({
+          data: {
+            itemId: SAMEDAY,
+            price: 1000n,
+            observedAt: new Date(sameDayRow!.observedAt.getTime() + 3_600_000),
+            observedDay: sameDayRow!.observedDay,
+            source: "torn_items_market_price",
+            quality: "observed",
+          },
+        })
+      ).rejects.toThrow();
+      // Exactly 6 distinct days currently committed. Add today's 7th day in an
+      // isolated transaction to prove the bucket crosses only on a new day.
+      const probe = await bucketDeltaTx(async (tx, nowMs) => {
+        await seedInstantsTx(tx, SAMEDAY, [new Date(nowMs)]);
+      });
+      expect(probe.d7).toBe(1);
+    } finally {
+      await cleanupItem(SAMEDAY);
+    }
   });
 
   it("P1-1 buckets: empty snapshot history for an item counts nowhere", async () => {
     const EMPTY = 989_110;
-    await clearItem(EMPTY);
-    // bucketDelta (not two bare reads): the 60s scan cache plus parallel
-    // suites seeding the shared catalog otherwise leak into the second
-    // read and move the GLOBAL coverage counts (flake: 7→8, 8→9).
-    const seedEmpty = async () => {
-      await upsertCatalog(EMPTY, "P1 Empty", 1000n);
-    };
-    const r = await bucketDelta(seedEmpty, { cleanup: () => cleanupItem(EMPTY), expectD7: 0, expectD14: 0 });
+    const r = await bucketDeltaTx(async (tx) => {
+      await upsertCatalogTx(tx, EMPTY, "P1 Empty", 1000n);
+    });
     expect(r.d7).toBe(0);
     expect(r.d14).toBe(0);
     expect(r.after.topMovers7d.map((m) => m.itemId)).not.toContain(EMPTY);
     expect(r.after.topSignals.map((s) => s.itemId)).not.toContain(EMPTY);
-    await cleanupItem(EMPTY);
   });
 
   it("opportunities: q filter, deviation sort order, and cursor paging over two strong items", async () => {
