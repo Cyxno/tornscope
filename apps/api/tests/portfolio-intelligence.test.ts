@@ -27,14 +27,8 @@ let userB = "";
 const NOW = () => Math.floor(Date.now() / 1000);
 const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
-beforeAll(async () => {
-  if (!dbUrl) return;
-  [userA, userB] = (
-    await Promise.all([
-      db.user.create({ data: { displayName: `pi-a-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
-      db.user.create({ data: { displayName: `pi-b-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
-    ])
-  ).map((u) => u.id);
+/** (Re)seed this suite's catalog, snapshot and sale-observation fixtures. */
+async function seedCatalogFixtures(): Promise<void> {
   for (const [itemId, name, category, price, circulation] of [
     [ITEM_A, "ZPIQ-One", "Plushie", 700n, 5000n],
     [ITEM_B, "ZPIQ-Two", "Flower", 100n, 0n],
@@ -61,6 +55,17 @@ beforeAll(async () => {
       return { itemId: ITEM_A, observedDay, observedAt: sNow, salePrice: 700n, circulation: 5000n, source: "market_itemhistory_daily_average", quality: "observed", createdAt: new Date(sNow.getTime() - 48 * 3600_000) };
     }),
   });
+}
+
+beforeAll(async () => {
+  if (!dbUrl) return;
+  [userA, userB] = (
+    await Promise.all([
+      db.user.create({ data: { displayName: `pi-a-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
+      db.user.create({ data: { displayName: `pi-b-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } }),
+    ])
+  ).map((u) => u.id);
+  await seedCatalogFixtures();
 });
 
 /** Bounded cleanup: only this suite's reserved catalog block. */
@@ -173,10 +178,21 @@ suite("2.18.2 Portfolio Intelligence", () => {
       update: { name: "Outside Block Sentinel", type: "Plushie", marketPrice: 1n },
     });
     try {
+      // Seed a temp in-block row so bounded cleanup has something to delete.
+      await db.tornItemCatalog.upsert({
+        where: { itemId: BASE + 900 },
+        create: { itemId: BASE + 900, name: "In Block Temp", type: "Plushie", marketPrice: 1n },
+        update: {},
+      });
       await cleanupCatalogFixtures();
+      expect(await db.tornItemCatalog.findUnique({ where: { itemId: BASE + 900 } })).toBeNull();
       expect(await db.tornItemCatalog.findUnique({ where: { itemId: sentinelId } })).not.toBeNull();
     } finally {
       await db.tornItemCatalog.deleteMany({ where: { itemId: sentinelId } });
+      // cleanupCatalogFixtures intentionally wipes the block (including this
+      // suite's shared ITEM_A/ITEM_B rows); restore them so later tests and
+      // test order never depend on this test running last.
+      await seedCatalogFixtures();
     }
   });
 
