@@ -112,6 +112,8 @@ model User {
   tradingPriceTargets   TradingPriceTarget[]
   tradingPositions      TradingPosition[]
   tradingTransactions   TradingTransaction[]
+  tradingBacktestRuns   TradingBacktestRun[]
+  aiAnalystQueries      AiAnalystQuery[]
   savedDeals            SavedDeal[]
   activityEvents       ActivityEvent[]
   alertRules           AlertRule[]
@@ -957,11 +959,12 @@ model TornItemSaleObservation {
 
 /// 2.18.3: reproducible, read-only backtest run history. Stores hashed
 /// inputs, the deterministic result hash and summary metrics — NEVER
-/// personal trades, orders, executions or credentials. `userId` is a loose
-/// String (house precedent for Trading* models) and every query filters by it.
+/// personal trades, orders, executions or credentials. 2.18.5: `userId` is
+/// a real FK with ON DELETE CASCADE (user deletion must not orphan runs).
 model TradingBacktestRun {
   id         String   @id @default(cuid())
   userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   strategy   String
   window     String
   asOfSec    BigInt
@@ -984,6 +987,7 @@ model TradingBacktestRun {
 model AiAnalystQuery {
   id              String   @id @default(cuid())
   userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// `deterministic` (default) or `provider` (optional external model).
   mode            String
   /// SHA-256 of the normalized question (no raw prompt retained).

@@ -480,6 +480,29 @@ SHARE ROW EXCLUSIVE for the validating scan.
 
 One additive migration: `20261224120000_trading_intelligence_circulation` (43rd). Adds nullable `circulation BIGINT` to `TornItemCatalog` and `TornItemPriceSnapshot`, capturing Torn's real `/torn/items?cat=All` circulation from the existing daily catalog sync (zero marginal Torn API calls). No row is rewritten, no index or constraint is changed; pre-2.18.0 rows read as unknown (`null`), never `0`. Both columns are metadata-only `ADD COLUMN` (brief ACCESS EXCLUSIVE metadata lock, no table rewrite). Rollback is application-only (ADR-0001): older code ignores the new columns; do not drop them during rollback.
 
+## 2.18.5 Critical Correctness & Security Remediation migration delta
+
+One additive migration: `20261229120000_trading_intelligence_user_cascades`
+(47th). Adds two real `userId -> User.id` foreign keys with
+`ON DELETE CASCADE ON UPDATE CASCADE` to `TradingBacktestRun` (45th) and
+`AiAnalystQuery` (46th), closing the orphaned-audit-row gap found in the
+2.18.x release audit (previously loose `String` user IDs). No table, column,
+index, constraint removal or row rewrite. **Pre-deploy rehearsal on a
+production copy must verify zero orphan rows** in either table (`SELECT count(*)
+FROM "TradingBacktestRun" t LEFT JOIN "User" u ON u.id = t."userId" WHERE
+u.id IS NULL;` and likewise for `AiAnalystQuery`); the FK addition fails fast
+if orphans exist rather than deleting history. Rollback is application-only
+(ADR-0001): older code tolerates the constraints; do not drop the FKs in a
+rollback step. Pinned by `migration-safety.test.ts` (static SQL/schema pin +
+live cascade-delete proof).
+
+Migration timestamp note: the `20261229...` prefix is a **release-sequence
+ordering marker**, not a scheduled deployment date (the 2.18.x series uses
+`20261224`, `20261225`, `20261227`, `20261228` for 2.18.0/2.18.1/2.18.3/2.18.4).
+It must sort after `20261228120000_ai_analyst_audit` because the two foreign
+keys reference tables created by those earlier migrations; changing it to a
+12/24 timestamp would invert migration order and fail on a clean install.
+
 ## 2.18.4 AI Trading Analyst migration delta
 
 One additive migration: `20261228120000_ai_analyst_audit` (46th). Creates
