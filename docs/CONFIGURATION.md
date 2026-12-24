@@ -56,6 +56,36 @@ Web Push and per-IP rate limiting — see [REVERSE-PROXY.md](REVERSE-PROXY.md).
 | `SYNC_INTERVAL_*` | per resource | Schedule overrides in seconds (profile, events, drugs, travel, money logs, networth, personal stats, faction basic, torn catalog) |
 | `TODAY_CACHE_TTL_MS` | `30000` | /api/today response cache (countdowns render client-side) |
 
+## AI Trading Analyst (optional, 2.18.4 / 2.18.5)
+
+Provider mode is **disabled by default**; deterministic grounded synthesis
+works with no provider configured. All four variables are required together
+(`AI_ANALYST_ENABLED` must be exactly `true`, case-sensitive); if any is
+missing when enabled, `GET /api/ai-analyst/status` reports
+`enabled: true, configured: false` with an error string and `POST
+/api/ai-analyst/ask` falls back to deterministic synthesis. A provider
+configuration or HTTP failure never affects Personal Torn Analytics or the
+rest of the app, and never exposes the API key in logs, API responses or
+`AiAnalystQuery` audit rows (hashed question only).
+
+| Variable | Default | Validation and behavior |
+| --- | --- | --- |
+| `AI_ANALYST_ENABLED` | unset (`false`) | Only the literal string `true` enables provider mode. |
+| `AI_ANALYST_BASE_URL` | none (required when enabled) | OpenAI-compatible base URL; `/chat/completions` is appended. Must be `https:`; plain `http:` is allowed only for `127.0.0.1`/`localhost`/`::1` when `NODE_ENV !== "production"`. Credentials, query strings, fragments and `.local`/`.internal`/`.localhost` hosts are refused. All DNS answers must be public unicast; private, loopback, link-local, multicast, IPv4-mapped IPv6 private and 6to4/Teredo addresses are blocked. |
+| `AI_ANALYST_API_KEY` | none (required when enabled) | Sent as `Authorization: Bearer <key>` server-side only; never logged, returned to the client or audited. Use a placeholder in `.env.example`, never a real credential. |
+| `AI_ANALYST_MODEL` | none (required when enabled) | Model identifier in the request body. |
+
+Transport guarantees (`apps/api/src/services/aiProvider.ts`, 2.18.5): the
+validated DNS answer is **pinned** via the HTTP transport's `lookup` hook while
+hostname/TLS SNI/certificate validation and the HTTP `Host` header stay intact
+(this closes the DNS-rebinding TOCTOU gap); redirects are refused (never
+followed to a second destination); 8s timeout; 64 KiB response byte cap;
+`temperature: 0`, `max_tokens: 900`, `response_format: { type: "json_object" }`.
+Provider-authored prose and evidence labels are untrusted: claim text and
+`evidenceClass` are deterministically synthesized from the cited read-only tool
+fact, and unsupported currency/percent statements or evidence-class promotion
+are rejected (replaced with explicit `missing_information` gaps).
+
 ## Operational
 
 | Variable | Default | Purpose |

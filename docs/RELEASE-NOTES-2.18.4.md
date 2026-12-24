@@ -23,13 +23,16 @@ deterministic path is used:
 | `AI_ANALYST_API_KEY` | Bearer token, server-side only; never logged, returned or audited |
 | `AI_ANALYST_MODEL` | Model identifier passed to the provider |
 
-The adapter uses global `fetch` (zero new runtime dependencies), an 8s
+> **Superseded by 2.18.5:** the `fetch`-based adapter had a DNS-rebinding
+> TOCTOU gap, followed redirects, and trusted provider-authored claim prose
+> and evidence labels while checking only numeric values/citation existence.
+> See `docs/RELEASE-NOTES-2.18.5.md` for the corrected DNS-pinned, no-redirect,
+> full-grounding adapter. The configuration table above remains accurate.
+
+The original adapter used global `fetch` (zero new runtime dependencies), an 8s
 timeout, a 64 KiB response byte cap, `temperature: 0` and a strict Zod
 claim schema. URLs with credentials/queries, non-public DNS resolutions or
-non-HTTPS schemes are refused. Provider output is never trusted: numeric
-claims are validated against the exact values of cited read-only tool facts;
-ungrounded claims are dropped and replaced with an explicit
-`missing_information` gap. Provider errors fall back to deterministic
+non-HTTPS schemes were refused. Provider errors fall back to deterministic
 grounded synthesis.
 
 ## Architecture & grounding
