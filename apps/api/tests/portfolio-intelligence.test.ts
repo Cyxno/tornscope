@@ -251,6 +251,42 @@ suite("2.18.2 Portfolio Intelligence", () => {
     }
   });
 
+  it("2.18.11: saleDays30d excludes future-dated sale observation rows", async () => {
+    const futureUser = await db.user.create({ data: { displayName: `pi-future-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const now = NOW();
+    const todayStart = Math.floor(now / DAY) * DAY;
+    const futureDay = new Date((todayStart + 3 * DAY) * 1000);
+    try {
+      await createTransaction(futureUser.id, { type: "deposit", amount: 5000, occurredAt: now - 40 * DAY });
+      await createTransaction(futureUser.id, { type: "buy", itemId: ITEM_A, quantity: 1, unitPrice: 700, occurredAt: now - 35 * DAY });
+      await db.tornItemSaleObservation.create({
+        data: {
+          itemId: ITEM_A,
+          observedDay: futureDay,
+          observedAt: new Date((todayStart + 3 * DAY + 60) * 1000),
+          salePrice: 700n,
+          circulation: 5000n,
+          source: "market_itemhistory_daily_average",
+          quality: "observed",
+        },
+      });
+      const res = await getPortfolioIntelligence(futureUser.id, "30d");
+      const analyzed = [
+        ...res.investmentAnalysis.bestPerformers,
+        ...res.investmentAnalysis.worstPerformers,
+        ...res.investmentAnalysis.underperformers,
+        ...res.investmentAnalysis.longHeld,
+      ];
+      const item = analyzed.find((p) => p.itemId === ITEM_A);
+      expect(item?.saleDays30d).toBe(12);
+    } finally {
+      await db.tornItemSaleObservation.deleteMany({ where: { itemId: ITEM_A, observedDay: futureDay } });
+      await db.tradingTransaction.deleteMany({ where: { userId: futureUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: futureUser.id } });
+      await db.user.delete({ where: { id: futureUser.id } }).catch(() => undefined);
+    }
+  });
+
   it("treats a cash transaction with null totalValue as incomplete, never $0", async () => {
     const nullUser = await db.user.create({ data: { displayName: `pi-null-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
     try {

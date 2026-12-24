@@ -226,7 +226,12 @@ export function runBacktest(input: BacktestInput): BacktestMetrics {
   }
   const times = [...decisionTimes].sort((a, b) => a - b);
   const windowDays = Math.max(1, WINDOW_DAYS[input.window]);
-  const completenessPct = round1((observedDays.size / windowDays) * 100);
+  // Inclusive [fromSec, toSec] over a 30d window can span 31 UTC calendar
+  // dates (mid-day endpoints). Count the full inclusive day span as the
+  // denominator so completenessPct can never exceed 100%.
+  const inclusiveDays = Math.floor(input.toSec / DAY) - Math.floor(input.fromSec / DAY) + 1;
+  const expectedDays = Math.max(windowDays, inclusiveDays);
+  const completenessPct = round1((observedDays.size / expectedDays) * 100);
 
   let cash = input.capital;
   const positions = new Map<number, OpenPosition>();

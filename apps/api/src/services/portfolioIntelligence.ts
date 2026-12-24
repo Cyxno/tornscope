@@ -235,7 +235,10 @@ export async function getPortfolioIntelligence(
           where: {
             itemId: { in: relevantItemIds },
             salePrice: { not: null },
-            observedDay: { gte: new Date((nowSec - 30 * 86_400) * 1000) },
+            observedDay: {
+              gte: new Date((nowSec - 30 * 86_400) * 1000),
+              lte: new Date(nowSec * 1000),
+            },
           },
           _count: { _all: true },
         })

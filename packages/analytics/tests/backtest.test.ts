@@ -99,6 +99,30 @@ describe("runBacktest (2.18.3)", () => {
     expect(withSales.limitations.join(" ")).toContain("point-in-time per decision day");
   });
 
+  it("2.18.11: completenessPct stays within 100% for inclusive mid-day windows", () => {
+    // NOW is 12:00 UTC: [NOW - 30d, NOW] spans 31 UTC calendar dates.
+    const midDayNow = Math.floor(Date.parse("2026-06-30T12:00:00.000Z") / 1000);
+    const points: BacktestObservationPoint[] = Array.from({ length: 31 }, (_, i) => ({
+      t: midDayNow - (30 - i) * DAY,
+      price: 1000,
+    }));
+    const full = runBacktest(baseInput({
+      fromSec: midDayNow - 30 * DAY,
+      toSec: midDayNow,
+      asOfSec: midDayNow,
+      pointsByItem: new Map([[ITEM, points]]),
+    }));
+    expect(full.completenessPct).toBe(100);
+    const oneMissing = runBacktest(baseInput({
+      fromSec: midDayNow - 30 * DAY,
+      toSec: midDayNow,
+      asOfSec: midDayNow,
+      pointsByItem: new Map([[ITEM, points.filter((p) => p.t !== midDayNow - 15 * DAY)]]),
+    }));
+    expect(oneMissing.completenessPct).toBe(96.8);
+    expect(oneMissing.completenessPct).toBeLessThanOrEqual(100);
+  });
+
   it("respects maxHoldingDays and produces zero trades on insufficient history", () => {
     const short = baseInput({
       fromSec: ago(4),
