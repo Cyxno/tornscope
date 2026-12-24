@@ -1267,7 +1267,12 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "quadrillion", "quintillion", "sextillion", "septillion", "octillion",
       "nonillion", "decillion", "milliard", "billiard", "lakh", "lakhs",
       "crore", "crores", "dozen", "score", "millionth", "ppt", "ppm", "ppb",
-      "per mille", "permille",
+      "per mille", "permille", "mln", "bln", "trn", "trln",
+      "CAD", "AUD", "CHF", "JPY", "CNY", "INR", "BTC", "ETH", "sats",
+      "basis pts", "basis pt", "basis-points", "basis-point", "basis.points",
+      "basis,points", "basis/points", "per-mil", "permil", "per.mille",
+      "percentile", "percentiles", "undecillion", "duodecillion", "googol",
+      "myriad", "gross", "kilo", "mega", "milliardfold", "lakhfold",
     ];
     for (const unit of units) {
       expectRejectedEverywhere(
@@ -1305,6 +1310,19 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     expectAcceptedEverywhere("Realized P&L: $420 — x-ray notes", "x-ray in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — large-cap stock", "large-cap in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — grand-opening note", "grand-opening in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — improved risk score this week", "risk score in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — credit score remains strong", "credit score in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — top scores improved", "scores in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozens of trades this week", "dozens in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — billiards table purchase", "billiards in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — x_ray notes", "snake_case x_ray");
+    expectAcceptedEverywhere("Realized P&L: $420 — large_cap stock", "snake_case large_cap");
+    expectAcceptedEverywhere("Realized P&L: $420 — t_shirt sales", "snake_case t_shirt");
+    expectAcceptedEverywhere("Realized P&L: $420 — grand_opening note", "snake_case grand_opening");
+    expectAcceptedEverywhere("Realized P&L: $420 — k_means clustering", "snake_case k_means");
+    expectAcceptedEverywhere("Realized P&L: $420 — m_ark identifier", "snake_case m_ark");
+    expectAcceptedEverywhere("Realized P&L: $420 — b_test result", "snake_case b_test");
+    expectAcceptedEverywhere("Realized P&L: $420 — non_cash adjustment", "snake_case non_cash");
     expectAcceptedEverywhere("Realized P&L: $420 — café-style", "accented Latin prose");
     expectAcceptedEverywhere("Realized P&L: $420 — cafe\u0301-style", "decomposed accent prose");
   });
