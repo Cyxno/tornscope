@@ -183,14 +183,37 @@ suite("2.18.1 bounded collection service", () => {
 
 suite("2.18.1 market endpoints and Deal Finder integration", () => {
   it("reports exact window bounds, supported coverage, no-sale days and provenance", async () => {
-    const h = await getMarketHeatmap("30d");
-    expect(h.coverage.supported).toBe(true);
-    expect(h.coverage.fromDay).toBe(dayKey(new Date(Date.now() - 29 * DAY_MS)));
-    expect(h.coverage.toDay).toBe(dayKey(new Date()));
-    expect(h.coverage.noSaleDays).toBeGreaterThanOrEqual(12);
-    expect(h.coverage.provenance).toBe("observed");
-    expect((await getMarketHeatmap("180d")).coverage.supported).toBe(false);
-    expect((await getMarketHeatmap("180d")).coverage.unsupportedReason).toContain("history_does_not_reach_window_start");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const ROLLBACK = new Error("market coverage isolation probe");
+    try {
+      // Sale observations are global and other parallel suites may insert
+      // 180-day histories. Inside ONE repeatable-read transaction, exclude
+      // observations outside this suite's reserved block, assert, then roll
+      // back: no committed row is added, changed or removed.
+      await db.$transaction(async (tx) => {
+        const outsideBlock = {
+          OR: [{ itemId: { lt: BASE } }, { itemId: { gte: BASE + 1000 } }],
+        };
+        await tx.tornItemSaleObservation.deleteMany({ where: outsideBlock });
+        const deps = { db: tx, nowSec };
+        const h = await getMarketHeatmap("30d", deps);
+        expect(h.coverage.supported).toBe(true);
+        expect(h.coverage.fromDay).toBe(dayKey(new Date(nowSec * 1000 - 29 * DAY_MS)));
+        expect(h.coverage.toDay).toBe(dayKey(new Date(nowSec * 1000)));
+        expect(h.coverage.noSaleDays).toBeGreaterThanOrEqual(12);
+        expect(h.coverage.provenance).toBe("observed");
+        const h180 = await getMarketHeatmap("180d", deps);
+        expect(h180.coverage.supported).toBe(false);
+        expect(h180.coverage.unsupportedReason).toContain("history_does_not_reach_window_start");
+        throw ROLLBACK;
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: 30_000,
+        maxWait: 15_000,
+      });
+    } catch (err) {
+      if (err !== ROLLBACK) throw err;
+    }
   });
 
   it("keeps sale and catalog trend series separate and flags misleading catalog price", async () => {
