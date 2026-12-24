@@ -1,0 +1,30 @@
+== api pid=1559408 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+proc err [Errno 13] Permission denied: '/proc/1559408/environ'
+== worker pid=1559409 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+proc err [Errno 13] Permission denied: '/proc/1559409/environ'
+== web pid=1559410 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+proc err [Errno 13] Permission denied: '/proc/1559410/environ'
+listeners 38911: 0100007F:97FF
+listeners 38912: 0100007F:9800
+stopped worker rc=0
+stopped web rc=0
+after-stop listeners 38911: 
+after-stop listeners 38912: 

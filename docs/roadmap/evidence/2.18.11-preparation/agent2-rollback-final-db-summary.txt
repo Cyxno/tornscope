@@ -1,0 +1,8 @@
+agent2_rollback47: tables=59 total_rows=586080
+agent2_restore_validation: tables=56 total_rows=586712
+agent2_app: tables=59 total_rows=586074
+agent2_rollback47: migrations=47/47
+agent2_rollback47: User=648 SyncRun=222692 TradingBacktestRun=3
+agent2_restore_validation: migrations=42/42
+agent2_restore_validation: User=642 SyncRun=222699 migrations=42
+canonical: checked_at_utc=2026-12-24T23:23:49.757107+00:00 | baseline=agent3/results/main/snapshot-main-post.json captured_at=2026-12-24T22:38:23.910124Z | rowcount_total baseline=595149 current=595149 match=True | tables_compared=59 current_tables=59 missing=0 mismatches=0 | migrations_total|finished|rolledback|unfinished=47|47|0|0 | migrations_nonnull_checksums=47|47 | db_size_bytes=398769175 | User=640 SyncRun=232837 TradingBacktestRun=0 AiAnalystQuery=0 | extra_tables_not_in_baseline=0 | 

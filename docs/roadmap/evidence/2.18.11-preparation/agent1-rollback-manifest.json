@@ -1,0 +1,414 @@
+{
+  "kind": "local TornScope 2.17.0 rollback runtime (rehearsal only; NOT an official release artifact)",
+  "status": "ROLLBACK_BUILT",
+  "generated_at_utc": "2026-12-24T22:51:14Z",
+  "production_constraints": {
+    "production_access": "none",
+    "push_or_publication": "none",
+    "ghcr_or_registry_actions": "none",
+    "tags_or_github_release": "none",
+    "deployment_or_backup": "none"
+  },
+  "source": {
+    "repo_workspace": "/workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah",
+    "detached_worktree": "/tmp/opencode/prep-2.18.11/rollback/src",
+    "commit": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+    "commit_date": "2026-12-15T18:58:56+01:00",
+    "commit_subject": "Merge pull request #35 from Cyxno/release/2.17.0",
+    "tags_pointing_at_commit": [
+      "v2.17.0",
+      "companion-v2.17.0"
+    ],
+    "detached_head": true,
+    "worktree_clean": true,
+    "prep_branch_untouched": "prep/2.18.11-rehearsal at adc52236f596374ae50153952698f9340bfcc898; main workspace unchanged",
+    "versions": {
+      "root": "2.17.0",
+      "apps/api": "2.17.0",
+      "apps/web": "2.17.0",
+      "apps/worker": "2.17.0",
+      "apps/companion": "2.17.0",
+      "packages/shared": "2.17.0",
+      "packages/analytics": "2.17.0",
+      "packages/database": "2.17.0",
+      "packages/torn-api": "2.17.0",
+      "packageManager": "pnpm@10.34.5"
+    },
+    "source_export_dir": "/tmp/opencode/prep-2.18.11/rollback/ctx-f03b238",
+    "source_archive_sha256": "ae2b04d729b695a7f4d68b6bee1206bec566cba42163c68f3dc44063249dc933",
+    "migrations": {
+      "count": 42,
+      "head": "20261215130000_syncrun_partial_status",
+      "vs_prep_commit_adc52236": {
+        "comparison": "all blobs of migration dirs 1-42 compared git blob SHA between f03b238 and adc52236: 42 dirs, 0 file diffs",
+        "common_dirs": 42,
+        "byte_diffs": 0,
+        "prep_only_dirs": [
+          "20261224120000_trading_intelligence_circulation",
+          "20261225120000_market_sale_observations",
+          "20261227120000_trading_backtest_runs",
+          "20261228120000_ai_analyst_audit",
+          "20261229120000_trading_intelligence_user_cascades"
+        ],
+        "note": "Migrations 43-47 exist only on prep/adc52236 (newer 2.18.11 line); rollback 2.17.0 runtime correctly contains only its 42 migrations."
+      }
+    },
+    "diff_vs_prep_adc52236_for_build_inputs": {
+      "docker/api.Dockerfile,docker/web.Dockerfile,docker/worker.Dockerfile": "byte-identical (no diff)",
+      "docker-compose.yml": "only migrate entrypoint differs: f03b238 uses [\"npx\",\"prisma\",\"migrate\",\"deploy\"]; prep pins [\"npx\",\"--yes\",\"prisma@6.19.3\",\"migrate\",\"deploy\"] (Prisma 8 breakage fix); no source impact",
+      ".github/workflows/publish-companion-release.yml": "differs in prep (not used for this local build)"
+    }
+  },
+  "build": {
+    "started_at_utc": "2026-12-24T22:42:30Z",
+    "base_stage_done_utc": "2026-12-24T22:42:48Z",
+    "stages_done_utc": "2026-12-24T22:45:27Z",
+    "packed_config_done_utc": "2026-12-24T22:46:47Z",
+    "archives_written_utc": {
+      "first": "2026-12-24T22:46:52Z",
+      "last": "2026-12-24T22:47:02Z"
+    },
+    "build_timestamp_label": "2026-12-24T22:42:30Z",
+    "docker_daemon": false,
+    "buildah_attempt": "not retried; earlier same-environment failure Error during unshare(CLONE_NEWUSER): Operation not permitted (../logs/buildah-test.log)",
+    "method": "skopeo seed pinned node:22-alpine base -> umoci unpack -> chroot RUN of Dockerfile deps/build/pruned (api/worker/web) and unpruned build as migrator -> umoci repack + config (labels author version revision) -> skopeo export oci-archive -> umoci unpack final archives for runnable rootfs",
+    "base_image": {
+      "dockerfile_ref": "node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498",
+      "resolved_linux_amd64_manifest_digest": "sha256:ffa7e4953a77541cb9a9fc153ef4a55087b4d2c6af82fe8395b95beff5465f91",
+      "base_stage_manifest_digest": "sha256:358dfeaa0643ac19c8bac6415f06677f2b978a6a5a56dd7ec4504f8e9c1cb0bf",
+      "node_version": "22.24.0",
+      "pnpm_version": "10.34.5",
+      "yarn_version": "1.22.22"
+    },
+    "platforms_built": [
+      "linux/amd64"
+    ],
+    "platforms_not_built": [
+      "linux/arm64"
+    ],
+    "build_scripts": [
+      "build-api-stages.sh",
+      "build-base-stage.sh",
+      "build-web-stages.sh",
+      "build-worker-stages.sh",
+      "lib.sh",
+      "pack-rollback.sh",
+      "smoke-rollback.sh"
+    ],
+    "oci_layout": "/tmp/opencode/prep-2.18.11/agent1/rollback/oci/rollback",
+    "oci_layout_index_sha256": "a0522e2be7df6f106bbb906e2720dfad886bfa44b7bde9e459bdb4d840995530",
+    "artifacts_replaced_candidate": false,
+    "removed_intermediate_work_dir": "/tmp/opencode/prep-2.18.11/agent1/rollback/work (10.9G stages/intermediate bundles removed after packing/unpacking)"
+  },
+  "images": {
+    "api": {
+      "name": "api",
+      "tag_full": "2.17.0-f03b23811a9d968cd04b9dc333943b26b8e88646-local-amd64-api",
+      "tag_short": "2.17.0-f03b238-local-amd64-api",
+      "manifest_digest": "sha256:52956b69f90767c4355cca5ca8e62e54f6ac411c79cd7c70c26b8ae3e3cde341",
+      "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "config_digest": "sha256:bf0a92fea50b8ba0d2a0402f15852cae9799798d2825c3b1e5e8b246f3c12abd",
+      "created": "2026-12-24T22:42:30Z",
+      "author": "TornScope 2.17.0 rollback runtime (local rehearsal, f03b238)",
+      "os": "linux",
+      "architecture": "amd64",
+      "layer_count": 6,
+      "compressed_size_bytes": 144502252,
+      "layer_digests": [
+        "sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b",
+        "sha256:0de6aaa42d028fc0f1a3d9804fa4cd5dc822f6a3865c16d47e2553619d1f0a90",
+        "sha256:7f77bbae202f8018b8c9ecdc8024c27f1723b1f58be51a116fbff2de6939a364",
+        "sha256:46f952fc30ff6bc3f1db843ac6a6cea82038a07c772e22a5681deda2d8813e16",
+        "sha256:a9743277ce441c3459423a17173d023546958a83050dc406e398c1674fcea420",
+        "sha256:ab33ba389020366c36c9cb07dc401d8c160d89f5302cdc8258e729cf952c3b2a"
+      ],
+      "archive_path": "/tmp/opencode/prep-2.18.11/agent1/rollback/oci/tarballs/tornscope-api-2.17.0-f03b238-local-amd64.oci.tar",
+      "archive_size_bytes": 144521728,
+      "archive_sha256": "c282be47b5d4d73d4692b24625e4948d5d9cf2a046e683816f053bfe44920bf4",
+      "unpacked_rootfs": "/tmp/opencode/prep-2.18.11/agent1/rollback/unpacked/api/rootfs",
+      "config": {
+        "User": "tornscope",
+        "WorkingDir": "/app/apps/api",
+        "Cmd": [
+          "node",
+          "dist/index.js"
+        ],
+        "Entrypoint": [
+          "docker-entrypoint.sh"
+        ],
+        "Env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "NODE_VERSION=22.24.0",
+          "YARN_VERSION=1.22.22",
+          "GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "NODE_ENV=production"
+        ],
+        "ExposedPorts": [
+          "3000/tcp"
+        ],
+        "Labels": {
+          "org.opencontainers.image.created": "2026-12-24T22:42:30Z",
+          "org.opencontainers.image.description": "Fastify API and database migration runtime for TornScope.",
+          "org.opencontainers.image.licenses": "AGPL-3.0-only",
+          "org.opencontainers.image.revision": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "org.opencontainers.image.source": "https://github.com/Cyxno/tornscope",
+          "org.opencontainers.image.title": "tornscope-api",
+          "org.opencontainers.image.version": "2.17.0"
+        }
+      }
+    },
+    "worker": {
+      "name": "worker",
+      "tag_full": "2.17.0-f03b23811a9d968cd04b9dc333943b26b8e88646-local-amd64-worker",
+      "tag_short": "2.17.0-f03b238-local-amd64-worker",
+      "manifest_digest": "sha256:5300d221cbfa9664e76fe5ac9f995af0437c48b7a8fa78000a2254867d4398be",
+      "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "config_digest": "sha256:8e064edc7e0e57f854c0c0609dee59b25d14e37880ec9fd70b7f977d4b5830ef",
+      "created": "2026-12-24T22:42:30Z",
+      "author": "TornScope 2.17.0 rollback runtime (local rehearsal, f03b238)",
+      "os": "linux",
+      "architecture": "amd64",
+      "layer_count": 6,
+      "compressed_size_bytes": 147903745,
+      "layer_digests": [
+        "sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b",
+        "sha256:0de6aaa42d028fc0f1a3d9804fa4cd5dc822f6a3865c16d47e2553619d1f0a90",
+        "sha256:7f77bbae202f8018b8c9ecdc8024c27f1723b1f58be51a116fbff2de6939a364",
+        "sha256:46f952fc30ff6bc3f1db843ac6a6cea82038a07c772e22a5681deda2d8813e16",
+        "sha256:a9743277ce441c3459423a17173d023546958a83050dc406e398c1674fcea420",
+        "sha256:0df7288def84da93639700d0f66cfd26f8de1f517d526f77ded5eac914b40daa"
+      ],
+      "archive_path": "/tmp/opencode/prep-2.18.11/agent1/rollback/oci/tarballs/tornscope-worker-2.17.0-f03b238-local-amd64.oci.tar",
+      "archive_size_bytes": 147922944,
+      "archive_sha256": "0530dcaa6a8ef38428c3f4723fdae60dd7fc3ee83d7756f02d9de20f3a913231",
+      "unpacked_rootfs": "/tmp/opencode/prep-2.18.11/agent1/rollback/unpacked/worker/rootfs",
+      "config": {
+        "User": "tornscope",
+        "WorkingDir": "/app/apps/worker",
+        "Cmd": [
+          "node",
+          "dist/index.js"
+        ],
+        "Entrypoint": [
+          "docker-entrypoint.sh"
+        ],
+        "Env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "NODE_VERSION=22.24.0",
+          "YARN_VERSION=1.22.22",
+          "GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "NODE_ENV=production"
+        ],
+        "ExposedPorts": [],
+        "Labels": {
+          "org.opencontainers.image.created": "2026-12-24T22:42:30Z",
+          "org.opencontainers.image.description": "BullMQ synchronization and notification worker for TornScope.",
+          "org.opencontainers.image.licenses": "AGPL-3.0-only",
+          "org.opencontainers.image.revision": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "org.opencontainers.image.source": "https://github.com/Cyxno/tornscope",
+          "org.opencontainers.image.title": "tornscope-worker",
+          "org.opencontainers.image.version": "2.17.0"
+        }
+      }
+    },
+    "web": {
+      "name": "web",
+      "tag_full": "2.17.0-f03b23811a9d968cd04b9dc333943b26b8e88646-local-amd64-web",
+      "tag_short": "2.17.0-f03b238-local-amd64-web",
+      "manifest_digest": "sha256:f86a8db0cbb6d448e5ccae6352fba92226e9f82e8a0d146b663ddca04fcebb1e",
+      "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "config_digest": "sha256:806443c34c0006b43b227769e30ae8621d9d9202ccbb75dce77b37e38675f90f",
+      "created": "2026-12-24T22:42:30Z",
+      "author": "TornScope 2.17.0 rollback runtime (local rehearsal, f03b238)",
+      "os": "linux",
+      "architecture": "amd64",
+      "layer_count": 6,
+      "compressed_size_bytes": 90207636,
+      "layer_digests": [
+        "sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b",
+        "sha256:0de6aaa42d028fc0f1a3d9804fa4cd5dc822f6a3865c16d47e2553619d1f0a90",
+        "sha256:7f77bbae202f8018b8c9ecdc8024c27f1723b1f58be51a116fbff2de6939a364",
+        "sha256:46f952fc30ff6bc3f1db843ac6a6cea82038a07c772e22a5681deda2d8813e16",
+        "sha256:a9743277ce441c3459423a17173d023546958a83050dc406e398c1674fcea420",
+        "sha256:d63cd4c9eab53a861e2ba4a5e19da82fd7df4da3b29c20ac56eee9f484ec7e3f"
+      ],
+      "archive_path": "/tmp/opencode/prep-2.18.11/agent1/rollback/oci/tarballs/tornscope-web-2.17.0-f03b238-local-amd64.oci.tar",
+      "archive_size_bytes": 90226688,
+      "archive_sha256": "234a2a62cd39f6f7c720ebbbd2c7a4baaaa3cb72def399a51be149a74d421c8b",
+      "unpacked_rootfs": "/tmp/opencode/prep-2.18.11/agent1/rollback/unpacked/web/rootfs",
+      "config": {
+        "User": "tornscope",
+        "WorkingDir": "/app/apps/web",
+        "Cmd": [
+          "node",
+          "build/index.js"
+        ],
+        "Entrypoint": [
+          "docker-entrypoint.sh"
+        ],
+        "Env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "NODE_VERSION=22.24.0",
+          "YARN_VERSION=1.22.22",
+          "GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "NODE_ENV=production",
+          "PORT=5173"
+        ],
+        "ExposedPorts": [
+          "5173/tcp"
+        ],
+        "Labels": {
+          "org.opencontainers.image.created": "2026-12-24T22:42:30Z",
+          "org.opencontainers.image.description": "SvelteKit frontend for TornScope.",
+          "org.opencontainers.image.licenses": "AGPL-3.0-only",
+          "org.opencontainers.image.revision": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "org.opencontainers.image.source": "https://github.com/Cyxno/tornscope",
+          "org.opencontainers.image.title": "tornscope-web",
+          "org.opencontainers.image.version": "2.17.0"
+        }
+      }
+    },
+    "migrator": {
+      "name": "migrator",
+      "tag_full": "2.17.0-f03b23811a9d968cd04b9dc333943b26b8e88646-local-amd64-migrator",
+      "tag_short": "2.17.0-f03b238-local-amd64-migrator",
+      "manifest_digest": "sha256:5ca2938b509c6f110f76dc76cc37b6924510cc938bfdfff8f87651edd6d01606",
+      "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "config_digest": "sha256:25bdbda051f2f03542b9344b25c5f3487801bf40553a2c538fc4d769fb6bb0db",
+      "created": "2026-12-24T22:42:30Z",
+      "author": "TornScope 2.17.0 rollback runtime (local rehearsal, f03b238)",
+      "os": "linux",
+      "architecture": "amd64",
+      "layer_count": 6,
+      "compressed_size_bytes": 284737133,
+      "layer_digests": [
+        "sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b",
+        "sha256:0de6aaa42d028fc0f1a3d9804fa4cd5dc822f6a3865c16d47e2553619d1f0a90",
+        "sha256:7f77bbae202f8018b8c9ecdc8024c27f1723b1f58be51a116fbff2de6939a364",
+        "sha256:46f952fc30ff6bc3f1db843ac6a6cea82038a07c772e22a5681deda2d8813e16",
+        "sha256:a9743277ce441c3459423a17173d023546958a83050dc406e398c1674fcea420",
+        "sha256:d35f0ee6edfba5851cc2ba0e06068298dff51cc17513c0cbe443fb79f64a1cfb"
+      ],
+      "archive_path": "/tmp/opencode/prep-2.18.11/agent1/rollback/oci/tarballs/tornscope-migrator-2.17.0-f03b238-local-amd64.oci.tar",
+      "archive_size_bytes": 284756480,
+      "archive_sha256": "88231fa9fb671510c4f6dfb446bd37f90ead341dadb4068da29ddb9e25e2650b",
+      "unpacked_rootfs": "/tmp/opencode/prep-2.18.11/agent1/rollback/unpacked/migrator/rootfs",
+      "config": {
+        "User": "tornscope",
+        "WorkingDir": "/app/packages/database",
+        "Cmd": [
+          "npx",
+          "prisma",
+          "migrate",
+          "deploy"
+        ],
+        "Entrypoint": [
+          "docker-entrypoint.sh"
+        ],
+        "Env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "NODE_VERSION=22.24.0",
+          "YARN_VERSION=1.22.22",
+          "NODE_ENV=production",
+          "HOME=/tmp",
+          "XDG_CACHE_HOME=/tmp/.cache"
+        ],
+        "ExposedPorts": [],
+        "Labels": {
+          "org.opencontainers.image.created": "2026-12-24T22:42:30Z",
+          "org.opencontainers.image.description": "One-shot Prisma migration stage of tornscope-api (local rollback helper only; not a GHCR package).",
+          "org.opencontainers.image.licenses": "AGPL-3.0-only",
+          "org.opencontainers.image.revision": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+          "org.opencontainers.image.source": "https://github.com/Cyxno/tornscope",
+          "org.opencontainers.image.title": "tornscope-api-migrator",
+          "org.opencontainers.image.version": "2.17.0"
+        }
+      }
+    }
+  },
+  "launch": {
+    "run_as": "root on host; chroot + busybox su to image user tornscope (uid 100, gid 101)",
+    "image_path_env": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "root_base": "/tmp/opencode/prep-2.18.11/agent1/rollback/unpacked",
+    "runtime_git_sha_env": "f03b23811a9d968cd04b9dc333943b26b8e88646",
+    "network": "chroot shares host network namespace; use 127.0.0.1:<port> for isolated local DB/Redis/API/web. No production endpoints.",
+    "secrets_note": "Use disposable/test-only values only. API_KEY_ENCRYPTION_KEY must be exactly 64 hex chars (32 bytes); never a production key. Sample test key: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (64 a).",
+    "startup_order": [
+      "migrator (optional/no-op check; 2.17.0 CLI knows only 42 migrations)",
+      "api",
+      "worker",
+      "web"
+    ],
+    "health_probes": {
+      "api_health": "curl -sS http://127.0.0.1:39093/api/health  -> expect 200 {\"status\":\"ok\",\"version\":\"2.17.0\",\"gitSha\":\"f03b23811a9d968cd04b9dc333943b26b8e88646\",...}",
+      "api_ready": "curl -sS http://127.0.0.1:39093/api/ready -> expect 200 with database/redis/worker ok after worker heartbeat",
+      "worker_heartbeat": "Redis key tornscope:worker:heartbeat (JSON {\"at\":<ms>,\"durationMs\":...}) written by scheduler tick",
+      "web": "curl -sS http://127.0.0.1:35175/ ; /changelog ; /companion/tornscope-companion.user.js (1,109,460 bytes, sha256 0d36e6218aa50fb6a9cdf08b710ad3a1cd2a0faf907939c7707d177f6fdfea89, @version 2.17.0)"
+    },
+    "note_on_unpacked_rootfs": "unpacked/<name>/rootfs was unpacked from the final OCI images; /dev/{null,zero,random,urandom} device nodes and /etc/resolv.conf were then added and /tmp set 1777 for direct chroot use. The OCI layout and archives are pristine and the canonical artifacts.",
+    "commands": {
+      "migrator": "RB=/tmp/opencode/prep-2.18.11/agent1/rollback\nIMG_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nDB_URL='postgresql://<test-user>:<test-pass>@127.0.0.1:<pgt-port>/<isolated-db-at-47>?schema=public'\nenv -i PATH=\"$IMG_PATH\" HOME=/tmp XDG_CACHE_HOME=/tmp/.cache NODE_ENV=production DATABASE_URL=\"$DB_URL\" \\\n  chroot \"$RB/unpacked/migrator/rootfs\" /bin/sh -c 'exec su -s /bin/sh tornscope -c \"cd /app/packages/database && HOME=/tmp XDG_CACHE_HOME=/tmp/.cache exec ./node_modules/.bin/prisma migrate deploy\"'",
+      "api": "RB=/tmp/opencode/prep-2.18.11/agent1/rollback\nIMG_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nDB_URL='postgresql://<test-user>:<test-pass>@127.0.0.1:<pgt-port>/<isolated-db-at-47>?schema=public'\nREDIS_URL='redis://127.0.0.1:<isolated-redis-port>'\nAPI_KEY_ENCRYPTION_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nWEB_ORIGIN='http://127.0.0.1:35175'\nenv -i PATH=\"$IMG_PATH\" HOME=/tmp NODE_ENV=production GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646 \\\n  DATABASE_URL=\"$DB_URL\" REDIS_URL=\"$REDIS_URL\" API_KEY_ENCRYPTION_KEY=\"$API_KEY_ENCRYPTION_KEY\" \\\n  API_HOST=127.0.0.1 API_PORT=39093 APP_BASE_URL=\"$WEB_ORIGIN\" TRUST_PROXY=false LOG_LEVEL=info \\\n  chroot \"$RB/unpacked/api/rootfs\" /bin/sh -c 'exec su -s /bin/sh tornscope -c \"cd /app/apps/api && HOME=/tmp exec node dist/index.js\"'",
+      "worker": "RB=/tmp/opencode/prep-2.18.11/agent1/rollback\nIMG_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nDB_URL='postgresql://<test-user>:<test-pass>@127.0.0.1:<pgt-port>/<isolated-db-at-47>?schema=public'\nREDIS_URL='redis://127.0.0.1:<isolated-redis-port>'\nAPI_KEY_ENCRYPTION_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nenv -i PATH=\"$IMG_PATH\" HOME=/tmp NODE_ENV=production GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646 \\\n  DATABASE_URL=\"$DB_URL\" REDIS_URL=\"$REDIS_URL\" API_KEY_ENCRYPTION_KEY=\"$API_KEY_ENCRYPTION_KEY\" \\\n  TORN_API_MIN_REQUEST_INTERVAL_MS=700 LOG_LEVEL=info \\\n  chroot \"$RB/unpacked/worker/rootfs\" /bin/sh -c 'exec su -s /bin/sh tornscope -c \"cd /app/apps/worker && HOME=/tmp exec node dist/index.js\"'",
+      "web": "RB=/tmp/opencode/prep-2.18.11/agent1/rollback\nIMG_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nenv -i PATH=\"$IMG_PATH\" HOME=/tmp NODE_ENV=production GIT_SHA=f03b23811a9d968cd04b9dc333943b26b8e88646 \\\n  PORT=35175 HOST=127.0.0.1 ORIGIN=http://127.0.0.1:35175 APP_BASE_URL=http://127.0.0.1:35175 \\\n  PUBLIC_BASE_URL=http://127.0.0.1:35175 API_BASE_URL=http://127.0.0.1:39093 \\\n  chroot \"$RB/unpacked/web/rootfs\" /bin/sh -c 'exec su -s /bin/sh tornscope -c \"cd /app/apps/web && HOME=/tmp exec node build/index.js\"'"
+    },
+    "restore_from_oci_archive_recipe": [
+      "skopeo copy oci-archive:/tmp/opencode/prep-2.18.11/agent1/rollback/oci/tarballs/tornscope-api-2.17.0-f03b238-local-amd64.oci.tar:2.17.0-f03b23811a9d968cd04b9dc333943b26b8e88646-local-amd64-api oci:/tmp/rb-api:2.17.0-f03b238-local-amd64-api",
+      "umoci unpack --image /tmp/rb-api:2.17.0-f03b238-local-amd64-api /tmp/rb-api-rootfs",
+      "# then add /dev/{null,zero,random,urandom} mknod c 1 3/5/8/9, chmod 1777 rootfs/tmp, copy /etc/resolv.conf, and chroot into /tmp/rb-api-rootfs/rootfs as above (or use skopeo/umoci/config per image)"
+    ],
+    "prisma_note": "2.17.0 Dockerfile migrator CMD is [\"npx\",\"prisma\",\"migrate\",\"deploy\"]; local Prisma CLI in the migrator rootfs is 6.19.3 (verified). Use ./node_modules/.bin/prisma migrate deploy or npx --no-install prisma migrate deploy to guarantee no registry resolution of a newer (Prisma 8) CLI. Do not let unpinned npx hit the network unless intended."
+  },
+  "verification": {
+    "archive_copy_inspect_verify": {
+      "result": "PASS",
+      "detail": "all 4 archives re-copied via skopeo oci-archive -> oci and config inspected; config matches image entries",
+      "evidence": "logs/archive-config-validation.log, logs/verify-archive-*.log"
+    },
+    "migration_comparison": {
+      "result": "PASS",
+      "detail": "42 common dirs, 0 byte diffs; 43-47 only in prep; rollback has 42 migrations head 20261215130000_syncrun_partial_status",
+      "evidence": "manifests/facts.txt"
+    },
+    "api_import_identity": {
+      "result": "PASS",
+      "detail": "as tornscope: root 2.17.0, api 2.17.0, GIT_SHA f03b238..., @tornscope/database exports 127 incl getPrismaClient; Prisma CLI absent in pruned API runtime (expected)"
+    },
+    "worker_import_identity": {
+      "result": "PASS",
+      "detail": "as tornscope: root 2.17.0, worker 2.17.0, GIT_SHA f03b238..., bullmq import ok"
+    },
+    "web_import_identity": {
+      "result": "PASS",
+      "detail": "as tornscope: root 2.17.0, web 2.17.0, companion 2.17.0, adapter-node handler function; companion bundle 1,109,460 bytes sha256 0d36e6218aa50fb6a9cdf08b710ad3a1cd2a0faf907939c7707d177f6fdfea89 @version 2.17.0 \u2014 byte-identical to published companion-v2.17.0 asset hash recorded in 2.17.0 release execution"
+    },
+    "api_health_buildserver_inject": {
+      "result": "PASS",
+      "detail": "no DB/Redis connection needed: 200 {\"status\":\"ok\",\"version\":\"2.17.0\",\"gitSha\":\"f03b238...\",\"environment\":\"Production\"}"
+    },
+    "web_http_probe": {
+      "result": "PASS",
+      "detail": "isolated web on 127.0.0.1:35174 as tornscope: GET / 200 text/html; GET /changelog 200 html; GET /companion/tornscope-companion.user.js 200 application/javascript; no API running for this probe"
+    },
+    "migrator_prisma_cli": {
+      "result": "PASS",
+      "detail": "as tornscope: ./node_modules/.bin/prisma --version and npx --no-install prisma --version both Prisma 6.19.3, @prisma/client 6.19.3, linux-musl-openssl-3.0.x, Node v22.24.0; 42 migrations present"
+    },
+    "evidence_log": "logs/rollback-import-smoke.log",
+    "not_performed": [
+      "No DB-backed run: migrator migrate deploy was not executed against DB-at-47 or any DB (Agent 2 scope)",
+      "No DB-backed API/worker boot or /api/ready check (only static import and Fastify /api/health inject without DB/Redis)",
+      "No web proxy /api request through an API (web-only HTTP probe)"
+    ]
+  },
+  "limits_and_unknowns": [
+    "Local chroot/umoci emulation, linux/amd64 only \u2014 not Docker/BuildKit/CI output; not an official release artifact and must not be published or deployed.",
+    "OCI layout/archives are single-arch linux/amd64; linux/arm64 not built.",
+    "Migrations 43-47 are absent from 2.17.0 by design; 2.17.0 Prisma migrate deploy against a DB-at-47 copy (5 extra applied migrations not in local dir) was NOT tested; Agent 2 should observe Prisma behavior on the isolated copy.",
+    "2.17.0 migrator image CMD uses unpinned npx; local CLI 6.19.3 verified in rootfs. Use ./node_modules/.bin/prisma or pinned npx --yes prisma@6.19.3 as in prep compose fix.",
+    "API/worker require DATABASE_URL; worker and API need Redis; API_KEY_ENCRYPTION_KEY must be 64 hex chars for encryption service. If DB copies contain production-encrypted secrets, they cannot be decrypted with a test key \u2014 use synthetic test data/test key; no production secrets were used or recorded.",
+    "Web needs API_BASE_URL pointing to the test API and ORIGIN/APP_BASE_URL for companion URL generation; default HOST/PORT depend on adapter-node env (PORT=5173/HOST=0.0.0.0 defaults in image; smoke overrode to 127.0.0.1:35174).",
+    "Unpacked rootfs copies under rollback/unpacked have convenience /dev nodes + resolv.conf added and /tmp 1777 for direct chroot; the OCI layout/archives are pristine canonical artifacts.",
+    "Source worktree /tmp/opencode/prep-2.18.11/rollback/src remains attached as a detached worktree; main workspace stays on prep/2.18.11-rehearsal @ adc52236 with its 5 preserved untracked docs."
+  ]
+}

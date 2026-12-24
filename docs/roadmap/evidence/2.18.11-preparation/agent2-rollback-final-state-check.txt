@@ -1,0 +1,26 @@
+checked_at_utc=2026-12-24T23:24:13.228218+00:00
+live_app_node_processes=0
+zombie_app_node_entries=0
+guard_or_candidate_launcher_processes=0
+saved_pid_a_api=1542202 state=Z (zombie)
+saved_pid_a_worker=1542203 state=Z (zombie)
+saved_pid_a_web=1542204 state=Z (zombie)
+saved_pid_a4_api=1544549 state=Z (zombie)
+saved_pid_a4_worker=1544550 state=Z (zombie)
+saved_pid_a4_web=1544551 state=Z (zombie)
+saved_pid_b_api=1545034 state=Z (zombie)
+saved_pid_b_worker=1545035 state=Z (zombie)
+saved_pid_b_web=1545036 state=Z (zombie)
+port_38611=closed
+port_38612=closed
+port_38711=closed
+port_38712=closed
+port_38811=closed
+port_38812=closed
+host_strict_lines=233 sha256=cd1643d9ace84d4f3aab3b67be441cd656bceb8f596e123d2510865c61178aa5
+testdns_variant_lines=2711 sha256=358766c61692ed179817c26052de0ae98ec8dd08016f78391b94aceaacb1dcc8
+testdns_launcher_lines=199 sha256=5d277fd86552702ff65ab1c844014d95329627464f8d83f70d6ee565ae26d6ad
+rollback_rootfs_api_netguard_lines=4 sha256=13c4b4e9f1b8092f0cad46648eff2f14b448680135b742c05569588856d9e237 content='netguard: DENY connect(1.1.1.1:80)\nnetguard: DENY getaddrinfo(example.com): external DNS disabled\nnetguard: DENY getaddrinfo(example.com): external DNS disabled\nnetguard: DENY connect(1.1.1.1:80)'
+rollback_rootfs_worker_netguard=absent
+rollback_rootfs_web_netguard=absent
+rollback_rootfs_migrator_netguard=absent

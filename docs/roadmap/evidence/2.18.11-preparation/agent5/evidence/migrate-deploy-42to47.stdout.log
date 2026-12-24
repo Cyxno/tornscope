@@ -1,0 +1,26 @@
+Prisma schema loaded from prisma/schema.prisma
+Datasource "db": PostgreSQL database "agent5_repro", schema "public" at "127.0.0.1:55432"
+
+47 migrations found in prisma/migrations
+
+Applying migration `20261224120000_trading_intelligence_circulation`
+Applying migration `20261225120000_market_sale_observations`
+Applying migration `20261227120000_trading_backtest_runs`
+Applying migration `20261228120000_ai_analyst_audit`
+Applying migration `20261229120000_trading_intelligence_user_cascades`
+
+The following migration(s) have been applied:
+
+migrations/
+  └─ 20261224120000_trading_intelligence_circulation/
+    └─ migration.sql
+  └─ 20261225120000_market_sale_observations/
+    └─ migration.sql
+  └─ 20261227120000_trading_backtest_runs/
+    └─ migration.sql
+  └─ 20261228120000_ai_analyst_audit/
+    └─ migration.sql
+  └─ 20261229120000_trading_intelligence_user_cascades/
+    └─ migration.sql
+      
+All migrations have been successfully applied.

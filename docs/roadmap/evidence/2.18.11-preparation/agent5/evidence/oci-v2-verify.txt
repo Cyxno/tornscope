@@ -1,0 +1,4 @@
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-api-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-worker-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-web-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-migrator-2.18.11-a913228-amd64.oci.tar: OK

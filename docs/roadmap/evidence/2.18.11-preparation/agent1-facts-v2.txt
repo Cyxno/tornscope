@@ -1,0 +1,138 @@
+Candidate v2 / rebuild facts — TornScope 2.18.11 release-hygiene correction (generated 2026-12-24T23:03:36Z)
+
+== git ==
+branch: prep/2.18.11-rehearsal
+new HEAD: a91322816c70d83d0ed8b2f32841dbedc436e1e0
+parent: adc52236f596374ae50153952698f9340bfcc898
+fix commit: a91322816c70d83d0ed8b2f32841dbedc436e1e0 2026-12-24T23:55:38+01:00 fix(release): add 2.18.11 current changelog entry
+tree: 0ab50ce163bf96471319cc0f03e67f89c465a7cc
+fix diff:
+a913228 fix(release): add 2.18.11 current changelog entry
+ apps/web/src/lib/changelog.ts | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+untracked docs:
+?? docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md
+?? docs/roadmap/2.18.11-PRODUCTION-DEPLOYMENT-AUDIT.md
+?? docs/roadmap/2.18.11-PRODUCTION-UPGRADE-PLAN.md
+?? docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md
+?? docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md
+diff adc52236..HEAD files:
+apps/web/src/lib/changelog.ts
+
+== failing test before fix (from agent1 pre-fix reproduction; expected 2.18.11 received 2.17.0 in 2 tests) ==
+- apps/web/tests/changelog.test.ts:31 versions[0] expected 2.18.11 received 2.17.0
+- apps/web/tests/changelog.test.ts:37 current.version expected 2.18.11 received 2.17.0
+
+== checks on committed HEAD a913228 ==
+--- changelog-test
+12:01:35 AM [vite-plugin-svelte] no Svelte config found at /workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah - using default configuration.
+
+ RUN  v3.2.7 /workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah
+
+[global-setup] TEST_DATABASE_URL not set — skipping database reset (unit-only run)
+ ✓ apps/web/tests/changelog.test.ts (8 tests) 75ms
+
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+   Start at  00:01:35
+   Duration  1.53s (transform 297ms, setup 23ms, collect 261ms, tests 75ms, environment 1ms, prepare 219ms)
+
+--- version-check
+  ok: all 8 app package versions == 2.18.11
+  ok: companion independently versioned: 2.17.0
+  ok: pnpm 10.34.5 coherent across package.json, Dockerfiles and CI (lockfile v9)
+  ok: docs version claims (README, docs/README, .env.example) == 2.18.11
+--- lint
+
+> tornscope@2.18.11 lint /workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah
+> eslint .
+
+--- typecheck
+
+> tornscope@2.18.11 typecheck /workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah
+> tsc -b
+
+--- svelte-check
+Loading svelte-check in workspace: /workspace/openchamber-chats/2026-12-24/session-1798134651302-wqhjt5iy7ah/apps/web
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+
+== source archive ==
+7466fb273fdf321675ba6272efd9e0c74d3b359b813cfb87fe957466acbd2c50  ctx-v2 git archive of HEAD
+
+== dockerfile hashes at new HEAD ==
+84773b904660cc3dce512257d2c0e07ccc505d2c54bbe5bb9d2defd1ffd9c1ef  docker/api.Dockerfile
+97dcbcbeca6d52d1d6e3b93f242558dc171e53db91cc70d6ae72558573910443  docker/web.Dockerfile
+bd9b870a3ce91cc51cf4a037b9dbde16db0d67005f67111ff31712dd3ffbfedc  docker/worker.Dockerfile
+
+== candidate v2 manifest ==
+547264d0e464039a4453322850c5bd6714591c7881f788d5e9c17ec206464894  /tmp/opencode/prep-2.18.11/agent1/manifests/candidate-v2.json
+
+== v2 OCI archives ==
+d867555f7aac6affd1404dff1c3f0be97b5f6a916d13530e46699835b708d47f  /tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-api-2.18.11-a913228-amd64.oci.tar
+ae4c0e27395f4b59528e558d2652d003a884bb99b16370e5e17c4eb2d4646252  /tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-worker-2.18.11-a913228-amd64.oci.tar
+6ae2544017cdf14817929ee1e7119018ae0ee50e3fe2c51071992b56eb3748b7  /tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-web-2.18.11-a913228-amd64.oci.tar
+8ccab76290117ab6ec0b751c829bc638fbf5f39a08991ff3b12bacbd6807a212  /tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-migrator-2.18.11-a913228-amd64.oci.tar
+
+== v2 image digests ==
+api NEW: manifest=sha256:9073c55fe14a3f76358e0cb22002f230da23cbd11f3348223f02f2d27bc27ec8 config=sha256:dc9a2e80292212b7eafea058c5b36645261d10e94511e4f0a6413b63214617a1 created=2026-12-24T22:56:38Z git_sha=['GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0'] archive_sha256=d867555f7aac6affd1404dff1c3f0be97b5f6a916d13530e46699835b708d47f bytes=144752128
+api OLD: manifest=sha256:bd6739cd316b6884a07ba432a36dfb1a31f586522a50f428ac443a86f7e45099 config=sha256:ed6bf241554977c8a44466965b1140a109a7431b8d0ae8993463d4836b68e164 created=2026-12-24T22:22:32Z archive_sha256=1c202c2eeb597c2ff1f9c4ac1ef1942e47da02536b365febe4bcd799f7b094a3 bytes=144751104
+worker NEW: manifest=sha256:3aa569601e06ffc64887e54596baf7b923a56083e38e13517f741b16120ba4fc config=sha256:5d58960b4f0b56169c62ee60edb416bde5588db11f8d7d005cca8f53bca26fae created=2026-12-24T22:56:38Z git_sha=['GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0'] archive_sha256=ae4c0e27395f4b59528e558d2652d003a884bb99b16370e5e17c4eb2d4646252 bytes=148122112
+worker OLD: manifest=sha256:1fb4c179e9e53222d1f8e3db6094c11d729c340fe4041846d18ab8f246a49a00 config=sha256:dd7d611253606b3f7c44890432fd5175fa67b79c7296e53037cd52eb1265c782 created=2026-12-24T22:22:32Z archive_sha256=47b34344a37bcbfa282ab9ba773858fc64dae7825230affae85dd2fbd2c47b62 bytes=148121600
+web NEW: manifest=sha256:444fc2709ff395e0dbfd18d0e032954eb2d2db36fee401a1569eaefe71ecacdb config=sha256:5180617f4a8d3b0fb8aa4eac128d7e755c18e0102c3091bedacea0448bb40c8c created=2026-12-24T22:56:38Z git_sha=['GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0'] archive_sha256=6ae2544017cdf14817929ee1e7119018ae0ee50e3fe2c51071992b56eb3748b7 bytes=90348544
+web OLD: manifest=sha256:e71df33eb2b0fb7a0084af510dbdedff0a3e058f489aff834f43a7a45541efc5 config=sha256:e61676a5c1193aff89c0748a5178aaa6cc6236ec4b1932663e3a0cae55a7e759 created=2026-12-24T22:22:32Z archive_sha256=74c88228407d766c3c74edca017ca765e0828b484df156df10c92964dc48546d bytes=90346496
+migrator NEW: manifest=sha256:e41684979a0b8ba1f305ce9bbc38467b430c2024377f481a270630814022b6d5 config=sha256:3ff422cd7137e29e77bf1ca4d97781e73a07f72d6d8aeb3b24a2443619004806 created=2026-12-24T22:56:38Z git_sha=[] archive_sha256=8ccab76290117ab6ec0b751c829bc638fbf5f39a08991ff3b12bacbd6807a212 bytes=285185536
+migrator OLD: manifest=sha256:9e54f54842e11899cbfe963c36d2ff84c4a5680966a22d6b81e6430f2eefe565 config=sha256:eb4246a0f604c2316758a9b686678a8457bf4cf72b80e9f16b8ed54e8af5ffff created=2026-12-24T22:22:32Z archive_sha256=db6f01f1763b13ba74d01d5e1a8583631269e39b42dd21f10b7eb8e8ea3cc33b bytes=285189632
+
+== v2 identity smoke ==
+=== api identity + @tornscope/database import (as tornscope)
+{"root":"2.18.11","api":"2.18.11","gitSha":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","databaseExports":127,"hasGetPrismaClient":"function"}
+=== api pruned runtime has no Prisma CLI (expected)
+prisma_cli_absent_in_api_runtime=PASS
+=== api buildServer inject /api/health (no DB/Redis connection)
+200 {"status":"ok","version":"2.18.11","gitSha":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","environment":"Production"}
+=== worker identity + bullmq import (as tornscope)
+{"root":"2.18.11","worker":"2.18.11","gitSha":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","bullmq":"function"}
+=== web identity + adapter-node handler + Companion bundle (as tornscope)
+{"root":"2.18.11","web":"2.18.11","companion":"2.17.0","gitSha":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","handler":"function","companionBytes":1113738,"companionSha256":"c20fb2017ae8f519914ed3ee69f756d81d1e58bf810a78c65dbec3e33d6a86dc","companionVersionLine":"2.17.0"}
+=== web HTTP probe on 127.0.0.1:35175 (as tornscope; no API needed for /, /changelog, companion)
+GET / -> 200 text/html bytes= 10296 has_title= True
+GET /changelog -> 200 text/html bytes= 210299
+changelog_checks: {'contains_2.18.11': True, 'contains_trading_intelligence_series': True, 'contains_current_release': True, 'contains_2.17.0': True}
+current_release_context= ass="inline-flex h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"></span> Current release</span><!--]--></div></div> <!--[0--><p class="fig-caption mt-3 max-w-3xl text-[15px] leading-relaxed">Trading Intelligence series (2.18.0–2.18.11): read-only market, portfolio, signals, backtesting and optional AI Analyst tools built on additive migrations 43–47, plus correctness, security and valid
+GET /companion/tornscope-companion.user.js -> 200 application/javascript; charset=utf-8 bytes= 1113898
+companion_prefix= // ==UserScript== // @name         TornScope Companion // @namespace    https://
+--- web server log tail ---
+Listening on http://127.0.0.1:35175
+=== migrator package + migration inventory (as tornscope)
+{"root":"2.18.11","database":"2.18.11","migrationDirs":47,"head":"20261229120000_trading_intelligence_user_cascades"}
+=== migrator local Prisma CLI --version (as tornscope)
+prisma                  : 6.19.3
+@prisma/client          : 6.19.3
+Computed binaryTarget   : linux-musl-openssl-3.0.x
+Node.js                 : v22.24.0
+
+== v2 archive config validation ==
+api archive_copy_verify_rc=0 archive_bytes=144752128 archive_sha256=d867555f7aac6affd1404dff1c3f0be97b5f6a916d13530e46699835b708d47f
+{"created":"2026-12-24T22:56:38Z","author":"TornScope 2.18.11 local candidate v2 (a913228)","user":"tornscope","workdir":"/app/apps/api","cmd":["node","dist/index.js"],"entrypoint":["docker-entrypoint.sh"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","NODE_VERSION=22.24.0","YARN_VERSION=1.22.22","GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0","NODE_ENV=production"],"exposed":["3000/tcp"],"labels":{"org.opencontainers.image.created":"2026-12-24T22:56:38Z","org.opencontainers.image.description":"Fastify API and database migration runtime for TornScope.","org.opencontainers.image.licenses":"AGPL-3.0-only","org.opencontainers.image.revision":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","org.opencontainers.image.source":"https://github.com/Cyxno/tornscope","org.opencontainers.image.title":"tornscope-api","org.opencontainers.image.version":"2.18.11"}}
+worker archive_copy_verify_rc=0 archive_bytes=148122112 archive_sha256=ae4c0e27395f4b59528e558d2652d003a884bb99b16370e5e17c4eb2d4646252
+{"created":"2026-12-24T22:56:38Z","author":"TornScope 2.18.11 local candidate v2 (a913228)","user":"tornscope","workdir":"/app/apps/worker","cmd":["node","dist/index.js"],"entrypoint":["docker-entrypoint.sh"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","NODE_VERSION=22.24.0","YARN_VERSION=1.22.22","GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0","NODE_ENV=production"],"exposed":[],"labels":{"org.opencontainers.image.created":"2026-12-24T22:56:38Z","org.opencontainers.image.description":"BullMQ synchronization and notification worker for TornScope.","org.opencontainers.image.licenses":"AGPL-3.0-only","org.opencontainers.image.revision":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","org.opencontainers.image.source":"https://github.com/Cyxno/tornscope","org.opencontainers.image.title":"tornscope-worker","org.opencontainers.image.version":"2.18.11"}}
+web archive_copy_verify_rc=0 archive_bytes=90348544 archive_sha256=6ae2544017cdf14817929ee1e7119018ae0ee50e3fe2c51071992b56eb3748b7
+{"created":"2026-12-24T22:56:38Z","author":"TornScope 2.18.11 local candidate v2 (a913228)","user":"tornscope","workdir":"/app/apps/web","cmd":["node","build/index.js"],"entrypoint":["docker-entrypoint.sh"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","NODE_VERSION=22.24.0","YARN_VERSION=1.22.22","GIT_SHA=a91322816c70d83d0ed8b2f32841dbedc436e1e0","NODE_ENV=production","PORT=5173"],"exposed":["5173/tcp"],"labels":{"org.opencontainers.image.created":"2026-12-24T22:56:38Z","org.opencontainers.image.description":"SvelteKit frontend for TornScope.","org.opencontainers.image.licenses":"AGPL-3.0-only","org.opencontainers.image.revision":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","org.opencontainers.image.source":"https://github.com/Cyxno/tornscope","org.opencontainers.image.title":"tornscope-web","org.opencontainers.image.version":"2.18.11"}}
+migrator archive_copy_verify_rc=0 archive_bytes=285185536 archive_sha256=8ccab76290117ab6ec0b751c829bc638fbf5f39a08991ff3b12bacbd6807a212
+{"created":"2026-12-24T22:56:38Z","author":"TornScope 2.18.11 local candidate v2 (a913228)","user":"tornscope","workdir":"/app/packages/database","cmd":["npx","prisma","migrate","deploy"],"entrypoint":["docker-entrypoint.sh"],"env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","NODE_VERSION=22.24.0","YARN_VERSION=1.22.22","NODE_ENV=production","HOME=/tmp","XDG_CACHE_HOME=/tmp/.cache"],"exposed":[],"labels":{"org.opencontainers.image.created":"2026-12-24T22:56:38Z","org.opencontainers.image.description":"One-shot Prisma migration stage of tornscope-api (local candidate only; not a GHCR package).","org.opencontainers.image.licenses":"AGPL-3.0-only","org.opencontainers.image.revision":"a91322816c70d83d0ed8b2f32841dbedc436e1e0","org.opencontainers.image.source":"https://github.com/Cyxno/tornscope","org.opencontainers.image.title":"tornscope-api-migrator","org.opencontainers.image.version":"2.18.11"}}
+
+== historical candidate adc52236 preserved ==
+b32bf3c129a003da8d0aeae4ee1ddbbdf357e18c4d845ee14a6cbe8475f5a6e6  /tmp/opencode/prep-2.18.11/agent1/manifests/candidate.json
+81fbc0bad415163e8cf35bfa69179ec171205c9b1d21c96f7db0afe81409bc0a  /tmp/opencode/prep-2.18.11/agent1/oci/candidate/index.json
+/tmp/opencode/prep-2.18.11/agent1/oci/tarballs/tornscope-api-2.18.11-adc52236-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci/tarballs/tornscope-worker-2.18.11-adc52236-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci/tarballs/tornscope-web-2.18.11-adc52236-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci/tarballs/tornscope-migrator-2.18.11-adc52236-amd64.oci.tar: OK
+
+== v2 archive checksums verify ==
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-api-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-worker-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-web-2.18.11-a913228-amd64.oci.tar: OK
+/tmp/opencode/prep-2.18.11/agent1/oci-v2/tarballs/tornscope-migrator-2.18.11-a913228-amd64.oci.tar: OK

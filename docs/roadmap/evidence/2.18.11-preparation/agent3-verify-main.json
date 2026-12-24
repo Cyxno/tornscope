@@ -1,0 +1,416 @@
+{
+  "ok": true,
+  "expectation": "post",
+  "failures": [],
+  "warnings": [],
+  "captured_at": "2026-12-24T22:35:23.092265Z",
+  "snapshot": {
+    "server": {
+      "database": "tornscope_rehearsal",
+      "version": "PostgreSQL 16.16 on x86_64-alpine-linux-musl, compiled by gcc (Alpine 14.2.0) 14.2.0, 64-bit"
+    },
+    "migrations": {
+      "total": 47,
+      "applied": 47,
+      "unfinished": 0,
+      "rolled_back": 0,
+      "rows": [
+        {
+          "name": "20260904000000_init",
+          "checksum": "26f834f46e12e4d42c3482fc2bb7704deb90f084a811bd7082840a2b2fa91881",
+          "started_at": "2026-09-05T09:16:19.107524+00:00",
+          "finished_at": "2026-09-05T09:16:19.734858+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260910200000_bars_snapshots",
+          "checksum": "0d8a6c3d5d9fb19a40ee526e278a50668e59f0571d5e5234c19d6db75af9d980",
+          "started_at": "2026-09-15T20:58:54.514734+00:00",
+          "finished_at": "2026-09-15T20:58:54.540924+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905000000_appsetting_drop_user_fk",
+          "checksum": "19dd1a76f4e432e8431795047a1f505eda6589c1aaeec9f812e4bcde9793f6c5",
+          "started_at": "2026-09-05T10:21:16.623619+00:00",
+          "finished_at": "2026-09-05T10:21:16.64233+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907090000_torn_identity_uniqueness",
+          "checksum": "9ba0a00fbbb3fb7982121a98c88cb52d5724ace7fe997fb0092de39b1a46dda1",
+          "started_at": "2026-09-07T12:11:28.974263+00:00",
+          "finished_at": "2026-09-07T12:11:29.009471+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905120000_travel_transitions_unknown_money",
+          "checksum": "a2a1847e50b8b7aa935b54a91826f846fc57dc795d19a595921193768a995c2a",
+          "started_at": "2026-09-05T13:01:36.291199+00:00",
+          "finished_at": "2026-09-05T13:01:36.356566+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905150000_consumption_events",
+          "checksum": "5c4c3e506dd71329fa8cfc3634de97d93395a88c1f18fc6fe3c18157d303090e",
+          "started_at": "2026-09-05T16:07:01.290305+00:00",
+          "finished_at": "2026-09-05T16:07:01.355973+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905180000_syncstate_history_coverage",
+          "checksum": "d4531b4e153fe1a2a20543fefbaa2d39520ab2ef82dad1a612cc82a7535e2b82",
+          "started_at": "2026-09-05T17:47:43.119113+00:00",
+          "finished_at": "2026-09-05T17:47:43.138664+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907170000_travel_xanax_category",
+          "checksum": "29ffeb2aaa362de1281ee5764ed1aeec34f92c6564d42252dd86153382ea96b1",
+          "started_at": "2026-09-07T16:44:00.933996+00:00",
+          "finished_at": "2026-09-07T16:44:00.958551+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905200000_syncstate_last_walk_pages",
+          "checksum": "27b00059037a6babf675ef1ed98497a459ff67583001f7515917da5f8bfcc1bb",
+          "started_at": "2026-09-05T19:03:29.825713+00:00",
+          "finished_at": "2026-09-05T19:03:29.844591+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905210000_sync_category_state",
+          "checksum": "f29d3c0a42220801feb61a676e8fbf71cdedccddff55516c504efd7777a71a1f",
+          "started_at": "2026-09-05T19:35:07.75007+00:00",
+          "finished_at": "2026-09-05T19:35:07.803849+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905223000_adaptive_category_scheduling",
+          "checksum": "c1085e5491ee4faaf27b8fc978fb3254a7fa312660769aab4e99f09048719ce2",
+          "started_at": "2026-09-05T20:53:25.855775+00:00",
+          "finished_at": "2026-09-05T20:53:25.88188+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907200000_rehab_sessions",
+          "checksum": "fdc089d440ceb84546af5d0a921561817a33d4ba684ba829d600255a54559527",
+          "started_at": "2026-09-07T17:58:18.09111+00:00",
+          "finished_at": "2026-09-07T17:58:18.113667+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260905230000_crimes_combat",
+          "checksum": "ea3003d2f8757e5a992f8e997e0b2b9b2ebd5fc509243e6c818011a712e2de83",
+          "started_at": "2026-09-05T21:50:43.91805+00:00",
+          "finished_at": "2026-09-05T21:50:44.036343+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260906010000_faction_analytics",
+          "checksum": "860022951507a97c30988b8ce3b0454af41e8effbfd68448486cf4da00a98434",
+          "started_at": "2026-09-05T23:30:34.009294+00:00",
+          "finished_at": "2026-09-05T23:30:34.171089+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260911180000_notification_events",
+          "checksum": "bd0c5cd8188bae2f79e594e1183725be067e46e856724d38198eac133462a546",
+          "started_at": "2026-09-15T20:58:54.541736+00:00",
+          "finished_at": "2026-09-15T20:58:54.56142+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260906080000_faction_member_identity",
+          "checksum": "cbca63bc1cbf9e3080ac451ee6f9a69871c4f8f92ef242446f36406d04c28a75",
+          "started_at": "2026-09-06T17:05:39.485694+00:00",
+          "finished_at": "2026-09-06T17:05:39.538358+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907200001_container_consumption",
+          "checksum": "5f4536ef6f4ea5f1bfa710f6c27f4f4fc0576ade91098973e080da292372a431",
+          "started_at": "2026-09-07T17:58:18.118858+00:00",
+          "finished_at": "2026-09-07T17:58:18.13963+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260906200000_faction_armory_events",
+          "checksum": "a420284c52a20f137d37b88f90fcfc57e1aea0d16b6a6b380d328c7ea36f83c6",
+          "started_at": "2026-09-06T19:37:17.484396+00:00",
+          "finished_at": "2026-09-06T19:37:17.55597+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260906220000_multi_user_sessions",
+          "checksum": "2e64e66bb80b910c56decc0bf7131b11608be0eabd508ed8d184dabdcc0453af",
+          "started_at": "2026-09-06T20:20:20.770389+00:00",
+          "finished_at": "2026-09-06T20:20:20.835875+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907213000_push_notifications",
+          "checksum": "4d465de4122a1052e3ef402469485956e9a79f7ff43d2f1f895d7af32c6c26b2",
+          "started_at": "2026-09-07T20:51:01.53772+00:00",
+          "finished_at": "2026-09-07T20:51:01.671375+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261124180000_alert_provenance",
+          "checksum": "734fb479fb3cf747c58e8131b68a7f125f187204526682e50daeab63077c0f81",
+          "started_at": "2026-11-24T19:59:28.781332+00:00",
+          "finished_at": "2026-11-24T19:59:28.786621+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260907220000_timeline_seq",
+          "checksum": "928769b321745daefb015c1503855b58c666ab1226243eb6e847d85c1daea347",
+          "started_at": "2026-09-07T20:51:01.677518+00:00",
+          "finished_at": "2026-09-07T20:51:02.051419+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260911200000_user_role_default_user",
+          "checksum": "060ddb3a30418023f12516330905cfb204e8ed950dfabb683685ac713e817f65",
+          "started_at": "2026-09-15T20:58:54.562264+00:00",
+          "finished_at": "2026-09-15T20:58:54.56815+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260909120000_sync_state_last_heartbeat_at",
+          "checksum": "f62311b2e33b692c6b64f60bc092cf9ba49eb6ea3826a5007357600514626518",
+          "started_at": "2026-09-09T12:45:06.399706+00:00",
+          "finished_at": "2026-09-09T12:45:06.431797+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260909130000_sync_state_last_error_kind",
+          "checksum": "2ec055344ac2c0d1905a4213905d2f4d0ddb0dd23bfbf77eaadb5fe31dacbe1b",
+          "started_at": "2026-09-15T20:58:54.504541+00:00",
+          "finished_at": "2026-09-15T20:58:54.513813+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261005175053_activity_events",
+          "checksum": "1a50d838655c0c7cd2166b981522d596365d050be61e1ff1182bb770a01e3c09",
+          "started_at": "2026-10-05T19:35:39.024797+00:00",
+          "finished_at": "2026-10-05T19:35:39.054839+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260913180000_today_last_known",
+          "checksum": "6cb28a75e64aa54f959dcdda3c9dab275f9ac324eb814638b451e511d111eea2",
+          "started_at": "2026-09-15T20:58:54.568999+00:00",
+          "finished_at": "2026-09-15T20:58:54.580707+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20260928180000_goals",
+          "checksum": "1943dac3db9d7ba21f3b5fb1e2360996ed479ee3a2057772e530e545d70be50b",
+          "started_at": "2026-09-28T20:23:05.267061+00:00",
+          "finished_at": "2026-09-28T20:23:05.312901+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261008200000_activity_event_other_rewards",
+          "checksum": "8e0d4b2d96fd6befdd5a611081f645f3f3207d068cb93f7510c9ce8239e8ea9c",
+          "started_at": "2026-10-08T20:03:52.409428+00:00",
+          "finished_at": "2026-10-08T20:03:52.41763+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261001196000_timeline_log_type_index",
+          "checksum": "555880c36150258b1e41ee98c611bf8ea08c1af0360ae715de53f66a6f071530",
+          "started_at": "2026-10-01T21:21:50.121565+00:00",
+          "finished_at": "2026-10-01T21:21:50.291286+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261101120000_alerts",
+          "checksum": "bc94a84708910a0095270e555e87594ad39e74f473660828d5d414a85aa216ef",
+          "started_at": "2026-11-01T22:09:08.901801+00:00",
+          "finished_at": "2026-11-01T22:09:08.955109+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261210090000_p0_money_education_snapshots",
+          "checksum": "3222fe54c25ac3291e0911c953e709cbaebbd0e6435ec2f47410763163e58e36",
+          "started_at": "2026-12-10T11:49:11.964892+00:00",
+          "finished_at": "2026-12-10T11:49:11.978669+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261124191555_alert_rule_snooze",
+          "checksum": "ed16f917b42763b665c129ac196d4e457ea1da1446b65bba5293a9c4718df373",
+          "started_at": "2026-11-24T19:59:28.787103+00:00",
+          "finished_at": "2026-11-24T19:59:28.788891+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261207120000_notification_event_lifecycle",
+          "checksum": "8fd2c444c785ea4ba423f77fb10d323500cfccd250007e5a06a713c13df12e70",
+          "started_at": "2026-12-07T14:31:11.53619+00:00",
+          "finished_at": "2026-12-07T14:31:11.546003+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261124203000_alert_delivery_deferred",
+          "checksum": "2f87f3b98a8fa41899ee376fbd1b7b9c0ec38fb03099af7bae049f1ba29f4ccb",
+          "started_at": "2026-11-24T19:59:28.789317+00:00",
+          "finished_at": "2026-11-24T19:59:28.790866+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261210120000_p0_walk_resume_columns",
+          "checksum": "16e3603fa6ecbe267f2b0d02f79b6b1d7324863cc95f61ce9a3ff6b88278a59d",
+          "started_at": "2026-12-10T11:49:11.979062+00:00",
+          "finished_at": "2026-12-10T11:49:11.982616+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261212140000_trading_foundation",
+          "checksum": "bc7a462bb74bd5479a0cd958eb83347d6c13c0455b65e5a62da6ed62a9ee4317",
+          "started_at": "2026-12-12T13:16:38.760253+00:00",
+          "finished_at": "2026-12-12T13:16:38.789633+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261212150000_market_price_snapshots",
+          "checksum": "0ce4c2aa38dbb330b162d51ba9828a9c49c895f7b159686c411cd69431c6684b",
+          "started_at": "2026-12-12T14:24:52.907602+00:00",
+          "finished_at": "2026-12-12T14:24:52.918961+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261212160000_saved_deals",
+          "checksum": "6d1ad956b73a3d09af2ef63a3c81dc01ccbdfffcad73b4ddb767e46e8a90dd30",
+          "started_at": "2026-12-12T16:46:23.342289+00:00",
+          "finished_at": "2026-12-12T16:46:23.354351+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261212171745_companion_tokens",
+          "checksum": "b0e8c2c034a5c436e92110daf6c6aa2763f9a55f204623941bfd08ffc30c25bb",
+          "started_at": "2026-12-12T23:45:16.882797+00:00",
+          "finished_at": "2026-12-12T23:45:16.916308+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261215120000_db_check_constraints",
+          "checksum": "65981b2899d7c4c9fa1a0879a452cf989aca30f43c184b313191195db29792e8",
+          "started_at": "2026-12-14T22:46:21.456201+00:00",
+          "finished_at": "2026-12-14T22:46:21.503083+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261215130000_syncrun_partial_status",
+          "checksum": "a32208e61ba9761f57986fec95ddb5887baa44ff36db080ded70317576ee804e",
+          "started_at": "2026-12-15T20:21:39.492123+00:00",
+          "finished_at": "2026-12-15T20:21:39.56437+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261224120000_trading_intelligence_circulation",
+          "checksum": "7c659e356a4d4890e9b7041ff03cea5af28234be10369c0a9f20df7f742b8f17",
+          "started_at": "2026-12-24T22:35:16.117684+00:00",
+          "finished_at": "2026-12-24T22:35:16.122669+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261225120000_market_sale_observations",
+          "checksum": "d1dcb1372c7ffa46089c00c2276cc0c7428c092cf5a239214d2bcbcd853a55e3",
+          "started_at": "2026-12-24T22:35:17.569315+00:00",
+          "finished_at": "2026-12-24T22:35:17.584412+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261227120000_trading_backtest_runs",
+          "checksum": "87bd9222870db7fa3f34dba83dd2ede205ae78ce53d189d1c94fbcf475284ba5",
+          "started_at": "2026-12-24T22:35:18.892546+00:00",
+          "finished_at": "2026-12-24T22:35:18.904242+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261228120000_ai_analyst_audit",
+          "checksum": "81d9f0cba1e2c36a298aec015599cfd3411000cbe9aebda36537dc562ef990a9",
+          "started_at": "2026-12-24T22:35:20.29392+00:00",
+          "finished_at": "2026-12-24T22:35:20.306593+00:00",
+          "rolled_back_at": null
+        },
+        {
+          "name": "20261229120000_trading_intelligence_user_cascades",
+          "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+          "started_at": "2026-12-24T22:35:21.554768+00:00",
+          "finished_at": "2026-12-24T22:35:21.560536+00:00",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    "catalog": {
+      "public_base_tables": 59,
+      "app_tables": 58,
+      "circulation_columns": [
+        {
+          "table_name": "TornItemCatalog",
+          "data_type": "bigint",
+          "is_nullable": "YES",
+          "column_default": null
+        },
+        {
+          "table_name": "TornItemPriceSnapshot",
+          "data_type": "bigint",
+          "is_nullable": "YES",
+          "column_default": null
+        }
+      ],
+      "new_tables": 3,
+      "secondary_indexes": [
+        {
+          "table_name": "AiAnalystQuery",
+          "secondary_indexes": 2,
+          "secondary_unique": 0,
+          "invalid_indexes": 0
+        },
+        {
+          "table_name": "TornItemSaleObservation",
+          "secondary_indexes": 3,
+          "secondary_unique": 1,
+          "invalid_indexes": 0
+        },
+        {
+          "table_name": "TradingBacktestRun",
+          "secondary_indexes": 2,
+          "secondary_unique": 0,
+          "invalid_indexes": 0
+        }
+      ],
+      "target_fks": [
+        {
+          "conname": "AiAnalystQuery_userId_fkey",
+          "confdeltype": "c",
+          "confupdtype": "c",
+          "convalidated": true,
+          "definition": "FOREIGN KEY (\"userId\") REFERENCES \"User\"(id) ON UPDATE CASCADE ON DELETE CASCADE"
+        },
+        {
+          "conname": "TradingBacktestRun_userId_fkey",
+          "confdeltype": "c",
+          "confupdtype": "c",
+          "convalidated": true,
+          "definition": "FOREIGN KEY (\"userId\") REFERENCES \"User\"(id) ON UPDATE CASCADE ON DELETE CASCADE"
+        }
+      ],
+      "checks": {
+        "total": 17,
+        "validated": 17
+      },
+      "partial_index": [
+        "CREATE UNIQUE INDEX \"TornAccount_tornId_real_key\" ON public.\"TornAccount\" USING btree (\"tornId\") WHERE (\"isDemo\" = false)"
+      ]
+    },
+    "orphans": {
+      "TradingBacktestRun": 0,
+      "AiAnalystQuery": 0
+    }
+  }
+}

@@ -1,0 +1,1125 @@
+{
+  "pre": {
+    "applied": 46,
+    "tables": 58
+  },
+  "lock_timeout_ms": 500,
+  "blocker_backend_pid": 1433440,
+  "failed_attempt": {
+    "wall_start": "2026-12-24T22:39:46.900698Z",
+    "wall_end": "2026-12-24T22:39:50.767953Z",
+    "deploy_rc": 1,
+    "deploy_duration_ms": 3834.1,
+    "deploy_stderr": "Error: P3018\n\nA migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 55P03\n\nDatabase error:\nERROR: canceling statement due to lock timeout\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E55P03), message: \"canceling statement due to lock timeout\", detail: None, hint: None, position: None, where_: None, schema: None, table: None, column: None, datatype: None, constraint: None, file: Some(\"postgres.c\"), line: Some(3387), routine: Some(\"ProcessInterrupts\") }\n\n\n",
+    "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/lock-timeout/tmp/schema-step47-1433379/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_locktest\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n",
+    "prisma_migration_timing": {
+      "started_at": "2026-12-24T22:39:50.19866+00:00",
+      "finished_at": null,
+      "wall_ms": null,
+      "applied_steps_count": 0,
+      "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+      "rolled_back_at": null
+    },
+    "lock_summary": {
+      "sample_interval_target_s": 0.01,
+      "sample_count": 385,
+      "sample_errors": [],
+      "relations_locked_modes": {
+        "TradingBacktestRun": [
+          "ShareRowExclusiveLock|granted=True"
+        ],
+        "User": [
+          "ShareLock|granted=True",
+          "ShareRowExclusiveLock|granted=False"
+        ]
+      },
+      "lock_mode_observations": {
+        "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 50,
+        "User|ShareLock|granted=True": 385,
+        "User|ShareRowExclusiveLock|granted=False": 50
+      },
+      "ungranted_lock_observations": [
+        {
+          "ts": "2026-12-24T22:39:50.204254+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.2141+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.223775+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.234671+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.244373+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.254459+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.264413+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.274325+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.284333+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.294382+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.304599+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.31459+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.324571+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.334364+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.344703+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.354802+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.364265+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.374407+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.384565+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.394582+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.403569+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.414446+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.423906+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.434499+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.44457+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.454638+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.464409+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.474592+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.483765+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.494448+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.504374+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.514393+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.523598+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.534251+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.543721+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.553645+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.564407+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.574368+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.584378+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.594378+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.604437+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.614533+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.624364+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.634436+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.644421+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.654318+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.664362+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.673727+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.684617+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.694625+00:00",
+          "pid": 1433715,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        }
+      ],
+      "blocked_activity_observations": [
+        {
+          "ts": "2026-12-24T22:39:50.204254+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.2141+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.223775+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.234671+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.244373+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.254459+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.264413+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.274325+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.284333+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.294382+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.304599+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.31459+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.324571+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.334364+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.344703+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.354802+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.364265+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.374407+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.384565+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.394582+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.403569+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.414446+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.423906+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.434499+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.44457+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.454638+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.464409+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.474592+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.483765+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.494448+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.504374+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.514393+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.523598+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.534251+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.543721+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.553645+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.564407+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.574368+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.584378+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.594378+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.604437+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.614533+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.624364+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.634436+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.644421+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.654318+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.664362+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.673727+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.684617+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:39:50.694625+00:00",
+          "pid": 1433715,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1433440
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        }
+      ]
+    }
+  },
+  "post_fail": {
+    "applied": 46,
+    "target_fk_count": 0,
+    "migration_47_rows": [
+      {
+        "migration_name": "20261229120000_trading_intelligence_user_cascades",
+        "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+        "started_at": "2026-12-24T22:39:50.19866+00:00",
+        "finished_at": null,
+        "rolled_back_at": null,
+        "applied_steps_count": 0,
+        "logs_head": "A migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 55P03\n\nDatabase error:\nERROR: canceling statement due to lock timeout\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E55P03), message: \"canceling statement due to lock timeout\", detail: None, hint: None, position: None, where_: None, schema: None, table: None, column: None, datatype: None, constraint: None, file: Some(\"postgres.c\"), line: Some(3387), routine: Some(\"ProcessInterrupts\") }\n\n   0: sql_schema_connector::apply_migration::apply_script\n           with migration_na"
+      }
+    ],
+    "server_after": {
+      "version": "PostgreSQL 16.16 on x86_64-alpine-linux-musl, compiled by gcc (Alpine 14.2.0) 14.2.0, 64-bit",
+      "server_version_num": "160016",
+      "database": "agent3_locktest",
+      "timezone": "UTC",
+      "lock_timeout": "0",
+      "statement_timeout": "0",
+      "idle_in_transaction_session_timeout": "0",
+      "db_size": "380 MB"
+    }
+  },
+  "checks": {
+    "migration_47_failed_as_expected": true,
+    "error_is_lock_timeout": true,
+    "no_fk_created": true,
+    "migration_47_not_applied": true,
+    "target_tables_present": true,
+    "lock_timeout_reset": true
+  },
+  "recovery": {
+    "failed_row_present": true,
+    "resolve": {
+      "rc": 0,
+      "stdout": "Prisma schema loaded from packages/database/prisma/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_locktest\", schema \"public\" at \"127.0.0.1:55432\"\n\nMigration 20261229120000_trading_intelligence_user_cascades marked as rolled back.\n\n",
+      "stderr": ""
+    },
+    "retry": {
+      "label": "locktimeout-recovered",
+      "git": {
+        "git_head": "adc52236f596374ae50153952698f9340bfcc898",
+        "git_branch": "prep/2.18.11-rehearsal",
+        "git_status_short": "?? docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-DEPLOYMENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-UPGRADE-PLAN.md\n?? docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md",
+        "captured_at": "2026-12-24T22:39:56.823518Z"
+      },
+      "from_step": 47,
+      "to_step": 47,
+      "completed_at": "2026-12-24T22:39:56.823595Z",
+      "results": [
+        {
+          "step": 47,
+          "migration_name": "20261229120000_trading_intelligence_user_cascades",
+          "expected_sha256": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+          "wall_start": "2026-12-24T22:39:54.626660Z",
+          "wall_end": "2026-12-24T22:39:56.768416Z",
+          "deploy_rc": 0,
+          "deploy_duration_ms": 2111.8,
+          "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/lock-timeout/tmp/schema-step47-1433379/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_locktest\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261229120000_trading_intelligence_user_cascades/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+          "deploy_stderr": "",
+          "lock_summary": {
+            "sample_interval_target_s": 0.01,
+            "sample_count": 212,
+            "sample_errors": [],
+            "relations_locked_modes": {
+              "TradingBacktestRun": [
+                "AccessShareLock|granted=True",
+                "ShareRowExclusiveLock|granted=True"
+              ],
+              "User": [
+                "AccessShareLock|granted=True",
+                "ShareRowExclusiveLock|granted=True"
+              ]
+            },
+            "lock_mode_observations": {
+              "TradingBacktestRun|AccessShareLock|granted=True": 1,
+              "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 1,
+              "User|AccessShareLock|granted=True": 1,
+              "User|ShareRowExclusiveLock|granted=True": 1
+            },
+            "ungranted_lock_observations": [],
+            "blocked_activity_observations": []
+          },
+          "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/lock-timeout/locks-locktimeout-recovered-step47.jsonl",
+          "prisma_migration_timing": {
+            "started_at": "2026-12-24T22:39:56.702041+00:00",
+            "finished_at": "2026-12-24T22:39:56.716335+00:00",
+            "wall_ms": 14.3,
+            "applied_steps_count": 1,
+            "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+            "rolled_back_at": null
+          },
+          "prisma_migration_row": [
+            {
+              "migration_name": "20261229120000_trading_intelligence_user_cascades",
+              "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+              "started_at": "2026-12-24T22:39:50.19866+00:00",
+              "finished_at": null,
+              "rolled_back_at": "2026-12-24T22:39:54.532497+00:00",
+              "applied_steps_count": 0,
+              "logs_head": "A migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 55P03\n\nDatabase error:\nERROR: canceling statement due to lock timeout\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E55P03), message: \"canceling statement due to lock timeout\", detail: None, hint: None, position: None, where_: None, schema: None, table: None, column: None, datatype: None, constraint: None, file: Some(\"postgres.c\"), line: Some(3387), routine: Some(\"ProcessInterrupts\") }\n\n   0: sql_schema_connector::apply_migration::apply_script\n           with migration_na"
+            },
+            {
+              "migration_name": "20261229120000_trading_intelligence_user_cascades",
+              "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+              "started_at": "2026-12-24T22:39:56.702041+00:00",
+              "finished_at": "2026-12-24T22:39:56.716335+00:00",
+              "rolled_back_at": null,
+              "applied_steps_count": 1,
+              "logs_head": ""
+            }
+          ],
+          "failed": false
+        }
+      ]
+    },
+    "verify": {
+      "ok": true,
+      "failures": [],
+      "warnings": [
+        "rolled_back rows present: 1"
+      ]
+    },
+    "post_migrations": 47,
+    "post_fk_count": 2
+  }
+}

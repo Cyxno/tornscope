@@ -1,0 +1,23 @@
+BEGIN
+INSERT 0 2
+INSERT 0 2
+INSERT 0 2
+psql:/tmp/opencode/prep-2.18.11/agent5/cascade-test.sql:18: NOTICE:  PASS orphan TradingBacktestRun rejected sqlstate=23503
+psql:/tmp/opencode/prep-2.18.11/agent5/cascade-test.sql:18: NOTICE:  PASS orphan AiAnalystQuery rejected sqlstate=23503
+DO
+DELETE 1
+psql:/tmp/opencode/prep-2.18.11/agent5/cascade-test.sql:25: NOTICE:  PASS child-only delete isolated
+DO
+INSERT 0 1
+UPDATE 1
+psql:/tmp/opencode/prep-2.18.11/agent5/cascade-test.sql:34: NOTICE:  PASS ON UPDATE CASCADE propagated to both audit tables
+DO
+DELETE 1
+psql:/tmp/opencode/prep-2.18.11/agent5/cascade-test.sql:44: NOTICE:  PASS ON DELETE CASCADE scoped to deleted user only
+DO
+ROLLBACK
+ ?column? | count | count | count 
+----------+-------+-------+-------
+ residue  |     0 |     0 |     0
+(1 row)
+

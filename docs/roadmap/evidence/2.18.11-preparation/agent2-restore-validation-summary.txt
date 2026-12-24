@@ -1,0 +1,23 @@
+RESTORE VALIDATION SUMMARY — 2026-12-24T22:34:14Z
+target: isolated PG16.16 server 127.0.0.1:55432, database tornscope_rehearsal, role tornscope_rehearsal (superuser); objects owned by NOLOGIN placeholder role tornscope
+source: backup-source/pre-20261221-040001/tornscope-20261221-040001.sql.gz (sha256 75093cad4d746a94f7df86732ca6fed83aafc587b480a2be06725b6caecf022b)
+restore: exit_code=0, stderr empty (0 bytes), single transaction, elapsed 6.362 s (22:31:56.765Z -> 22:32:03.127Z)
+server_version: PostgreSQL 16.16 (server_version_num 160016), x86_64-alpine-linux-musl
+public_tables: 56 (55 app + _prisma_migrations) — identical set to dump table list (diff clean)
+views: 0 public, 0 non-system, 0 materialized
+sequences: 1 (TimelineEvent_seq_seq, owner tornscope, last_value 8284311 >= max(seq) 8281094)
+indexes: 177 in public (75 CREATE INDEX + 45 CREATE UNIQUE INDEX from dump + 56 PK + 1 UNIQUE constraint indexes)
+constraints: 134 total -> p=56, f=60, c=17, u=1; unvalidated=0; tables_without_pk=0
+types: 3 enum types (public); extensions: plpgsql only
+encoding/collate/ctype: UTF8 / en_US.utf8 / en_US.utf8
+database_size: 398,523,415 bytes (380 MB)
+owners: 56 tables + 1 sequence owned by tornscope (placeholder NOLOGIN role created by Agent4; no owner errors during restore)
+row_counts: 56/56 tables match dump expected counts; total rows 595,144 both sides; 0 mismatches
+id_set_checksums: 45 non-empty tables with id column match dump sorted-ID md5; 7 zero-row tables both empty (RankedWarAttack, RankedWarMember, RankedWarPayout, SavedDeal, TradingPosition, TradingPriceTarget, TradingTransaction)
+_prisma_migrations: 42 rows, 42 finished, 0 unfinished, 0 rolled back, applied_steps_count all 1; 42/42 checksums match local migration.sql files; max migration 20261215130000_syncrun_partial_status; 5 pending local migrations NOT applied (43-47)
+key_counts: User 640 (1 demo/639 non-demo), UserSession 650 (639 distinct users, 0 revoked), TornAccount 3 (3 distinct users/tornIds), ApiCredential 2 (both ciphertext fields present, 0 revoked, 2 validated), AppSetting 198, TornItemCatalog 1517, SyncRun 232837 (success 232651, failed 179, recovered 7, open 0), TimelineEvent 70583, FactionArmoryEvent 70022, Faction 2, FactionMembership 39, AlertRule 23, AlertChannel 1, PushSubscription 4
+relations: orphan UserSession->User 0; TornAccount->User 0; ApiCredential->User 0; TimelineEvent->User 0; SyncRun->User 0; all 60 FKs convalidated
+AppSetting.userId: 0 NULL, 12 empty string, 39 dangling non-empty (FK intentionally dropped by migration 20260905000000_appsetting_drop_user_fk) — matches source dump exactly (dump parser: 39 dangling), NOT a restore defect
+temporal sanity: User.createdAt 2026-09-05T09:16:46.37 .. 2026-12-21T00:22:33.094; TimelineEvent.occurredAt 2020-01-10T14:04:45 .. 2026-12-21T20:56:59
+restore stdout: 436 lines / 5099 bytes (56 CREATE TABLE, 56 COPY totaling 595,144 rows, 3 CREATE TYPE, 1 CREATE SEQUENCE, ALTER TABLE/index statements); stderr 0 bytes
+migrations 43-47: NOT run (as required)

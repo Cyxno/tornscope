@@ -1,0 +1,1 @@
+APP_VALIDATION_DONE; ROLLBACK_TESTS_DONE — see /tmp/opencode/prep-2.18.11/agent2/ROLLBACK_STATUS for rollback/full-restore PASS-with-caveats summary; canonical untouched; no live rollback/candidate processes

@@ -1,0 +1,159 @@
+{
+  "pre": {
+    "applied": 46,
+    "tables": 58
+  },
+  "seeded_orphans": {
+    "TradingBacktestRun": 1,
+    "AiAnalystQuery": 1
+  },
+  "failed_attempt": {
+    "wall_start": "2026-12-24T22:39:24.244726Z",
+    "wall_end": "2026-12-24T22:39:25.637964Z",
+    "deploy_rc": 1,
+    "deploy_duration_ms": 1374.6,
+    "deploy_stderr": "Error: P3018\n\nA migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 23503\n\nDatabase error:\nERROR: insert or update on table \"TradingBacktestRun\" violates foreign key constraint \"TradingBacktestRun_userId_fkey\"\nDETAIL: Key (userId)=(agent3-orphan-missing-user) is not present in table \"User\".\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E23503), message: \"insert or update on table \\\"TradingBacktestRun\\\" violates foreign key constraint \\\"TradingBacktestRun_userId_fkey\\\"\", detail: Some(\"Key (userId)=(agent3-orphan-missing-user) is not present in table \\\"User\\\".\"), hint: None, position: None, where_: None, schema: Some(\"public\"), table: Some(\"TradingBacktestRun\"), column: None, datatype: None, constraint: Some(\"TradingBacktestRun_userId_fkey\"), file: Some(\"ri_triggers.c\"), line: Some(2663), routine: Some(\"ri_ReportViolation\") }\n\n\n",
+    "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/negative-orphans/tmp/schema-step47-1431035/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_negative\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n",
+    "lock_summary": {
+      "sample_interval_target_s": 0.01,
+      "sample_count": 139,
+      "sample_errors": [],
+      "relations_locked_modes": {
+        "TradingBacktestRun": [
+          "ShareRowExclusiveLock|granted=True"
+        ],
+        "User": [
+          "ShareRowExclusiveLock|granted=True"
+        ]
+      },
+      "lock_mode_observations": {
+        "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 1,
+        "User|ShareRowExclusiveLock|granted=True": 1
+      },
+      "ungranted_lock_observations": [],
+      "blocked_activity_observations": []
+    }
+  },
+  "post_fail": {
+    "applied": 46,
+    "target_fk_count": 0,
+    "orphans": {
+      "TradingBacktestRun": 1,
+      "AiAnalystQuery": 1
+    },
+    "row_count_changes_excluding_prisma": {},
+    "prisma_migrations_rows_delta": 1,
+    "migration_47_rows": [
+      {
+        "migration_name": "20261229120000_trading_intelligence_user_cascades",
+        "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+        "started_at": "2026-12-24T22:39:25.590191+00:00",
+        "finished_at": null,
+        "rolled_back_at": null,
+        "applied_steps_count": 0,
+        "logs_head": "A migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 23503\n\nDatabase error:\nERROR: insert or update on table \"TradingBacktestRun\" violates foreign key constraint \"TradingBacktestRun_userId_fkey\"\nDETAIL: Key (userId)=(agent3-orphan-missing-user) is not present in table \"User\".\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E23503), message: \"insert or update on table \\\"TradingBacktestRun\\\" violates foreign key constraint \\\"TradingBacktestRun_userId_fkey\\\"\", detail: Some(\"Key (userId)=(agent3-orphan-missing-user) is not presen"
+      }
+    ]
+  },
+  "checks": {
+    "migration_47_failed_as_expected": true,
+    "error_is_fk_violation": true,
+    "orphan_rows_not_deleted": true,
+    "no_fk_created": true,
+    "migration_47_not_applied": true,
+    "no_row_count_changes_fail": true
+  },
+  "recovery": {
+    "failed_row_present": true,
+    "resolve": {
+      "rc": 0,
+      "stdout": "Prisma schema loaded from packages/database/prisma/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_negative\", schema \"public\" at \"127.0.0.1:55432\"\n\nMigration 20261229120000_trading_intelligence_user_cascades marked as rolled back.\n\n",
+      "stderr": ""
+    },
+    "retry": {
+      "label": "negative-recovered",
+      "git": {
+        "git_head": "adc52236f596374ae50153952698f9340bfcc898",
+        "git_branch": "prep/2.18.11-rehearsal",
+        "git_status_short": "?? docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-DEPLOYMENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-UPGRADE-PLAN.md\n?? docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md",
+        "captured_at": "2026-12-24T22:39:28.995165Z"
+      },
+      "from_step": 47,
+      "to_step": 47,
+      "completed_at": "2026-12-24T22:39:28.995191Z",
+      "results": [
+        {
+          "step": 47,
+          "migration_name": "20261229120000_trading_intelligence_user_cascades",
+          "expected_sha256": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+          "wall_start": "2026-12-24T22:39:27.469653Z",
+          "wall_end": "2026-12-24T22:39:28.931354Z",
+          "deploy_rc": 0,
+          "deploy_duration_ms": 1447.5,
+          "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/negative-orphans/tmp/schema-step47-1431035/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_negative\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261229120000_trading_intelligence_user_cascades/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+          "deploy_stderr": "",
+          "lock_summary": {
+            "sample_interval_target_s": 0.01,
+            "sample_count": 146,
+            "sample_errors": [],
+            "relations_locked_modes": {
+              "TradingBacktestRun": [
+                "AccessShareLock|granted=True",
+                "ShareRowExclusiveLock|granted=True"
+              ],
+              "User": [
+                "ShareRowExclusiveLock|granted=True"
+              ]
+            },
+            "lock_mode_observations": {
+              "TradingBacktestRun|AccessShareLock|granted=True": 1,
+              "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 1,
+              "User|ShareRowExclusiveLock|granted=True": 1
+            },
+            "ungranted_lock_observations": [],
+            "blocked_activity_observations": []
+          },
+          "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/negative-orphans/locks-negative-recovered-step47.jsonl",
+          "prisma_migration_timing": {
+            "started_at": "2026-12-24T22:39:28.859476+00:00",
+            "finished_at": "2026-12-24T22:39:28.873223+00:00",
+            "wall_ms": 13.7,
+            "applied_steps_count": 1,
+            "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+            "rolled_back_at": null
+          },
+          "prisma_migration_row": [
+            {
+              "migration_name": "20261229120000_trading_intelligence_user_cascades",
+              "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+              "started_at": "2026-12-24T22:39:25.590191+00:00",
+              "finished_at": null,
+              "rolled_back_at": "2026-12-24T22:39:27.42478+00:00",
+              "applied_steps_count": 0,
+              "logs_head": "A migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20261229120000_trading_intelligence_user_cascades\n\nDatabase error code: 23503\n\nDatabase error:\nERROR: insert or update on table \"TradingBacktestRun\" violates foreign key constraint \"TradingBacktestRun_userId_fkey\"\nDETAIL: Key (userId)=(agent3-orphan-missing-user) is not present in table \"User\".\n\nDbError { severity: \"ERROR\", parsed_severity: Some(Error), code: SqlState(E23503), message: \"insert or update on table \\\"TradingBacktestRun\\\" violates foreign key constraint \\\"TradingBacktestRun_userId_fkey\\\"\", detail: Some(\"Key (userId)=(agent3-orphan-missing-user) is not presen"
+            },
+            {
+              "migration_name": "20261229120000_trading_intelligence_user_cascades",
+              "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+              "started_at": "2026-12-24T22:39:28.859476+00:00",
+              "finished_at": "2026-12-24T22:39:28.873223+00:00",
+              "rolled_back_at": null,
+              "applied_steps_count": 1,
+              "logs_head": ""
+            }
+          ],
+          "failed": false
+        }
+      ]
+    },
+    "verify": {
+      "ok": true,
+      "failures": [],
+      "warnings": [
+        "rolled_back rows present: 1"
+      ]
+    },
+    "post_migrations": 47,
+    "post_fk_count": 2
+  }
+}

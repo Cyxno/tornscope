@@ -1,0 +1,62 @@
+{
+  "api_ready": [
+    200,
+    "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  ],
+  "ready": {
+    "status": 200,
+    "len": 61,
+    "location": null,
+    "body": "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  },
+  "health": {
+    "status": 200,
+    "len": 113,
+    "location": null,
+    "body": "{\"status\":\"ok\",\"version\":\"2.18.11\",\"gitSha\":\"a91322816c70d83d0ed8b2f32841dbedc436e1e0\",\"environment\":\"Rehearsal\"}"
+  },
+  "web-health": {
+    "status": 200,
+    "len": 113,
+    "location": null,
+    "body": "{\"status\":\"ok\",\"version\":\"2.18.11\",\"gitSha\":\"a91322816c70d83d0ed8b2f32841dbedc436e1e0\",\"environment\":\"Rehearsal\"}"
+  },
+  "web-ready": {
+    "status": 200,
+    "len": 61,
+    "location": null,
+    "body": "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  },
+  "web-root": {
+    "status": 302,
+    "len": 0,
+    "location": null
+  },
+  "web-changelog": {
+    "status": 200,
+    "len": 210327,
+    "location": null,
+    "has_21811": true,
+    "has_current": true
+  },
+  "api_me": {
+    "status": 200,
+    "body": "{\"userId\":\"cmy277c610000ny8wcsxcb7h6\",\"displayName\":\"Guest dcaf13\",\"timezone\":\"UTC\",\"isDemo\":false,\"capabilities\":null,\"accessType\":null,\"accessLevel\":null,\"act"
+  },
+  "catalog": {
+    "status": 200,
+    "body": "[{\"itemId\":206,\"name\":\"Xanax\",\"type\":\"Drug\",\"marketPrice\":838377,\"priceUpdatedAt\":1797811202}]"
+  },
+  "backtests_get": {
+    "status": 200,
+    "body": "[]"
+  },
+  "backtests_compare_invalid": {
+    "status": 400,
+    "body": "{\"error\":{\"code\":\"validation_error\",\"message\":\"Request validation failed\",\"details\":{\"ids\":[\"Provide 2..5 run IDs\"]}}}"
+  },
+  "webproxy_me": {
+    "status": 425,
+    "len": 112
+  }
+}

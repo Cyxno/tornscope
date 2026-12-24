@@ -1,0 +1,7 @@
+Prisma schema loaded from prisma/schema.prisma
+Datasource "db": PostgreSQL database "agent5_repro", schema "public" at "127.0.0.1:55432"
+
+42 migrations found in prisma/migrations
+
+
+No pending migrations to apply.
