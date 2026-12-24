@@ -48,6 +48,13 @@ type Db = ReturnType<typeof getPrismaClient>;
 
 const sec = (d: Date | null | undefined): number | null => (d ? Math.floor(d.getTime() / 1000) : null);
 const num = (b: bigint | null | undefined): number | null => (b == null ? null : Number(b));
+/**
+ * 2.18.6: Prisma stores `timestamp without time zone` columns as UTC wall
+ * time, but a raw-query JS Date parameter is bound as session-local wall time.
+ * Format an explicit UTC timestamp literal for raw SQL comparisons so they
+ * match the stored value on non-UTC PostgreSQL sessions too.
+ */
+const utcWallTimestamp = (d: Date): string => d.toISOString().replace("T", " ").replace("Z", "");
 
 export interface CatalogRow {
   itemId: number;
@@ -58,7 +65,7 @@ export interface CatalogRow {
   circulation?: bigint | null;
 }
 
-async function loadCatalogByIds(db: Db, ids: readonly number[]): Promise<Map<number, CatalogRow>> {
+async function loadCatalogByIds(db: Db | Prisma.TransactionClient, ids: readonly number[]): Promise<Map<number, CatalogRow>> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Map();
   const rows = await db.tornItemCatalog.findMany({
@@ -485,15 +492,28 @@ export async function getOpportunities(
  * in the DTO); top signals reuse the shared scan cache instead of a nested
  * getOpportunities(limit:5) rescan. Read-only over catalog/snapshots.
  */
-export async function getMarketOverview(userId: string): Promise<MarketOverviewResponse> {
-  const db = getPrismaClient();
-  const nowMs = Date.now();
+export interface MarketOverviewDeps {
+  /** Test seam for transaction-isolated/timezone-controlled reads; production uses the singleton. */
+  db?: Db | Prisma.TransactionClient;
+  /** Test seam for a frozen clock; production uses Date.now(). */
+  nowMs?: number;
+}
+
+export async function getMarketOverview(userId: string, deps: MarketOverviewDeps = {}): Promise<MarketOverviewResponse> {
+  const db = deps.db ?? getPrismaClient();
+  const nowMs = deps.nowMs ?? Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   // AUD-02: ONE exact window (summarizer constants) bounds bucket SQL, the
   // mover prefilter and the points fetch alike — future rows beyond the
   // tolerance never count toward distinct days anywhere below.
   const since30 = new Date(nowMs - DEAL_WINDOW_30D_SECONDS * 1000);
   const untilFuture = new Date(nowMs + DEAL_FUTURE_TOLERANCE_SECONDS * 1000);
+  // 2.18.6: raw bucket/prefilter SQL compares timestamp-without-time-zone
+  // columns, so bind explicit UTC wall-time literals for the same window.
+  // The ORM queries below keep JS Dates (Prisma converts those to UTC wall
+  // time correctly for the column type).
+  const since30Utc = utcWallTimestamp(since30);
+  const untilFutureUtc = utcWallTimestamp(untilFuture);
   void userId; // top signals are user-independent (no per-user flags in the DTO)
 
   const [catalogTotal, catalogPriced] = await Promise.all([
@@ -513,7 +533,7 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
       count(*) FILTER (WHERE d >= 7) AS cand7,
       count(*) FILTER (WHERE d >= 14) AS cand14
     FROM (SELECT count(DISTINCT "observedDay") AS d FROM "TornItemPriceSnapshot"
-          WHERE "observedAt" >= ${since30} AND "observedAt" <= ${untilFuture} GROUP BY "itemId") per_item`;
+          WHERE "observedAt" >= ${since30Utc}::timestamp AND "observedAt" <= ${untilFutureUtc}::timestamp GROUP BY "itemId") per_item`;
   const agg = aggRows[0];
   const buckets = bucketRows[0];
 
@@ -523,7 +543,7 @@ export async function getMarketOverview(userId: string): Promise<MarketOverviewR
   // in-window points matches the summarizer's distinct-UTC-day count.
   const candidateRows = await db.$queryRaw<Array<{ itemId: number }>>`
     SELECT "itemId" FROM "TornItemPriceSnapshot"
-    WHERE "observedAt" >= ${since30} AND "observedAt" <= ${untilFuture}
+    WHERE "observedAt" >= ${since30Utc}::timestamp AND "observedAt" <= ${untilFutureUtc}::timestamp
     GROUP BY "itemId" HAVING count(DISTINCT "observedDay") >= ${DEAL_MIN_DISTINCT_DAYS_30D}
     ORDER BY "itemId"
     LIMIT ${MOVER_CANDIDATE_LIMIT + 1}`;

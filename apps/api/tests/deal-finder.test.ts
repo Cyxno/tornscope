@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomBytes } from "node:crypto";
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, Prisma } from "@tornscope/database";
 import {
   createSavedDeal,
   deleteSavedDeal,
@@ -688,6 +688,71 @@ suite("deal finder service", () => {
       await cleanupItem(INSIDE);
       await cleanupItem(OUTSIDE);
     }
+  });
+
+  it("2.18.6: market overview raw window uses UTC wall time on a Europe/Amsterdam session", async () => {
+    const INSIDE_AMS = 989_110;
+    const OUTSIDE_AMS = 989_111;
+    // Whole-second frozen clock so the ±1s boundary is deterministic.
+    const frozenNow = Math.floor(Date.now() / 1_000) * 1_000;
+    const dayMs = DAY_MS;
+    await db.$transaction(
+      async (tx) => {
+        // Force the database session through a non-UTC timezone whose offset
+        // is +1h; Prisma still stores timestamp columns as UTC wall time.
+        await tx.$executeRawUnsafe("SET LOCAL TIME ZONE 'Europe/Amsterdam'");
+        const before = await getMarketOverview(userA, { db: tx, nowMs: frozenNow });
+        await tx.tornItemCatalog.createMany({
+          data: [
+            // A large 7d move makes the inside item rank in the top movers
+            // despite unrelated fixtures in the shared database.
+            { itemId: INSIDE_AMS, name: "P1 Amsterdam Inside", type: "Plushie", marketPrice: 10_000n },
+            { itemId: OUTSIDE_AMS, name: "P1 Amsterdam Outside", type: "Plushie", marketPrice: 1000n },
+          ],
+        });
+        const recent: Array<{ itemId: number; price: bigint; observedAt: Date; observedDay: Date; source: string; quality: string }> = [];
+        for (const itemId of [INSIDE_AMS, OUTSIDE_AMS]) {
+          for (const daysAgo of [1, 2, 3, 4, 5, 6]) {
+            const observedAt = new Date(frozenNow - daysAgo * dayMs);
+            // Inside item rises 10x over the 7d window (1000 -> 10000) so
+            // its mover delta is large; outside remains flat.
+            const price = itemId === INSIDE_AMS && daysAgo <= 2 ? 10_000n : 1000n;
+            recent.push({
+              itemId,
+              price,
+              observedAt,
+              observedDay: new Date(Date.UTC(observedAt.getUTCFullYear(), observedAt.getUTCMonth(), observedAt.getUTCDate())),
+              source: "torn_items_market_price",
+              quality: "observed",
+            });
+          }
+        }
+        await tx.tornItemPriceSnapshot.createMany({ data: recent });
+        const boundary = (itemId: number, at: Date) => ({
+          itemId,
+          price: 1000n,
+          observedAt: at,
+          observedDay: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())),
+          source: "torn_items_market_price",
+          quality: "observed",
+        });
+        await tx.tornItemPriceSnapshot.createMany({
+          data: [
+            boundary(INSIDE_AMS, new Date(frozenNow - 30 * dayMs + 1_000)),
+            boundary(OUTSIDE_AMS, new Date(frozenNow - 30 * dayMs - 1_000)),
+          ],
+        });
+        clearDealFinderCaches();
+        const after = await getMarketOverview(userA, { db: tx, nowMs: frozenNow });
+        // Only the just-inside item gains a 7th in-window UTC day; the
+        // just-outside item stays at 6. Under the old raw Date binding on a
+        // +1h session, the inside snapshot shifted outside the window.
+        expect(after.coverage.itemsWith7DistinctDays - before.coverage.itemsWith7DistinctDays).toBe(1);
+        expect(after.topMovers7d.some((m) => m.itemId === INSIDE_AMS)).toBe(true);
+        expect(after.topMovers7d.some((m) => m.itemId === OUTSIDE_AMS)).toBe(false);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 10_000, timeout: 30_000 },
+    );
   });
 
   it("P1-1 buckets: UTC midnight straddle counts two distinct UTC days", async () => {
