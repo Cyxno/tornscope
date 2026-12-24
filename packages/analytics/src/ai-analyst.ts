@@ -120,24 +120,36 @@ const NUMERIC_MARKER = /[\p{N}\p{Sc}%‰‱]/u;
 // letters were able to break the magnitude/unit word scan or masquerade as
 // operators. Exact cited tokens still accept their own NFKC-compatible forms.
 const MAGNITUDE_OR_UNIT =
-  /\b(?:(?:thousand|million|billion|trillion|quadrillion|quintillion|sextillion|septillion|octillion|nonillion|decillion|undecillion|duodecillion|hundred)(?:s|fold|folds|th|ths)?|milliard(?:s|fold|folds)?|billiard(?!s)|mln|bln|trn|trln|bn|mn|mm|mmm|k|m|b|mil|mio|mrd|miljoen|miljard|usd|eur|gbp|cad|aud|chf|jpy|cny|inr|btc|eth|sats|permil(?:le)?|euros?|pounds?|yen|cents?|coins?|dollars?|percent(?:s|age|ages)?|pct|bps?|ppm|ppb|ppt|procent|pourcent|prozent|porcentaje|lakh(?:s|fold|folds)?|crore(?:s|fold|folds)?|googol(?:s)?)\b/iu;
+  /\b(?:(?:thousand|million|billion|trillion|quadrillion|quintillion|sextillion|septillion|octillion|nonillion|decillion|undecillion|duodecillion|tredecillion|hundred)(?:s|fold|folds|th|ths)?|milliard(?:s|fold|folds)?|billiard(?!s)|mln|bln|trn|trln|bn|mn|mm|mmm|k|m|b|mil|mio|mrd|miljoen|miljard|usd|eur|gbp|cad|aud|chf|jpy|cny|inr|btc|eth|sats|permil(?:le)?|euros?|pounds?|yen|cents?|coins?|dollars?|percent(?:s|age|ages)?|pct|bps?|thds?|ppm|ppmv|ppb|ppt|procent|pourcent|prozent|porcentaje|lakh(?:s|fold|folds)?|crore(?:s|fold|folds)?|dozen(?:fold|folds|th|ths)|score(?:fold|folds|th|ths)|googol(?:s)?)\b/iu;
 // Multi-word scale/ratio units may be written with whitespace, underscores,
 // hyphens or punctuation in between (`basis points`, `basis_points`,
-// `basis-points`, `basis.pts`, `per cent`, `per-mille`, ...).
+// `basis-points`, `basis.pts`, `basis: points`, `basis (points)`, `per cent`,
+// `per-mille`, ...). A period is only a separator when not followed by
+// whitespace, so cross-sentence `basis. Points` is not treated as a unit.
 const COMPOUND_MAGNITUDE_OR_UNIT =
-  /\b(?:basis[\s_\p{Pd}.,/]+(?:points?|pts?)|per[\s_\p{Pd}.,/]+(?:cent|mille?))\b/iu;
+  /\b(?:basis(?:[\s_\p{Pd},:;/()]|\.(?!\s))*(?:points?|pts?)|per(?:[\s_\p{Pd},:;/()]|\.(?!\s))*(?:cent|mille?))\b/iu;
 // Ambiguous short/ordinary words are treated as units only when they follow a
 // consumed fact token with no intervening letters/digits (`$420 x`,
 // `$420 (grand)`, `$420/x`, `$420 — times`), never in harmless prose such as
-// "at times", "a large move", "risk score", "dozens of trades", "billiards
-// table", "x-ray" or "large-cap". Words whose underscored/compact form is an
-// ordinary word (`x_ray`, `large_cap`, `t_shirt`, `grand_opening`, ...) are
-// checked on the original and underscore-removed forms only, not on an
-// underscore-to-space expansion.
+// "at times", "a large move", "x-ray" or "large-cap". Words whose
+// underscored/compact form is an ordinary word (`x_ray`, `large_cap`,
+// `t_shirt`, `grand_opening`, ...) are checked on the original and
+// underscore-removed forms only, not on an underscore-to-space expansion.
 const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
-  `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:(?:t|tn|x|pc|large|grand|times|gross|myriad|kilos?|megas?|percentiles?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])|(?:dozens?|scores?)(?!\\s+of\\b)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}]))`,
+  `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:t|tn|x|pc|large|grand|times)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])`,
   "iu"
 );
+// Common words that are units only when they end the residual prose claim
+// (`... guaranteed dozen`, `... score`, `... gross`) rather than in ordinary
+// collocations (`dozens of trades`, `risk score`, `gross margin`, `myriad
+// factors`, `percentile rank`). Checked on original and underscore-removed
+// forms so `d_ozen`, `dozen_s`, `s_core`, `score_s` are still rejected.
+const TRAILING_AMBIGUOUS_UNIT =
+  /\b(?:gross(?:es)?|myriads?|kilos?|megas?|gigas?|teras?|percentiles?|dozens?|scores?|satoshis?|bitcoins?|bucks?)[\s.,;:!?…'"“”‘’()[\]{}]*$/iu;
+const SAFE_TRAILING_SCORE =
+  /\b(?:risk|credit|top|test|quality|high|low|final|overall|health|composite|sentiment|signal|trust)\s+$/i;
+const SAFE_TRAILING_PERCENTILE =
+  /\b(?:high|low|top|bottom|first|last|same|median|average|overall)\s+$/i;
 const WORD_INTERNAL_DASH = /(?<=\p{L})\p{Pd}(?=\p{L})/gu;
 const TOKEN_BOUNDARY_BLOCK = /[\p{L}\p{N}\p{M}_\p{S}\p{Pd}]/u;
 const UNICODE_CONTROL = /\p{C}/u;
@@ -312,6 +324,16 @@ function isAllowedResidualCharacter(char: string): boolean {
   );
 }
 
+function hasDisallowedTrailingAmbiguousUnit(scan: string): boolean {
+  const match = TRAILING_AMBIGUOUS_UNIT.exec(scan);
+  if (!match) return false;
+  const word = match[0].replace(/[^A-Za-z]+$/g, "").toLowerCase();
+  const prefix = scan.slice(0, match.index);
+  if (/^scores?$/.test(word) && SAFE_TRAILING_SCORE.test(prefix)) return false;
+  if (/^percentiles?$/.test(word) && SAFE_TRAILING_PERCENTILE.test(prefix)) return false;
+  return true;
+}
+
 /**
  * Strict residual-prose check. No numeric/symbol/control character is allowed
  * outside exact consumed fact tokens. Dashes are contextual: word internal, a
@@ -402,18 +424,22 @@ function residualProseIsSupported(stream: string, allowDecomposedMarks = false):
   // (`mil_lion`, `per_cent`, `US_D`, `basis_points`) are prose separators, but
   // they must not break recognition of a magnitude/unit word during this scan.
   // Scan the original and underscore-removed forms for single-word units and
-  // the raw stream for multi-word compound units; do not expand underscores to
-  // spaces for ambiguous-unit matching (`x_ray`, `large_cap`, `k_means`, ...).
+  // all normalized forms for multi-word compound units; do not expand
+  // underscores to spaces for ambiguous-unit matching (`x_ray`, `large_cap`,
+  // `k_means`, ...).
   const dashCollapsed = stream.replace(WORD_INTERNAL_DASH, "");
   const compactScan = stream.replace(WORD_INTERNAL_DASH, "").replace(/_/g, "");
   if (
     MAGNITUDE_OR_UNIT.test(dashCollapsed) ||
     MAGNITUDE_OR_UNIT.test(compactScan) ||
-    COMPOUND_MAGNITUDE_OR_UNIT.test(stream)
+    COMPOUND_MAGNITUDE_OR_UNIT.test(stream) ||
+    COMPOUND_MAGNITUDE_OR_UNIT.test(dashCollapsed) ||
+    COMPOUND_MAGNITUDE_OR_UNIT.test(compactScan)
   ) {
     return false;
   }
   if (ADJACENT_AMBIGUOUS_UNIT.test(dashCollapsed) || ADJACENT_AMBIGUOUS_UNIT.test(compactScan)) return false;
+  if (hasDisallowedTrailingAmbiguousUnit(dashCollapsed) || hasDisallowedTrailingAmbiguousUnit(compactScan)) return false;
   return !NUMERIC_MARKER.test(stream);
 }
 

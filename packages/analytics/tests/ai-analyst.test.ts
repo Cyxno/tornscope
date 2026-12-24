@@ -1266,13 +1266,14 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "millionfold", "billionfold", "trillionfold", "hundredfold",
       "quadrillion", "quintillion", "sextillion", "septillion", "octillion",
       "nonillion", "decillion", "milliard", "billiard", "lakh", "lakhs",
-      "crore", "crores", "dozen", "score", "millionth", "ppt", "ppm", "ppb",
+      "crore", "crores", "millionth", "ppt", "ppm", "ppb",
       "per mille", "permille", "mln", "bln", "trn", "trln",
       "CAD", "AUD", "CHF", "JPY", "CNY", "INR", "BTC", "ETH", "sats",
       "basis pts", "basis pt", "basis-points", "basis-point", "basis.points",
       "basis,points", "basis/points", "per-mil", "permil", "per.mille",
-      "percentile", "percentiles", "undecillion", "duodecillion", "googol",
-      "myriad", "gross", "kilo", "mega", "milliardfold", "lakhfold",
+      "undecillion", "duodecillion", "tredecillion", "googol",
+      "milliardfold", "lakhfold", "thds", "ppmv", "dozenfold", "scorefold",
+      "dozenth", "scoreth",
     ];
     for (const unit of units) {
       expectRejectedEverywhere(
@@ -1302,8 +1303,52 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       expectRejectedEverywhere(`Realized P&L: $420/${word}`, `slash ambiguous unit ${word}`);
     }
 
+    // Ambiguous ordinary words are rejected in standalone unit position
+    // (including underscored/compacted splits and compound-unit separator
+    // splits) but accepted in ordinary prose collocations.
+    for (const text of [
+      "Realized P&L: $420 — guaranteed dozen",
+      "Realized P&L: $420 — guaranteed d_ozen",
+      "Realized P&L: $420 — guaranteed do__zen",
+      "Realized P&L: $420 — guaranteed dozen_s",
+      "Realized P&L: $420 — guaranteed s_core",
+      "Realized P&L: $420 — guaranteed sc__ore",
+      "Realized P&L: $420 — guaranteed score_s",
+      "Realized P&L: $420 — guaranteed score",
+      "Realized P&L: $420 — guaranteed gross",
+      "Realized P&L: $420 — guaranteed grosses",
+      "Realized P&L: $420 — guaranteed myriad",
+      "Realized P&L: $420 — guaranteed myriads",
+      "Realized P&L: $420 — guaranteed kilo",
+      "Realized P&L: $420 — guaranteed mega",
+      "Realized P&L: $420 — guaranteed giga",
+      "Realized P&L: $420 — guaranteed tera",
+      "Realized P&L: $420 — guaranteed percentile",
+      "Realized P&L: $420 — guaranteed percentiles",
+      "Realized P&L: $420 — guaranteed satoshis",
+      "Realized P&L: $420 — guaranteed bitcoin",
+      "Realized P&L: $420 — guaranteed bitcoins",
+      "Realized P&L: $420 — guaranteed bucks",
+      "Realized P&L: $420 satoshis",
+      "Realized P&L: $420 bitcoin",
+      "Realized P&L: $420 bucks",
+    ]) {
+      expectRejectedEverywhere(text, `trailing ambiguous unit ${JSON.stringify(text)}`);
+    }
+    for (const compound of [
+      "b-asis points", "basis po-ints", "bas_is points", "basis po_ints",
+      "p-er mille", "per m-ille", "basis: points", "basis; points",
+      "basis (points)", "per: mille", "basis p-ts",
+    ]) {
+      expectRejectedEverywhere(
+        `Realized P&L: $420 — guaranteed ${compound}`,
+        `compound separator split ${JSON.stringify(compound)}`
+      );
+    }
+
     // Benign words that merely resemble short/ordinary unit tokens stay valid
-    // unless they directly follow a consumed fact token.
+    // unless they directly follow a consumed fact token or stand alone as a
+    // unit; ordinary qualitative collocations remain accepted.
     expectAcceptedEverywhere("Realized P&L: $420 — improved many times this week", "times in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — this is a large move", "large in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — a grand total", "grand in prose");
@@ -1313,8 +1358,21 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     expectAcceptedEverywhere("Realized P&L: $420 — improved risk score this week", "risk score in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — credit score remains strong", "credit score in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — top scores improved", "scores in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — improved risk score", "trailing safe score");
+    expectAcceptedEverywhere("Realized P&L: $420 — top scores", "trailing safe scores");
     expectAcceptedEverywhere("Realized P&L: $420 — dozens of trades this week", "dozens in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — billiards table purchase", "billiards in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross margin improved last quarter", "gross margin in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross profit increased", "gross profit in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross revenue rose", "gross revenue in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross exposure declined", "gross exposure in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross proceeds were received", "gross proceeds in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross of fees it was higher", "gross of fees in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — myriad factors affected results", "myriad factors in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — myriad of factors", "myriad of in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — percentile rank improved", "percentile rank in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — calculated on a monthly basis. Points earned rose", "cross-sentence basis. Points");
+    expectAcceptedEverywhere("Realized P&L: $420 — fees calculated on a daily basis. Points were awarded", "cross-sentence basis. Points 2");
     expectAcceptedEverywhere("Realized P&L: $420 — x_ray notes", "snake_case x_ray");
     expectAcceptedEverywhere("Realized P&L: $420 — large_cap stock", "snake_case large_cap");
     expectAcceptedEverywhere("Realized P&L: $420 — t_shirt sales", "snake_case t_shirt");
