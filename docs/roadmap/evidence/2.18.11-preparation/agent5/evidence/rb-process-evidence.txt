@@ -1,0 +1,27 @@
+== api pid=1559829 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+== worker pid=1559830 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+== web pid=1559831 alive=True
+Uid:	1500	1500	1500	1500
+Gid:	1500	1500	1500	1500
+Groups:	 
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
+NoNewPrivs:	1
+listeners 38921: 0100007F:9809
+listeners 38922: 0100007F:980A
+stopped worker rc=0
+stopped web rc=0
+after-stop listeners 38921: 
+after-stop listeners 38922: 

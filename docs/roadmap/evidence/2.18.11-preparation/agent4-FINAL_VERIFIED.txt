@@ -1,0 +1,36 @@
+FINAL_VERIFIED
+Timestamp: 2026-12-24T23:29:34Z (post-test final; verification window 23:26:44-23:29:34Z)
+Production unchanged: YES
+Isolation valid: YES
+
+PRODUCTION (read-only SSH; no writes/pulls/HTTP/exec):
+- 5/5 tornscope containers running+healthy; IDs/created/started/image IDs/restarts/health match 22:42:09Z audit; 5 in docker ps.
+- watchtower 9cb1642b... unchanged, running/healthy/restarts=0, same 6 log lines, next run 2026-12-25 04:00 CET (03:00Z) future.
+- compose sha256 f7b61dc50b445dc30a9f5f3c3fd00120275af65ca63736cc4fd14a01bd3866f6; compose ls still tornscope running(5) with same two config files; postgres label drift unchanged.
+- latest backup still pre-20261221-040001 (sql.gz 24,657,633 B; SHA256SUMS 75093cad4d746a94f7df86732ca6fed83aafc587b480a2be06725b6caecf022b); no newer backup dir; backup-cron unchanged.
+- docker events since 22:42:09Z lifecycle filters: NO tornscope/watchtower events.
+
+ISOLATION / CANONICAL:
+- PG 16.16 127.0.0.1:55432 + Redis 7.4.12 127.0.0.1:56379 up, loopback only; status.sh rc=0; no non-loopback rehearsal sockets; docker socket absent.
+- Latest selftest log 23:02:41Z PASS: status_rc=0, netguard_test_rc=0, failures=0, uid=1500, CapEff=0, NoNewPrivs=1. Not rerun post-test to preserve 233-line strict host log.
+- strict netguard.so sha256 98bcf882c308f73784e1a428228fd6f60d059a699e91f15812742e31fc2d5e11 unchanged; runas/run-candidate/run-candidate-testdns/run-rollback-guarded unchanged; 4 rootfs guard hashes match strict.
+- host netguard.log 233 lines sha256 cd1643d9ace84d4f3aab3b67be441cd656bceb8f596e123d2510865c61178aa5; testdns log separate 2711 lines sha256 358766c61692ed179817c26052de0ae98ec8dd08016f78391b94aceaacb1dcc8; launcher 199, netguard-test 30.
+- rollback rootfs logs: api baseline 4 lines sha256 13c4b4e9f1b8092f0cad46648eff2f14b448680135b742c05569588856d9e237; worker/web/migrator absent.
+- app ports 38511/38512/38611/38612/38711/38712/38811/38812: 0 sockets; no live app/guard/candidate processes (only 6 PG + 1 Redis normal processes).
+- canonical DB tornscope_rehearsal: 59/59 public tables, 595,149 total rows, 47/47 migrations applied (0 unfinished/rolled back), User=640, synthetic agent*-users=0, 3 new tables=0. Matches Agent3 baseline.
+- disposable agent2_*/agent3_*/tornscope_rehearsal_test DBs remain separate on isolated PG.
+
+ANOMALY / NOTES (no action; do not kill):
+- Defunct zombies observed: 117 rehearsal-owned (70 node, 41 esbuild, 3 postgres, 3 redis-server), all reparented to PID 1; host total 3,155 (root 3,036, postgres 2, rehearsal 117). Differs from expected 9; no kills performed. Ports closed; no live app/guard.
+- No other production or isolation drift.
+
+EVIDENCE (agent4/logs/):
+- posttest-prod-audit.txt sha256 6fe500007842be5bbb5921d333ada067e1834caa04c3c747feb85cedb7c67197
+- posttest-prod-events.txt sha256 9e5c96ef8acd90f16b264b4d85f3c16e3b8511a300a288601f336ae601bf17bd
+- posttest-local-isolation.txt sha256 6095e41b02fb85ae77fda5b188b1f5d490478f1158fd1d80689f48c3ed419208
+- posttest-canonical-counts.txt sha256 d9831dd4ac8876eb07ead0c3b236bd7b154033dc6761b257fbf4c7a847e798a5
+- posttest-status-summary.txt sha256 ccccec635a956d1a8e35dcce6f26ac3a0094b9e5fec7333b68b2c2a912dbc94c
+- posttest-hashes.txt (final file hashes)
+- agent4/report.md section: "Post-test final verification (read-only)".
+
+Secret scan: 107 files under agent4 + isolated/env.json + run-rollback-guarded; isolated secret values hits=0; production .env never read.

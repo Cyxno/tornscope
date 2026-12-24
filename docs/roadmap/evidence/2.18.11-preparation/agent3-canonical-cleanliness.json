@@ -1,0 +1,15 @@
+{
+  "database": "tornscope_rehearsal",
+  "user_total": 640,
+  "synthetic_users": 0,
+  "backtest_rows": 0,
+  "ai_rows": 0,
+  "sale_rows": 0,
+  "migration_rows": 47,
+  "applied": 47,
+  "rolled_back": 0,
+  "unfinished": 0,
+  "synthetic_backtest": 0,
+  "synthetic_ai": 0,
+  "circulation_nulls": 0
+}

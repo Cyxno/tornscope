@@ -1,0 +1,29 @@
+final check 2026-12-24T23:39:00Z
+--- canonical (read-only)
+tables=59|migr=47|rows=595149|users=640|bt=0|ai=0
+--- agent5_repro (read-only)
+tables=59|migr=47|rows=586701|rollcheck=1/1
+--- strict netguard log
+cd1643d9ace84d4f3aab3b67be441cd656bceb8f596e123d2510865c61178aa5  /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard.log
+98bcf882c308f73784e1a428228fd6f60d059a699e91f15812742e31fc2d5e11  /tmp/opencode/prep-2.18.11/isolated/netguard/netguard.so
+1233613a1f98c93b335c02a7a9692cdf4d0658f0a33eefdcea5ce0464b4a9385  /tmp/opencode/prep-2.18.11/isolated/bin/runas
+a2cb7e5c25124e64b69b923860cd0c2f60b78d6542c801df224518cbd54fcd28  /tmp/opencode/prep-2.18.11/isolated/bin/run-candidate
+da03c438bbbfeca97fb6a96068ef90a9de110f78fdcc38ffc6c2fc90beb7cda1  /tmp/opencode/prep-2.18.11/isolated/bin/run-candidate-testdns
+bc325eea6bfb60531270f44a8e154d6b0fc8ce3495a5c3f6af8e67c513a9e70a  /tmp/opencode/prep-2.18.11/isolated/bin/run-rollback-guarded
+      233 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard.log
+     2711 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard-testdns.log
+      199 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard-testdns-launcher.log
+     3143 total
+--- listeners
+00000000:1000 00000000:18EB 0100007F:1538 0100007F:C0DE 0100007F:D888 0100007F:DC3B 0B00007F:AA5D 
+--- live rehearsal procs
+(end)
+--- git status
+a91322816c70d83d0ed8b2f32841dbedc436e1e0
+?? docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md
+?? docs/roadmap/2.18.11-PRODUCTION-DEPLOYMENT-AUDIT.md
+?? docs/roadmap/2.18.11-PRODUCTION-PREPARATION-AND-REHEARSAL.md
+?? docs/roadmap/2.18.11-PRODUCTION-UPGRADE-PLAN.md
+?? docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md
+?? docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md
+?? docs/roadmap/evidence/

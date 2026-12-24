@@ -1,0 +1,78 @@
+{
+  "api_ready": [
+    200,
+    "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  ],
+  "ready": {
+    "status": 200,
+    "len": 61,
+    "location": null,
+    "body": "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  },
+  "health": {
+    "status": 200,
+    "len": 112,
+    "location": null,
+    "body": "{\"status\":\"ok\",\"version\":\"2.17.0\",\"gitSha\":\"f03b23811a9d968cd04b9dc333943b26b8e88646\",\"environment\":\"Rehearsal\"}"
+  },
+  "web-health": {
+    "status": 200,
+    "len": 112,
+    "location": null,
+    "body": "{\"status\":\"ok\",\"version\":\"2.17.0\",\"gitSha\":\"f03b23811a9d968cd04b9dc333943b26b8e88646\",\"environment\":\"Rehearsal\"}"
+  },
+  "web-ready": {
+    "status": 200,
+    "len": 61,
+    "location": null,
+    "body": "{\"status\":\"ready\",\"database\":\"ok\",\"redis\":\"ok\",\"worker\":\"ok\"}"
+  },
+  "web-root": {
+    "status": 302,
+    "len": 0,
+    "location": null
+  },
+  "web-changelog": {
+    "status": 200,
+    "len": 203755,
+    "location": null,
+    "has_21811": false,
+    "has_2170": true
+  },
+  "api_me": {
+    "status": 200,
+    "body": "{\"userId\":\"cmy278moa0000nyklb3kn0cuv\",\"displayName\":\"Guest 335503\",\"timezone\":\"UTC\",\"isDemo\":false,\"capabilities\":null,\"accessType\":null,\"accessLevel\":null,\"act"
+  },
+  "catalog": {
+    "status": 200,
+    "body": "[{\"itemId\":206,\"name\":\"Xanax\",\"type\":\"Drug\",\"marketPrice\":838377,\"priceUpdatedAt\":1797811202}]"
+  },
+  "backtests_get": {
+    "status": 404,
+    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"Route not found\"}}"
+  },
+  "backtests_post": {
+    "status": 404,
+    "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"Route not found\"}}"
+  },
+  "webproxy_me": {
+    "status": 200,
+    "len": 447
+  },
+  "netguard": {
+    "strict_lines": [
+      233,
+      233
+    ],
+    "rootfs_before": {
+      "api": 4,
+      "worker": 0,
+      "web": 0
+    },
+    "rootfs_after": {
+      "api": 4,
+      "worker": 0,
+      "web": 0
+    }
+  }
+}

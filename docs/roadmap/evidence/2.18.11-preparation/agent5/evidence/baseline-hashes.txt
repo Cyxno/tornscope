@@ -1,0 +1,19 @@
+2026-12-24T23:31:52Z
+98bcf882c308f73784e1a428228fd6f60d059a699e91f15812742e31fc2d5e11  /tmp/opencode/prep-2.18.11/isolated/netguard/netguard.so
+1233613a1f98c93b335c02a7a9692cdf4d0658f0a33eefdcea5ce0464b4a9385  /tmp/opencode/prep-2.18.11/isolated/bin/runas
+a2cb7e5c25124e64b69b923860cd0c2f60b78d6542c801df224518cbd54fcd28  /tmp/opencode/prep-2.18.11/isolated/bin/run-candidate
+da03c438bbbfeca97fb6a96068ef90a9de110f78fdcc38ffc6c2fc90beb7cda1  /tmp/opencode/prep-2.18.11/isolated/bin/run-candidate-testdns
+bc325eea6bfb60531270f44a8e154d6b0fc8ce3495a5c3f6af8e67c513a9e70a  /tmp/opencode/prep-2.18.11/isolated/bin/run-rollback-guarded
+3e775f13e11a8b95a66692245cd2f64b930205c4ea625da96e678763dee0de7a  /tmp/opencode/prep-2.18.11/isolated/netguard/netguard-testdns.so
+      233 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard.log
+     2711 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard-testdns.log
+      199 /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard-testdns-launcher.log
+     3143 total
+cd1643d9ace84d4f3aab3b67be441cd656bceb8f596e123d2510865c61178aa5  /tmp/opencode/prep-2.18.11/isolated/logs/netguard/netguard.log
+total 344
+drwxr-x---    2 rehearsal rehearsal       116 Dec 24 23:55 .
+drwxr-xr-x    5 root     root           185 Dec 24 23:25 ..
+-rw-r--r--    1 root     root          1778 Dec 25 00:02 netguard-test.log
+-rw-r--r--    1 root     root         39623 Dec 25 00:12 netguard-testdns-launcher.log
+-rw-r--r--    1 rehearsal rehearsal    289755 Dec 25 00:12 netguard-testdns.log
+-rw-r--r--    1 rehearsal rehearsal     14638 Dec 25 00:02 netguard.log

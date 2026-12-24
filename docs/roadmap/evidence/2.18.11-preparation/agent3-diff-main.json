@@ -1,0 +1,38 @@
+{
+  "before_label": "main-pre",
+  "after_label": "main-post",
+  "before_migrations_applied": 42,
+  "after_migrations_applied": 47,
+  "tables_before": 55,
+  "tables_after": 58,
+  "total_rows_before": 595144,
+  "total_rows_after": 595149,
+  "changed": [
+    {
+      "table": "_prisma_migrations",
+      "before": 42,
+      "after": 47,
+      "delta": 5
+    }
+  ],
+  "new_tables": [
+    {
+      "table": "AiAnalystQuery",
+      "after": 0
+    },
+    {
+      "table": "TornItemSaleObservation",
+      "after": 0
+    },
+    {
+      "table": "TradingBacktestRun",
+      "after": 0
+    }
+  ],
+  "removed_tables": [],
+  "checksum_mismatches_after": [],
+  "orphans_after": {
+    "TradingBacktestRun": 0,
+    "AiAnalystQuery": 0
+  }
+}

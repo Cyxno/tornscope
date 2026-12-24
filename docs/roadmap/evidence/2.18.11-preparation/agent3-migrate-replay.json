@@ -1,0 +1,247 @@
+{
+  "label": "replay",
+  "git": {
+    "git_head": "adc52236f596374ae50153952698f9340bfcc898",
+    "git_branch": "prep/2.18.11-rehearsal",
+    "git_status_short": "?? docs/roadmap/2.18.10-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-DEPLOYMENT-AUDIT.md\n?? docs/roadmap/2.18.11-PRODUCTION-UPGRADE-PLAN.md\n?? docs/roadmap/2.18.8-INDEPENDENT-AUDIT.md\n?? docs/roadmap/2.18.9-INDEPENDENT-AUDIT.md",
+    "captured_at": "2026-12-24T22:37:14.343778Z"
+  },
+  "from_step": 43,
+  "to_step": 47,
+  "completed_at": "2026-12-24T22:37:14.343796Z",
+  "results": [
+    {
+      "step": 43,
+      "migration_name": "20261224120000_trading_intelligence_circulation",
+      "expected_sha256": "7c659e356a4d4890e9b7041ff03cea5af28234be10369c0a9f20df7f742b8f17",
+      "wall_start": "2026-12-24T22:37:07.877674Z",
+      "wall_end": "2026-12-24T22:37:09.139496Z",
+      "deploy_rc": 0,
+      "deploy_duration_ms": 1244.6,
+      "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/replay/tmp/schema-step43-1425070/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_replay\", schema \"public\" at \"127.0.0.1:55432\"\n\n43 migrations found in prisma/migrations\n\nApplying migration `20261224120000_trading_intelligence_circulation`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261224120000_trading_intelligence_circulation/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+      "deploy_stderr": "",
+      "lock_summary": {
+        "sample_interval_target_s": 0.01,
+        "sample_count": 126,
+        "sample_errors": [],
+        "relations_locked_modes": {
+          "TornItemCatalog": [
+            "AccessExclusiveLock|granted=True"
+          ],
+          "TornItemPriceSnapshot": [
+            "AccessExclusiveLock|granted=True"
+          ]
+        },
+        "lock_mode_observations": {
+          "TornItemCatalog|AccessExclusiveLock|granted=True": 1,
+          "TornItemPriceSnapshot|AccessExclusiveLock|granted=True": 1
+        },
+        "ungranted_lock_observations": [],
+        "blocked_activity_observations": []
+      },
+      "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/replay/locks-replay-step43.jsonl",
+      "prisma_migration_timing": {
+        "started_at": "2026-12-24T22:37:09.06355+00:00",
+        "finished_at": "2026-12-24T22:37:09.087983+00:00",
+        "wall_ms": 24.4,
+        "applied_steps_count": 1,
+        "checksum": "7c659e356a4d4890e9b7041ff03cea5af28234be10369c0a9f20df7f742b8f17",
+        "rolled_back_at": null
+      },
+      "prisma_migration_row": [
+        {
+          "migration_name": "20261224120000_trading_intelligence_circulation",
+          "checksum": "7c659e356a4d4890e9b7041ff03cea5af28234be10369c0a9f20df7f742b8f17",
+          "started_at": "2026-12-24T22:37:09.06355+00:00",
+          "finished_at": "2026-12-24T22:37:09.087983+00:00",
+          "rolled_back_at": null,
+          "applied_steps_count": 1,
+          "logs_head": ""
+        }
+      ],
+      "failed": false
+    },
+    {
+      "step": 44,
+      "migration_name": "20261225120000_market_sale_observations",
+      "expected_sha256": "d1dcb1372c7ffa46089c00c2276cc0c7428c092cf5a239214d2bcbcd853a55e3",
+      "wall_start": "2026-12-24T22:37:09.177245Z",
+      "wall_end": "2026-12-24T22:37:10.451842Z",
+      "deploy_rc": 0,
+      "deploy_duration_ms": 1253.8,
+      "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/replay/tmp/schema-step44-1425070/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_replay\", schema \"public\" at \"127.0.0.1:55432\"\n\n44 migrations found in prisma/migrations\n\nApplying migration `20261225120000_market_sale_observations`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261225120000_market_sale_observations/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+      "deploy_stderr": "",
+      "lock_summary": {
+        "sample_interval_target_s": 0.01,
+        "sample_count": 127,
+        "sample_errors": [],
+        "relations_locked_modes": {
+          "TornItemSaleObservation": [
+            "AccessExclusiveLock|granted=True",
+            "ShareLock|granted=True"
+          ]
+        },
+        "lock_mode_observations": {
+          "TornItemSaleObservation|AccessExclusiveLock|granted=True": 1,
+          "TornItemSaleObservation|ShareLock|granted=True": 1
+        },
+        "ungranted_lock_observations": [],
+        "blocked_activity_observations": []
+      },
+      "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/replay/locks-replay-step44.jsonl",
+      "prisma_migration_timing": {
+        "started_at": "2026-12-24T22:37:10.388644+00:00",
+        "finished_at": "2026-12-24T22:37:10.410152+00:00",
+        "wall_ms": 21.5,
+        "applied_steps_count": 1,
+        "checksum": "d1dcb1372c7ffa46089c00c2276cc0c7428c092cf5a239214d2bcbcd853a55e3",
+        "rolled_back_at": null
+      },
+      "prisma_migration_row": [
+        {
+          "migration_name": "20261225120000_market_sale_observations",
+          "checksum": "d1dcb1372c7ffa46089c00c2276cc0c7428c092cf5a239214d2bcbcd853a55e3",
+          "started_at": "2026-12-24T22:37:10.388644+00:00",
+          "finished_at": "2026-12-24T22:37:10.410152+00:00",
+          "rolled_back_at": null,
+          "applied_steps_count": 1,
+          "logs_head": ""
+        }
+      ],
+      "failed": false
+    },
+    {
+      "step": 45,
+      "migration_name": "20261227120000_trading_backtest_runs",
+      "expected_sha256": "87bd9222870db7fa3f34dba83dd2ede205ae78ce53d189d1c94fbcf475284ba5",
+      "wall_start": "2026-12-24T22:37:10.503122Z",
+      "wall_end": "2026-12-24T22:37:11.736166Z",
+      "deploy_rc": 0,
+      "deploy_duration_ms": 1217.3,
+      "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/replay/tmp/schema-step45-1425070/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_replay\", schema \"public\" at \"127.0.0.1:55432\"\n\n45 migrations found in prisma/migrations\n\nApplying migration `20261227120000_trading_backtest_runs`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261227120000_trading_backtest_runs/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+      "deploy_stderr": "",
+      "lock_summary": {
+        "sample_interval_target_s": 0.01,
+        "sample_count": 123,
+        "sample_errors": [],
+        "relations_locked_modes": {},
+        "lock_mode_observations": {},
+        "ungranted_lock_observations": [],
+        "blocked_activity_observations": []
+      },
+      "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/replay/locks-replay-step45.jsonl",
+      "prisma_migration_timing": {
+        "started_at": "2026-12-24T22:37:11.686875+00:00",
+        "finished_at": "2026-12-24T22:37:11.694263+00:00",
+        "wall_ms": 7.4,
+        "applied_steps_count": 1,
+        "checksum": "87bd9222870db7fa3f34dba83dd2ede205ae78ce53d189d1c94fbcf475284ba5",
+        "rolled_back_at": null
+      },
+      "prisma_migration_row": [
+        {
+          "migration_name": "20261227120000_trading_backtest_runs",
+          "checksum": "87bd9222870db7fa3f34dba83dd2ede205ae78ce53d189d1c94fbcf475284ba5",
+          "started_at": "2026-12-24T22:37:11.686875+00:00",
+          "finished_at": "2026-12-24T22:37:11.694263+00:00",
+          "rolled_back_at": null,
+          "applied_steps_count": 1,
+          "logs_head": ""
+        }
+      ],
+      "failed": false
+    },
+    {
+      "step": 46,
+      "migration_name": "20261228120000_ai_analyst_audit",
+      "expected_sha256": "81d9f0cba1e2c36a298aec015599cfd3411000cbe9aebda36537dc562ef990a9",
+      "wall_start": "2026-12-24T22:37:11.770585Z",
+      "wall_end": "2026-12-24T22:37:12.995473Z",
+      "deploy_rc": 0,
+      "deploy_duration_ms": 1208.1,
+      "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/replay/tmp/schema-step46-1425070/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_replay\", schema \"public\" at \"127.0.0.1:55432\"\n\n46 migrations found in prisma/migrations\n\nApplying migration `20261228120000_ai_analyst_audit`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261228120000_ai_analyst_audit/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+      "deploy_stderr": "",
+      "lock_summary": {
+        "sample_interval_target_s": 0.01,
+        "sample_count": 122,
+        "sample_errors": [],
+        "relations_locked_modes": {},
+        "lock_mode_observations": {},
+        "ungranted_lock_observations": [],
+        "blocked_activity_observations": []
+      },
+      "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/replay/locks-replay-step46.jsonl",
+      "prisma_migration_timing": {
+        "started_at": "2026-12-24T22:37:12.946398+00:00",
+        "finished_at": "2026-12-24T22:37:12.960083+00:00",
+        "wall_ms": 13.7,
+        "applied_steps_count": 1,
+        "checksum": "81d9f0cba1e2c36a298aec015599cfd3411000cbe9aebda36537dc562ef990a9",
+        "rolled_back_at": null
+      },
+      "prisma_migration_row": [
+        {
+          "migration_name": "20261228120000_ai_analyst_audit",
+          "checksum": "81d9f0cba1e2c36a298aec015599cfd3411000cbe9aebda36537dc562ef990a9",
+          "started_at": "2026-12-24T22:37:12.946398+00:00",
+          "finished_at": "2026-12-24T22:37:12.960083+00:00",
+          "rolled_back_at": null,
+          "applied_steps_count": 1,
+          "logs_head": ""
+        }
+      ],
+      "failed": false
+    },
+    {
+      "step": 47,
+      "migration_name": "20261229120000_trading_intelligence_user_cascades",
+      "expected_sha256": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+      "wall_start": "2026-12-24T22:37:13.033360Z",
+      "wall_end": "2026-12-24T22:37:14.294466Z",
+      "deploy_rc": 0,
+      "deploy_duration_ms": 1240.6,
+      "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/replay/tmp/schema-step47-1425070/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_replay\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261229120000_trading_intelligence_user_cascades/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+      "deploy_stderr": "",
+      "lock_summary": {
+        "sample_interval_target_s": 0.01,
+        "sample_count": 125,
+        "sample_errors": [],
+        "relations_locked_modes": {
+          "TradingBacktestRun": [
+            "ShareRowExclusiveLock|granted=True"
+          ],
+          "User": [
+            "ShareRowExclusiveLock|granted=True"
+          ]
+        },
+        "lock_mode_observations": {
+          "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 1,
+          "User|ShareRowExclusiveLock|granted=True": 1
+        },
+        "ungranted_lock_observations": [],
+        "blocked_activity_observations": []
+      },
+      "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/replay/locks-replay-step47.jsonl",
+      "prisma_migration_timing": {
+        "started_at": "2026-12-24T22:37:14.233992+00:00",
+        "finished_at": "2026-12-24T22:37:14.251644+00:00",
+        "wall_ms": 17.7,
+        "applied_steps_count": 1,
+        "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+        "rolled_back_at": null
+      },
+      "prisma_migration_row": [
+        {
+          "migration_name": "20261229120000_trading_intelligence_user_cascades",
+          "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+          "started_at": "2026-12-24T22:37:14.233992+00:00",
+          "finished_at": "2026-12-24T22:37:14.251644+00:00",
+          "rolled_back_at": null,
+          "applied_steps_count": 1,
+          "logs_head": ""
+        }
+      ],
+      "failed": false
+    }
+  ]
+}

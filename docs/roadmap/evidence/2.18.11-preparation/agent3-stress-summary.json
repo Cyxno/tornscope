@@ -1,0 +1,339 @@
+{
+  "started_at": "2026-12-24T22:37:39.081118Z",
+  "finished_at": "2026-12-24T22:37:40.624019Z",
+  "rows_seeded_per_table": 200000,
+  "seed_duration_ms": 4536.7,
+  "seed_snapshot_tables": {
+    "TradingBacktestRun": 200000,
+    "AiAnalystQuery": 200000,
+    "User": 641
+  },
+  "post_rowcounts": {
+    "TradingBacktestRun": 200000,
+    "AiAnalystQuery": 200000,
+    "User": 641,
+    "TornItemSaleObservation": 0
+  },
+  "row_count_changes_seeded_to_post_excluding_prisma": [],
+  "prisma_migrations_row_delta": {
+    "before": 46,
+    "after": 47,
+    "delta": 1
+  },
+  "migration_result": {
+    "step": 47,
+    "migration_name": "20261229120000_trading_intelligence_user_cascades",
+    "expected_sha256": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+    "wall_start": "2026-12-24T22:37:39.088717Z",
+    "wall_end": "2026-12-24T22:37:40.524665Z",
+    "deploy_rc": 0,
+    "deploy_duration_ms": 1414.5,
+    "deploy_stdout_tail": "Prisma schema loaded from ../../../../tmp/opencode/prep-2.18.11/agent3/results/stress/tmp/schema-step47-1426514/schema.prisma\nDatasource \"db\": PostgreSQL database \"agent3_stress\", schema \"public\" at \"127.0.0.1:55432\"\n\n47 migrations found in prisma/migrations\n\nApplying migration `20261229120000_trading_intelligence_user_cascades`\n\nThe following migration(s) have been applied:\n\nmigrations/\n  \u2514\u2500 20261229120000_trading_intelligence_user_cascades/\n    \u2514\u2500 migration.sql\n      \nAll migrations have been successfully applied.\n",
+    "deploy_stderr": "",
+    "lock_summary": {
+      "sample_interval_target_s": 0.01,
+      "sample_count": 143,
+      "sample_errors": [],
+      "relations_locked_modes": {
+        "AiAnalystQuery": [
+          "AccessShareLock|granted=True",
+          "RowExclusiveLock|granted=False",
+          "RowExclusiveLock|granted=True",
+          "ShareRowExclusiveLock|granted=True"
+        ],
+        "TradingBacktestRun": [
+          "AccessShareLock|granted=True",
+          "ShareRowExclusiveLock|granted=True"
+        ],
+        "User": [
+          "AccessShareLock|granted=True",
+          "RowExclusiveLock|granted=False",
+          "RowExclusiveLock|granted=True",
+          "RowShareLock|granted=True",
+          "ShareRowExclusiveLock|granted=False",
+          "ShareRowExclusiveLock|granted=True"
+        ]
+      },
+      "lock_mode_observations": {
+        "AiAnalystQuery|AccessShareLock|granted=True": 3,
+        "AiAnalystQuery|RowExclusiveLock|granted=False": 2,
+        "AiAnalystQuery|RowExclusiveLock|granted=True": 44,
+        "AiAnalystQuery|ShareRowExclusiveLock|granted=True": 3,
+        "TradingBacktestRun|AccessShareLock|granted=True": 6,
+        "TradingBacktestRun|ShareRowExclusiveLock|granted=True": 7,
+        "User|AccessShareLock|granted=True": 15,
+        "User|RowExclusiveLock|granted=False": 4,
+        "User|RowExclusiveLock|granted=True": 81,
+        "User|RowShareLock|granted=True": 8,
+        "User|ShareRowExclusiveLock|granted=False": 1,
+        "User|ShareRowExclusiveLock|granted=True": 6
+      },
+      "ungranted_lock_observations": [
+        {
+          "ts": "2026-12-24T22:37:40.399981+00:00",
+          "pid": 1427019,
+          "relation": "User",
+          "mode": "ShareRowExclusiveLock",
+          "granted": false,
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.430109+00:00",
+          "pid": 1427030,
+          "relation": "User",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.440054+00:00",
+          "pid": 1427030,
+          "relation": "User",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.449797+00:00",
+          "pid": 1427034,
+          "relation": "AiAnalystQuery",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"AiAnalystQuery\" (id, \"userId\", mode, \"questionHash\", \"toolsCalled\", \"evidenceClasses\", \"citationCount\", status, \"durationMs\") VALUES ('agent3-writer-audit-1426514-67', 'agent3-stress-user', 'determini"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.449797+00:00",
+          "pid": 1427030,
+          "relation": "User",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.459682+00:00",
+          "pid": 1427034,
+          "relation": "AiAnalystQuery",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"AiAnalystQuery\" (id, \"userId\", mode, \"questionHash\", \"toolsCalled\", \"evidenceClasses\", \"citationCount\", status, \"durationMs\") VALUES ('agent3-writer-audit-1426514-67', 'agent3-stress-user', 'determini"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.459682+00:00",
+          "pid": 1427030,
+          "relation": "User",
+          "mode": "RowExclusiveLock",
+          "granted": false,
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        }
+      ],
+      "blocked_activity_observations": [
+        {
+          "ts": "2026-12-24T22:37:40.399981+00:00",
+          "pid": 1427019,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427021
+          ],
+          "query": "-- 2.18.5 corrective patch: add real user FKs with ON DELETE CASCADE to the\n-- two 2.18.3/2.18.4 audit tables. Previously loose `userId` strings left\n-- backtest runs and AI query audit rows orphaned when a user was dele"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.430109+00:00",
+          "pid": 1427030,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.440054+00:00",
+          "pid": 1427030,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.449797+00:00",
+          "pid": 1427034,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"AiAnalystQuery\" (id, \"userId\", mode, \"questionHash\", \"toolsCalled\", \"evidenceClasses\", \"citationCount\", status, \"durationMs\") VALUES ('agent3-writer-audit-1426514-67', 'agent3-stress-user', 'determini"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.449797+00:00",
+          "pid": 1427030,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.459682+00:00",
+          "pid": 1427034,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"AiAnalystQuery\" (id, \"userId\", mode, \"questionHash\", \"toolsCalled\", \"evidenceClasses\", \"citationCount\", status, \"durationMs\") VALUES ('agent3-writer-audit-1426514-67', 'agent3-stress-user', 'determini"
+        },
+        {
+          "ts": "2026-12-24T22:37:40.459682+00:00",
+          "pid": 1427030,
+          "state": "active",
+          "wait_event_type": "Lock",
+          "wait_event": "relation",
+          "blocking": [
+            1427019
+          ],
+          "query": "BEGIN; INSERT INTO \"User\" (id, \"displayName\", role, \"updatedAt\") VALUES ('agent3-writer-1426514-38', 'Agent3 Writer', 'user', now()); UPDATE \"User\" SET \"displayName\" = 'Agent3 Writer Updated' WHERE id = 'agent3-writer-14"
+        }
+      ]
+    },
+    "lock_samples_file": "/tmp/opencode/prep-2.18.11/agent3/results/stress/locks-stress-47-step47.jsonl",
+    "prisma_migration_timing": {
+      "started_at": "2026-12-24T22:37:40.387757+00:00",
+      "finished_at": "2026-12-24T22:37:40.474764+00:00",
+      "wall_ms": 87.0,
+      "applied_steps_count": 1,
+      "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+      "rolled_back_at": null
+    },
+    "prisma_migration_row": [
+      {
+        "migration_name": "20261229120000_trading_intelligence_user_cascades",
+        "checksum": "75eb6d772bfdb8a6a9cb4c34c7dda67da1105bf1918c9b24871ad51985377d53",
+        "started_at": "2026-12-24T22:37:40.387757+00:00",
+        "finished_at": "2026-12-24T22:37:40.474764+00:00",
+        "rolled_back_at": null,
+        "applied_steps_count": 1,
+        "logs_head": ""
+      }
+    ],
+    "failed": false
+  },
+  "concurrency": {
+    "user": {
+      "total_ops": 55,
+      "ok_ops": 55,
+      "failed_ops": 0,
+      "duration_stats_all": {
+        "count": 55,
+        "min_ms": 25.35,
+        "median_ms": 34.56,
+        "p95_ms": 56.86,
+        "max_ms": 111.25,
+        "mean_ms": 37.86
+      },
+      "ops_overlapping_migration_window": 34,
+      "overlap_ops_stats": {
+        "count": 34,
+        "min_ms": 27.82,
+        "median_ms": 38.56,
+        "p95_ms": 57.55,
+        "max_ms": 111.25,
+        "mean_ms": 42.53
+      },
+      "max_observed_duration_op": {
+        "op": "user_insert_update_delete_txn",
+        "seq": 19,
+        "start": "2026-12-24T22:37:39.477626Z",
+        "end": "2026-12-24T22:37:39.588892Z",
+        "duration_ms": 111.25,
+        "ok": true,
+        "error": "",
+        "overlap_with_migration_ms": 111.27
+      }
+    },
+    "audit": {
+      "total_ops": 97,
+      "ok_ops": 97,
+      "failed_ops": 0,
+      "duration_stats_all": {
+        "count": 97,
+        "min_ms": 11.37,
+        "median_ms": 18.09,
+        "p95_ms": 26.26,
+        "max_ms": 90.45,
+        "mean_ms": 19.09
+      },
+      "ops_overlapping_migration_window": 58,
+      "overlap_ops_stats": {
+        "count": 58,
+        "min_ms": 12.56,
+        "median_ms": 19.46,
+        "p95_ms": 27.79,
+        "max_ms": 90.45,
+        "mean_ms": 21.49
+      },
+      "max_observed_duration_op": {
+        "op": "ai_audit_insert_delete_txn",
+        "seq": 35,
+        "start": "2026-12-24T22:37:39.537524Z",
+        "end": "2026-12-24T22:37:39.628004Z",
+        "duration_ms": 90.45,
+        "ok": true,
+        "error": "",
+        "overlap_with_migration_ms": 90.48
+      }
+    },
+    "reader": {
+      "total_ops": 92,
+      "ok_ops": 92,
+      "failed_ops": 0,
+      "duration_stats_all": {
+        "count": 92,
+        "min_ms": 11.41,
+        "median_ms": 15.84,
+        "p95_ms": 17.8,
+        "max_ms": 21.02,
+        "mean_ms": 15.41
+      },
+      "ops_overlapping_migration_window": 60,
+      "overlap_ops_stats": {
+        "count": 60,
+        "min_ms": 11.41,
+        "median_ms": 16.64,
+        "p95_ms": 17.89,
+        "max_ms": 21.02,
+        "mean_ms": 15.9
+      },
+      "max_observed_duration_op": {
+        "op": "select_count_user",
+        "start": "2026-12-24T22:37:40.233147Z",
+        "end": "2026-12-24T22:37:40.254199Z",
+        "duration_ms": 21.02,
+        "ok": true,
+        "error": "",
+        "overlap_with_migration_ms": 21.05
+      }
+    }
+  },
+  "writer_errors": [],
+  "verify": {
+    "ok": true,
+    "failures": [],
+    "warnings": []
+  },
+  "orphans": null,
+  "notes": [
+    "Stress measurements are from this synthetic separate copy only; not production measurements.",
+    "Writer threads use one psql subprocess per transaction, so per-op latency includes ~20-40ms client startup overhead."
+  ]
+}

@@ -1,0 +1,34 @@
+V2 FULL SUITE (pnpm test) — run-candidate-testdns --test-only, uid1500 + netguard-testdns v2
+workspace=/tmp/opencode/prep-2.18.11/isolated/apps-2.18.11-v2/test-workspace (a913228, only vitest.setup.ts Redis-URL patch)
+envfile=/tmp/opencode/prep-2.18.11/agent2/app-validation/envfiles-v2/tests.env
+db=tornscope_rehearsal_test redis_db=15
+
+Run 1: 2026-12-24T23:07:48Z–23:08:47Z, 58.95s, exit 1
+  Test Files  1 failed | 251 passed (252)
+  Tests       1 failed | 3133 passed (3134)
+  FAIL apps/api/tests/economy-analytics.test.ts > travel and drug consumption stay estimated and never merge into economic effect
+       expected ['consumption'] to deeply equal ['consumption','travel']
+  logs: v2-full-suite-run1.{stdout,stderr}.log, v2-full-suite-run1-run.json
+  targeted: economy alone 20/20 exit0 (10.41s); economy+golden pair 29/29 exit0 (12.52s)
+
+Run 2: 2026-12-24T23:10:12Z–23:11:20Z, 68.33s, exit 0
+  Test Files  252 passed (252)
+  Tests       3134 passed (3134)
+  logs: v2-full-suite-run2.{stdout,stderr}.log, v2-full-suite-run2-run.json
+
+Run 3: 2026-12-24T23:11:20Z–23:12:30Z, 70.60s, exit 1
+  Test Files  1 failed | 251 passed (252)
+  Tests       1 failed | 3133 passed (3134)
+  FAIL apps/api/tests/market-intelligence.test.ts > reports exact window bounds, supported coverage, no-sale days and provenance
+       PrismaClientKnownRequestError: Transaction failed due to a write conflict or a deadlock at tx.tornItemSaleObservation.deleteMany() line 197
+  logs: v2-full-suite-run3.{stdout,stderr}.log, v2-full-suite-run3-run.json
+  targeted: market-intelligence alone 11/11 exit0 (20.99s)
+
+Migration safety isolated: 2026-12-24T23:09:33Z–23:09:47Z, 13.32s, exit 0, 23/23 passed
+  logs: v2-migration-safety.{stdout,stderr}.log, v2-migration-safety-run.json
+
+Tests/source untouched: git HEAD a913228; git diff 03ae3d7 -- economy-analytics.test.ts golden-data.test.ts market-intelligence.test.ts is empty; workspace differs from repo only in vitest.setup.ts.
+
+Conclusion: v2 full suite can pass completely (Run 2: 3134/3134); Run 1/3 failures are pre-existing parallel shared-test-DB races (global catalog itemId 438 cleanup; sale-observation row lock conflict), each passing alone/pair. No product defect indicated; tests not modified or skipped.
+
+v1 failed full-suite artifacts preserved: logs/pnpm-test.{stdout,stderr}.log, test-runs-summary.txt, findings-v1.md.

@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "rc": 0,
+  "output": "BEGIN\nDO\n         check_name          | value \n-----------------------------+-------\n within_txn_disposable_users |     1\n(1 row)\n\nROLLBACK\n           check_name            | value \n---------------------------------+-------\n after_rollback_disposable_users |     0\n(1 row)\n\n          check_name          | value \n------------------------------+-------\n after_rollback_disposable_bt |     0\n(1 row)\n\n          check_name          | value \n------------------------------+-------\n after_rollback_disposable_ai |     0\n(1 row)\n\n\n-- stderr --\npsql:/tmp/opencode/prep-2.18.11/agent3/sql/60_cascade_test.sql:119: NOTICE:  AGENT3_CASCADE_TEST_OK: delete user cascades both audit tables; sibling user retained; orphan inserts rejected; ON UPDATE CASCADE propagated\n",
+  "captured_at": "2026-12-24T22:36:08.818220Z"
+}

@@ -1,0 +1,32 @@
+=== NOW ===
+2026-12-24T23:28:17Z
+=== ZOMBIES BY USER ===
+total_zombies=3155
+user postgres=2
+user rehearsa=117
+user root=3036
+=== PROD COMPARISON ===
+tornscope-api-1 MATCH 
+tornscope-postgres-1 MATCH 
+tornscope-redis-1 MATCH 
+tornscope-web-1 MATCH 
+tornscope-worker-1 MATCH 
+watchtower MATCH 
+all_six_container_fields_match= True
+tornscope_running_containers_in_ps= 5
+watchtower_log_count old= None new= 6
+watchtower_next_run_20261225_0300Z_present= True
+compose_hash_f7b61dc5= True
+=== PROD LIFECYCLE EVENTS ===
+NO_TORNSCOPE_OR_WATCHTOWER_LIFECYCLE_EVENTS
+drwx------ 2 root root 121 2026-12-21 04:00:04.664429044 +0100 /mnt/cache/appdata/tornscope/backups/pre-20261221-040001
+drwx------ 2 root root 121 2026-12-15 21:22:45.087338504 +0100 /mnt/cache/appdata/tornscope/backups/pre-20261215-212242
+drwx------ 2 root root 121 2026-12-15 18:48:47.483552432 +0100 /mnt/cache/appdata/tornscope/backups/pre-20261215-184844
+=== PRETEST/WRITE SECRET SCAN ===
+scanned_files= 105 secret_value_hits= 0
+=== EARLIER EVIDENCE HASHES ===
+6fe500007842be5bbb5921d333ada067e1834caa04c3c747feb85cedb7c67197  /tmp/opencode/prep-2.18.11/agent4/logs/posttest-prod-audit.txt
+9e5c96ef8acd90f16b264b4d85f3c16e3b8511a300a288601f336ae601bf17bd  /tmp/opencode/prep-2.18.11/agent4/logs/posttest-prod-events.txt
+6095e41b02fb85ae77fda5b188b1f5d490478f1158fd1d80689f48c3ed419208  /tmp/opencode/prep-2.18.11/agent4/logs/posttest-local-isolation.txt
+d9831dd4ac8876eb07ead0c3b236bd7b154033dc6761b257fbf4c7a847e798a5  /tmp/opencode/prep-2.18.11/agent4/logs/posttest-canonical-counts.txt
+13c4b4e9f1b8092f0cad46648eff2f14b448680135b742c05569588856d9e237  /tmp/opencode/prep-2.18.11/agent4/rollback-guard/api-rootfs-netguard-rollback.log

@@ -1,0 +1,9 @@
+started_utc=2026-12-24T22:31:56.765Z (derived from redirect file creation timestamp; busybox date lacks %N)
+ended_utc=2026-12-24T22:32:03.127Z (derived from stdout log final write timestamp)
+elapsed_ms=6362
+elapsed_seconds=6.362
+exit_code=0
+command=gzip -dc /tmp/opencode/prep-2.18.11/backup-source/pre-20261221-040001/tornscope-20261221-040001.sql.gz | /tmp/opencode/prep-2.18.11/isolated/bin/psql-rehearsal -X -v ON_ERROR_STOP=1 --single-transaction
+stdout_log=restore.stdout.log lines=436 bytes=5099
+stderr_log=restore.stderr.log lines=0 bytes=0
+notes=psql reported all statements successfully; no stderr; single transaction committed

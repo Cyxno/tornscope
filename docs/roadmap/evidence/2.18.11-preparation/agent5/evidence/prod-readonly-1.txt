@@ -1,0 +1,98 @@
+2026-12-24T23:35:57Z
+--- ps
+ict-cmdb-app-1|ict-cmdb-app|Up 2 hours (healthy)|26748a4e7b6df4c4feaa5a77bf82df7fcb16535d6d638ce1a014d829d543c7c5
+ict-cmdb-db-1|postgres:17-alpine|Up 10 hours (healthy)|474d703b2ba3e747c8933366d384b18de6d870a8104a7e07ab0e7bc5daaf99d1
+buildx_buildkit_tsb21700|moby/buildkit:buildx-stable-1|Up 10 hours|3ae83bb236d41edb493b6469e0528f4f17707c3c4e19ea23644e866adbd4148b
+SearXNG|searxng/searxng|Up 16 hours|c494c0c3fc7526f26580ac8ae808e0cdcc9da1f1b5ecca75eee2a3b9f36b0a9b
+homeassistant|lscr.io/linuxserver/homeassistant|Up 16 hours|52b4edaa18ec62fbf73d3e0e07985e1ee94e679d354bf873e3878c715d400666
+watchtower|ghcr.io/nicholas-fedor/watchtower:latest|Up 21 hours (healthy)|9cb1642b8357eae361730cd702903278f381da42501578baddd312bb2234a81f
+immich_server|ghcr.io/immich-app/immich-server:v4|Up 2 days (healthy)|ab4b4625783990052fdae9281ae903bd528add5f8138064113e64a0bfbcb9604
+immich_machine_learning|ghcr.io/immich-app/immich-machine-learning:v4|Up 2 days (healthy)|16a6fce78e48817fd32c3f39662040b2036e2797e8bd0cccdc264f2cb7ad5d34
+openchamber|ghcr.io/openchamber/openchamber:2.11.2|Up 2 days (healthy)|95a43d69a7312680f88873b3acf3269795da70d286ad33c215f818fdb0e2b5ac
+OpenCode|ghcr.io/anomalyco/opencode:2.6.7|Up 2 days|06686e23abb5e47266e7abdf7244ed0b523d8390ab012bc786bd652b4b427c2e
+mysql|mysql|Up 2 days|03240e44d28df618f03bf3eb3f03684c03d9b49d970160e5213d5758a59f5c62
+unraid-api-proxy|alpine/socat:latest|Up 2 days|2e4e2cf8be1e1df68a271915b947e65b93e1a88848522b00b07749615c2bedda
+ha-mcp|ghcr.io/homeassistant-ai/ha-mcp:9.5.0|Up 2 days|3a83e7bdf8539443d70483b5b80117cd58ff9c3564d7da7b584a4d559149d3ae
+docker-mcp|docker-mcp-http:2.3.1|Up 2 days|6426bc7fb3e821fe1d85d543c05946d340ac00e123925b4a2b5a3536bae78092
+AdGuard-Home-Unbound|ghcr.io/mainfrezzer/adguardhome|Up 3 days|2d32295145b92d5da1467b4bc21e38fa468742101e991ef1890601678685fbb4
+caddy-cloudflare|ghcr.io/rroller/caddy-cloudflare:2|Up 3 days|209304ae9f78d61b3a0942177a234fbfa9cebaa2dac37210d150e82c8b3a6542
+red-discordbot|phasecorex/red-discordbot:full|Up 3 days|394df388a92d9c2fc8ab33bc6c9c66a72fa0529cc6867270b21d3c9f4aa1f8a3
+spotweb|jgeusebroek/spotweb|Up 3 days|cd49a3027bda0290469853e53c50ca97eff21578c47622105994e4ddf2d46f50
+atvloadly|bitxeno/atvloadly:latest|Up 3 days|97c7be2688c7a1fc994f4bb7658484a37a7ed2891ae128416eabc01459a2dc2b
+immich_postgres|ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.3.0|Up 4 days (healthy)|c12b0243d1e9192767559993454f89a2b658fa7993fbb2129297296fb20e2bd5
+reostream|ghcr.io/volttech21/reostream:latest|Up 5 days|46fbdab48328d7354163775b2e32621721c4fc3ada82492335183de0e28d32da
+Crafty-4|arcadiatechnology/crafty-4|Up 6 days|934bf443193f43563182fc92552e5d9fdd732bef575a4b5bf93c36d159402299
+tornscope-postgres-1|postgres:16-alpine|Up 7 days (healthy)|e80c67886c40eee637900594f871c2a48c4ac6e8f378bc8f669b4660888afc12
+cloudreve-postgres|postgres:17-alpine|Up 7 days (healthy)|17916618964d0db4948a90dfbe60150e5c464401c9c55be8c1af8f77b4323e71
+cloudreve|cloudreve/cloudreve:latest|Up 7 days (healthy)|ee9aca2fc6106758ee94b5110e229d4b7600c573a1d25082c128c42dc62a75e6
+wikijs|requarks/wiki|Up 8 days|bd9b779b5d0f48a7d773bb1f085bf174372c6123ac8413a1ca2ae1934097281a
+Twitch-Channel-Points-Miner-Leander|rdavidoff/twitch-channel-points-miner-v2|Up 8 days|7988db2c71f3344ea5de4ec1df12f983bd5b6d6a2cf2680bbf2b9779f551118d
+Mosquitto|eclipse-mosquitto:2|Up 8 days|2c79323bb1106a1767ff8d4fdefc1c4793b224eef86074280a6e94f97834c38b
+frigate|ghcr.io/blakeblackshear/frigate:stable|Up 8 days (healthy)|384c003db2befdeba81caafad5ed5b25868df68edad405f788f94be89c8319ba
+AIOStreams|ghcr.io/viren070/aiostreams:latest|Up 8 days (healthy)|ed6470538d56254b5f99bb5a08c4daf6585df83cc21fecc9c9255551f591bf0c
+sheetslicer|ghcr.io/cyxno/dataflow:0.8.0|Up 9 days (healthy)|26ad9053210d30338256c6d711bdcf78f104045753376defd320722e5941b1e0
+tornscope-web-1|ghcr.io/cyxno/tornscope-web@sha256:32dec9af9d19a9a49189890a5139a78e5931048e8114d948f0824d195872fe1f|Up 9 days (healthy)|b41b3735c9a1647593d6cd9409c883a7644e51ed7f569457b15a3e615befec4d
+tornscope-worker-1|ghcr.io/cyxno/tornscope-worker@sha256:7557f3afc29da4bef35257df58e412e6dcd3134bf2dca5c173b7b8dbffa22b9c|Up 9 days (healthy)|76ca54a5380d6560328e56f2110fcf2c1c95a443db2156ff4493c1c9cf4ac05e
+tornscope-api-1|ghcr.io/cyxno/tornscope-api@sha256:3ac658b98e5e895569ead7de3233940e106a72123da7407821da1095aea4c798|Up 9 days (healthy)|11d99207050b8f3450250a2a14eb3a2efd7cdc3bceb4d224e1c0ffcc6fb17c90
+tornscope-redis-1|redis:7-alpine|Up 10 days (healthy)|09f0eabc2ba3cfe5c59b3054733f14b4e3a628ab2b7410c24a75b1869dcf3821
+honeygain|honeygain/honeygain|Up 11 days|bd0423196e92bcee2caee5c049dde019183e32072b41f4d5850720014c0b8988
+cloudreve-redis|redis:7-alpine|Up 11 days|b4b06b12837b72ab43e8c32e021d2dacdfefb1f665be7cb2196ce30c02cbbfe3
+phpmyadmin|phpmyadmin/phpmyadmin|Up 11 days|acaf4044363c6644ec65562b2a467fb9fca3268e6fab6799d32176be64f7bb8a
+Kopia|kopia/kopia|Up 11 days|61492a30caee368de2ee10e3333d9c53249cbfc0cfe0539da17f67fcd595cf8b
+pi-network-testnet2|pinetwork/pi-node-docker:community-v1.0-p25.2.2|Up 11 days|e84b8f01c80c77cb24d580e3c41dcc8624cb973a78587a4b63cd46cabd9ef989
+immich_redis|valkey/valkey:8-bookworm|Up 11 days|c58a5c074192b94135bce4c3e5da3fb6ae69e533133c943b97d1e92793b1073b
+--- compose ls
+NAME                STATUS                  CONFIG FILES
+cloudreve           running(3)              /boot/config/plugins/compose.manager/projects/Cloudreve/docker-compose.yml,/boot/config/plugins/compose.manager/projects/Cloudreve/docker-compose.override.yml
+ict-cmdb            exited(1), running(2)   /mnt/user/appdata/ict-cmdb/docker-compose.yml
+immich              running(4)              /boot/config/plugins/compose.manager/projects/Immich/docker-compose.yml,/boot/config/plugins/compose.manager/projects/Immich/docker-compose.override.yml
+sheetslicer         running(1)              /boot/config/plugins/compose.manager/projects/SheetSlicer/docker-compose.yml,/boot/config/plugins/compose.manager/projects/SheetSlicer/docker-compose.override.yml
+tornscope           running(5)              /workspace/tornscope/docker-compose.unraid.yml,/mnt/cache/appdata/tornscope/compose/docker-compose.yml
+--- compose sha
+f7b61dc50b445dc30a9f5f3c3fd00120275af65ca63736cc4fd14a01bd3866f6  /mnt/cache/appdata/tornscope/compose/docker-compose.yml
+--- backups
+total 129120
+drwxr-xr-x 14 root root     4096 Dec 21 04:00 .
+drwxr-xr-x  7 root root     4096 Dec 15 17:34 ..
+-rw-r--r--  1 root root     3736 Dec 21 04:00 backup-cron.log
+-rw-------  1 root root     1389 Nov  1 23:14 env-post-9d597a8-running-20261101-221454
+-rw-------  1 root root     1389 Nov  1 23:06 env-pre-9d597a8-20261101-220616
+drwxr-xr-x  2 root root      242 Dec 14 19:09 phase4-postgres-cleanup
+drwxr-xr-x  2 root root      158 Dec 11 10:20 pre-2.13.3-20261211-101956
+drwxr-xr-x  2 root root       93 Dec 12 13:57 pre-2.14.0-20261212-135704
+drwxr-xr-x  2 root root       81 Dec 12 15:23 pre-2.14.1-20261212-152322
+drwxr-xr-x  2 root root       81 Dec 12 17:41 pre-2.14.2-20261212-174059
+drwxr-xr-x  2 root root      134 Dec 13 00:44 pre-2.14.3-20261212-234400
+drwxr-xr-x  2 root root      134 Dec 14 15:18 pre-2.15.2-20261214-151834
+drwxr-xr-x  2 root root      134 Dec 14 15:38 pre-2.15.2-20261214-153803
+drwxr-xr-x  2 root root      158 Dec 14 23:45 pre-2.16.0-20261214-234520
+drwx------  2 root root      121 Dec 15 18:48 pre-20261215-184844
+drwx------  2 root root      121 Dec 15 21:22 pre-20261215-212242
+drwx------  2 root root      121 Dec 21 04:00 pre-20261221-040001
+-rw-------  1 root root 22940448 Dec 10 11:55 tornscope-pre-2.11.0-20261210-115535.dump
+-rw-------  1 root root 22946104 Dec 10 12:48 tornscope-pre-2.11.0-20261210-124842.dump
+-rw-------  1 root root 22986169 Dec 10 14:29 tornscope-pre-2.12.0-20261210-142954.dump
+-rw-------  1 root root 23021672 Dec 10 17:43 tornscope-pre-2.13.1-20261210-174306.dump
+-rw-------  1 root root 23032879 Dec 10 18:46 tornscope-pre-2.13.2-20261210-184559.dump
+-rw-r--r--  1 root root 16309591 Nov  1 23:06 tornscope-pre-9d597a8-20261101-220616.sql.gz
+-rw-r--r--  1 root root   948262 Dec 14 16:21 tornscope_test-phase2-audit-20261214.dump
+--- latest backup files
+total 24104
+drwx------  2 root root      121 Dec 21 04:00 .
+drwxr-xr-x 14 root root     4096 Dec 21 04:00 ..
+-rw-------  1 root root     1501 Dec 15 21:21 <env-hidden>
+-rw-r--r--  1 root root       99 Dec 21 04:00 SHA256SUMS
+-rw-------  1 root root      262 Dec 21 04:00 backup.meta
+-rw-r--r--  1 root root     7674 Dec 15 21:21 docker-compose.yml
+-rw-r--r--  1 root root 24657633 Dec 21 04:00 tornscope-20261221-040001.sql.gz
+--- SHA256SUMS
+75093cad4d746a94f7df86732ca6fed83aafc587b480a2be06725b6caecf022b  tornscope-20261221-040001.sql.gz
+--- meta
+format_version=1
+created_at=2026-12-21T03:00:04Z
+dump_name=tornscope-20261221-040001.sql.gz
+dump_size_bytes=24657633
+dump_sha256=75093cad4d746a94f7df86732ca6fed83aafc587b480a2be06725b6caecf022b
+compose_file=docker-compose.yml
+env_file=.env
+postgres_db=tornscope
