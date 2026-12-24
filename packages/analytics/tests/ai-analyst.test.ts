@@ -1346,6 +1346,40 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       );
     }
 
+    // Ambiguous ordinary unit words remain rejected directly after a token
+    // in unit/test-style contexts, including when another word follows, while
+    // their ordinary-prose collocations below remain valid.
+    const ordinaryUnitWords = [
+      "dozen", "dozens", "score", "scores", "gross", "grosses",
+      "myriad", "myriads", "percentile", "percentiles",
+      "kilo", "kilos", "mega", "megas", "giga", "gigas", "tera", "teras",
+      "satoshis", "bitcoin", "bitcoins", "bucks",
+    ];
+    for (const unit of ordinaryUnitWords) {
+      expectRejectedEverywhere(
+        `Realized P&L: $420 — expected $420 ${unit} growth`,
+        `unit context ${unit} before growth`
+      );
+      expectRejectedEverywhere(
+        `Realized P&L: $420 (${unit})`,
+        `parenthesized unit context ${unit}`
+      );
+    }
+    for (const text of [
+      "Realized P&L: $420 dozen shares",
+      "Realized P&L: $420 score points",
+      "Realized P&L: $420 score growth",
+      "Realized P&L: $420 gross growth",
+      "Realized P&L: $420 percentile growth",
+      "Realized P&L: $420 percentiles growth",
+      "Realized P&L: $420 kilo shares",
+      "Realized P&L: $420 mega growth",
+      "Realized P&L: $420 — expected $420 dozen growth",
+      "Realized P&L: $420 — expected $420 score growth",
+    ]) {
+      expectRejectedEverywhere(text, `adjacent ambiguous unit ${JSON.stringify(text)}`);
+    }
+
     // Benign words that merely resemble short/ordinary unit tokens stay valid
     // unless they directly follow a consumed fact token or stand alone as a
     // unit; ordinary qualitative collocations remain accepted.
@@ -1371,6 +1405,19 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     expectAcceptedEverywhere("Realized P&L: $420 — myriad factors affected results", "myriad factors in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — myriad of factors", "myriad of in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — percentile rank improved", "percentile rank in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — trades were opened by the dozens", "by the dozens in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — figures are shown gross", "shown gross in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — revenue is reported gross", "reported gross in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — improved risk-adjusted score", "risk-adjusted score in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — traders checked their scores", "their scores in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — model outputs scores", "outputs scores in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — rank is in the upper percentile", "upper percentile in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — strong percentile", "strong percentile in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — calculated on a monthly basis (points may vary)", "parenthetical points may vary");
+    expectAcceptedEverywhere("Realized P&L: $420 — fees were calculated on a monthly basis (points are separate)", "parenthetical points are separate");
+    expectAcceptedEverywhere("Realized P&L: $420 — clients paid big bucks", "big bucks in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — the possibilities are myriad", "are myriad in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — guaranteed gross margin", "guaranteed gross margin in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — calculated on a monthly basis. Points earned rose", "cross-sentence basis. Points");
     expectAcceptedEverywhere("Realized P&L: $420 — fees calculated on a daily basis. Points were awarded", "cross-sentence basis. Points 2");
     expectAcceptedEverywhere("Realized P&L: $420 — x_ray notes", "snake_case x_ray");

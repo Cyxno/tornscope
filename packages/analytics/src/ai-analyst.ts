@@ -126,8 +126,11 @@ const MAGNITUDE_OR_UNIT =
 // `basis-points`, `basis.pts`, `basis: points`, `basis (points)`, `per cent`,
 // `per-mille`, ...). A period is only a separator when not followed by
 // whitespace, so cross-sentence `basis. Points` is not treated as a unit.
+// Parentheses are only accepted when they wrap the unit word itself
+// (`basis (points)`), not ordinary prose such as `basis (points may vary)`;
+// a parenthesized unit must also be clause-final or followed by `growth`.
 const COMPOUND_MAGNITUDE_OR_UNIT =
-  /\b(?:basis(?:[\s_\p{Pd},:;/()]|\.(?!\s))*(?:points?|pts?)|per(?:[\s_\p{Pd},:;/()]|\.(?!\s))*(?:cent|mille?))\b/iu;
+  /\b(?:basis(?:[\s_\p{Pd},:;/]|\.(?!\s))*(?:\(\s*(?:points?|pts?)\s*\)(?=\s*(?:$|[.,;:!?…'"“”‘’()[\]{}]|growth\b))|(?:points?|pts?)(?![\p{L}\p{N}\p{M}_\p{Pd}]))|per(?:[\s_\p{Pd},:;/]|\.(?!\s))*(?:\(\s*(?:cent|mille?)\s*\)(?=\s*(?:$|[.,;:!?…'"“”‘’()[\]{}]|growth\b))|(?:cent|mille?)(?![\p{L}\p{N}\p{M}_\p{Pd}])))/iu;
 // Ambiguous short/ordinary words are treated as units only when they follow a
 // consumed fact token with no intervening letters/digits (`$420 x`,
 // `$420 (grand)`, `$420/x`, `$420 — times`), never in harmless prose such as
@@ -135,21 +138,25 @@ const COMPOUND_MAGNITUDE_OR_UNIT =
 // underscored/compact form is an ordinary word (`x_ray`, `large_cap`,
 // `t_shirt`, `grand_opening`, ...) are checked on the original and
 // underscore-removed forms only, not on an underscore-to-space expansion.
+// `gross`, `myriad(s)` and `percentile(s)` are adjectives/nouns in ordinary
+// finance prose (`gross margin`, `myriad factors`, `percentile rank`); they
+// are rejected directly after a token only when standalone/punctuated or
+// followed by `growth` (`$420 gross growth`, `$420 percentile growth`).
 const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
-  `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:t|tn|x|pc|large|grand|times)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])`,
+  `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:` +
+    `(?:t|tn|x|pc|large|grand|times|kilos?|megas?|gigas?|teras?|satoshis?|bitcoins?|bucks|grosses)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
+    `|(?:dozens?|scores?)(?!\\s+of\\b)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
+    `|(?:gross|myriads?|percentiles?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])(?=\\s*(?:$|[.,;:!?…'"“”‘’()[\\]{}${TOKEN_PLACEHOLDER}/]|growth\\b))` +
+  `)`,
   "iu"
 );
-// Common words that are units only when they end the residual prose claim
-// (`... guaranteed dozen`, `... score`, `... gross`) rather than in ordinary
-// collocations (`dozens of trades`, `risk score`, `gross margin`, `myriad
-// factors`, `percentile rank`). Checked on original and underscore-removed
-// forms so `d_ozen`, `dozen_s`, `s_core`, `score_s` are still rejected.
-const TRAILING_AMBIGUOUS_UNIT =
-  /\b(?:gross(?:es)?|myriads?|kilos?|megas?|gigas?|teras?|percentiles?|dozens?|scores?|satoshis?|bitcoins?|bucks?)[\s.,;:!?…'"“”‘’()[\]{}]*$/iu;
-const SAFE_TRAILING_SCORE =
-  /\b(?:risk|credit|top|test|quality|high|low|final|overall|health|composite|sentiment|signal|trust)\s+$/i;
-const SAFE_TRAILING_PERCENTILE =
-  /\b(?:high|low|top|bottom|first|last|same|median|average|overall)\s+$/i;
+// Non-adjacent ambiguous words in an explicitly hedged unit phrase
+// (`... guaranteed dozen`, `... guaranteed d_ozen`, `... guaranteed gross`,
+// `... guaranteed percentile (approx)`) are still unit context, while ordinary
+// prose (`risk-adjusted score`, `checked their scores`, `by the dozens`,
+// `figures are shown gross`, `possibilities are myriad`) remains accepted.
+const GUARANTEED_AMBIGUOUS_UNIT =
+  /\b(?:guaranteed|approximately|approx|roughly|nearly|almost)[^\p{L}\p{N}]+(?:dozens?|scores?|gross(?:es)?|myriads?|percentiles?|kilos?|megas?|gigas?|teras?|satoshis?|bitcoins?|bucks)(?![\p{L}\p{N}\p{M}_\p{Pd}])(?=\s*(?:$|[.,;:!?…'"“”‘’()[\]{}\uE000/]|growth\b))/iu;
 const WORD_INTERNAL_DASH = /(?<=\p{L})\p{Pd}(?=\p{L})/gu;
 const TOKEN_BOUNDARY_BLOCK = /[\p{L}\p{N}\p{M}_\p{S}\p{Pd}]/u;
 const UNICODE_CONTROL = /\p{C}/u;
@@ -324,16 +331,6 @@ function isAllowedResidualCharacter(char: string): boolean {
   );
 }
 
-function hasDisallowedTrailingAmbiguousUnit(scan: string): boolean {
-  const match = TRAILING_AMBIGUOUS_UNIT.exec(scan);
-  if (!match) return false;
-  const word = match[0].replace(/[^A-Za-z]+$/g, "").toLowerCase();
-  const prefix = scan.slice(0, match.index);
-  if (/^scores?$/.test(word) && SAFE_TRAILING_SCORE.test(prefix)) return false;
-  if (/^percentiles?$/.test(word) && SAFE_TRAILING_PERCENTILE.test(prefix)) return false;
-  return true;
-}
-
 /**
  * Strict residual-prose check. No numeric/symbol/control character is allowed
  * outside exact consumed fact tokens. Dashes are contextual: word internal, a
@@ -439,7 +436,7 @@ function residualProseIsSupported(stream: string, allowDecomposedMarks = false):
     return false;
   }
   if (ADJACENT_AMBIGUOUS_UNIT.test(dashCollapsed) || ADJACENT_AMBIGUOUS_UNIT.test(compactScan)) return false;
-  if (hasDisallowedTrailingAmbiguousUnit(dashCollapsed) || hasDisallowedTrailingAmbiguousUnit(compactScan)) return false;
+  if (GUARANTEED_AMBIGUOUS_UNIT.test(dashCollapsed) || GUARANTEED_AMBIGUOUS_UNIT.test(compactScan)) return false;
   return !NUMERIC_MARKER.test(stream);
 }
 
