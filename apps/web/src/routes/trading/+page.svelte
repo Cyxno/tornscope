@@ -33,6 +33,9 @@
     type CollectSaleHistoryResponse,
     type PortfolioIntelligenceResponse,
     type PortfolioIntelligenceWindow,
+    type TradingSignalsResponse,
+    type BacktestCreatePayload,
+    type BacktestRunView,
   } from "@tornscope/shared";
   import { endpoints, ApiClientError } from "$lib/api";
   import { formatRelative } from "$lib/reltime";
@@ -53,6 +56,8 @@
   import IntelligenceDashboardPanel from "$lib/components/trading/IntelligenceDashboardPanel.svelte";
   import MarketExpansionPanel from "$lib/components/trading/MarketExpansionPanel.svelte";
   import PortfolioIntelligencePanel from "$lib/components/trading/PortfolioIntelligencePanel.svelte";
+  import TradingSignalsPanel from "$lib/components/trading/TradingSignalsPanel.svelte";
+  import BacktestingPanel from "$lib/components/trading/BacktestingPanel.svelte";
   import {
     TX_TYPE_LABELS,
     PRICE_HISTORY_RANGE_OPTIONS,
@@ -142,6 +147,20 @@
   let intelNoteDraft = $state("");
   let intelNoteSavedTick = $state(0);
 
+  // Trading Signals & Backtesting (2.18.3) state.
+  let signals = $state<TradingSignalsResponse | null>(null);
+  let signalsLoading = $state(false);
+  let signalsError = $state<string | null>(null);
+  let signalsSeq = 0;
+  let backtestRuns = $state<BacktestRunView[]>([]);
+  let backtestSelected = $state<BacktestRunView | null>(null);
+  let backtestLoading = $state(false);
+  let backtestRunning = $state(false);
+  let backtestError = $state<string | null>(null);
+  let backtestSeq = 0;
+  let compareIds = $state<string[]>([]);
+  let backtestComparison = $state<{ runs: BacktestRunView[]; disclosures: string[] } | null>(null);
+
   // Portfolio Intelligence (2.18.2) state.
   let portfolioIntelWindow = $state<PortfolioIntelligenceWindow>("90d");
   let portfolioIntel = $state<PortfolioIntelligenceResponse | null>(null);
@@ -215,6 +234,8 @@
     { value: "overview", label: "Overview" },
     { value: "intelligence", label: "Intelligence" },
     { value: "market", label: "Market" },
+    { value: "signals", label: "Signals" },
+    { value: "backtests", label: "Backtesting" },
     { value: "watchlist", label: "Watchlist" },
     { value: "portfolio", label: "Portfolio" },
     { value: "transactions", label: "Transactions" },
@@ -463,6 +484,61 @@
     }
   }
 
+  async function loadSignals() {
+    const seq = ++signalsSeq;
+    signalsLoading = true;
+    signalsError = null;
+    try {
+      const data = await endpoints.tradingSignals();
+      if (seq === signalsSeq) signals = data;
+    } catch (err) {
+      if (seq === signalsSeq) signalsError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === signalsSeq) signalsLoading = false;
+    }
+  }
+
+  async function loadBacktests() {
+    const seq = ++backtestSeq;
+    backtestLoading = true;
+    backtestError = null;
+    try {
+      const data = await endpoints.tradingListBacktests();
+      if (seq === backtestSeq) {
+        backtestRuns = data;
+        if (!backtestSelected && data.length > 0) backtestSelected = data[0]!;
+      }
+    } catch (err) {
+      if (seq === backtestSeq) backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      if (seq === backtestSeq) backtestLoading = false;
+    }
+  }
+
+  async function runBacktest(input: BacktestCreatePayload) {
+    backtestRunning = true;
+    backtestError = null;
+    backtestComparison = null;
+    try {
+      const created = await endpoints.tradingRunBacktest(input);
+      backtestSelected = created;
+      backtestRuns = [created, ...backtestRuns.filter((r) => r.id !== created.id)];
+    } catch (err) {
+      backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    } finally {
+      backtestRunning = false;
+    }
+  }
+
+  async function compareSelectedBacktests() {
+    backtestError = null;
+    try {
+      backtestComparison = await endpoints.tradingCompareBacktests(compareIds);
+    } catch (err) {
+      backtestError = err instanceof ApiClientError ? err.message : (err as Error).message;
+    }
+  }
+
   async function loadPortfolioIntelligence() {
     const seq = ++portfolioIntelSeq;
     portfolioIntelLoading = true;
@@ -545,6 +621,8 @@
     }
     if (tab === "intelligence") void loadIntelligenceDashboard();
     if (tab === "portfolio") void loadPortfolioIntelligence();
+    if (tab === "signals") void loadSignals();
+    if (tab === "backtests") void loadBacktests();
   });
 
   function setTab(next: TradingTab, item?: number) {
@@ -558,6 +636,8 @@
     }
     if (next === "intelligence" && intelDashboard == null) void loadIntelligenceDashboard();
     if (next === "portfolio" && portfolioIntel == null) void loadPortfolioIntelligence();
+    if (next === "signals" && signals == null) void loadSignals();
+    if (next === "backtests" && backtestRuns.length === 0) void loadBacktests();
     window.history.replaceState(null, "", tradingHref(next, next === "item" ? itemId : null));
   }
 
@@ -866,6 +946,35 @@
       onWindowChange={(w) => { marketWindow = w; void loadMarketExpansion(); }}
       onCollect={(ids) => void collectSaleHistory(ids)}
     />
+  {/if}
+
+  {#if tab === "signals"}
+    <div class="mt-6">
+      <TradingSignalsPanel data={signals} loading={signalsLoading} error={signalsError} onRetry={() => void loadSignals()} />
+    </div>
+  {/if}
+
+  {#if tab === "backtests"}
+    <div class="mt-6">
+      <BacktestingPanel
+        runs={backtestRuns}
+        selected={backtestSelected}
+        comparison={backtestComparison}
+        {compareIds}
+        loading={backtestLoading}
+        running={backtestRunning}
+        error={backtestError}
+        onRun={(input) => void runBacktest(input)}
+        onSelect={(r) => (backtestSelected = r)}
+        onToggleCompare={(id) => {
+          compareIds = compareIds.includes(id) ? compareIds.filter((x) => x !== id) : [...compareIds, id].slice(0, 5);
+          backtestComparison = null;
+        }}
+        onCompare={() => void compareSelectedBacktests()}
+        onClearCompare={() => { compareIds = []; backtestComparison = null; }}
+        onRetry={() => void loadBacktests()}
+      />
+    </div>
   {/if}
 
   {#if tab === "watchlist"}

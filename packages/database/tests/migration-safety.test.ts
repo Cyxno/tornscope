@@ -248,6 +248,21 @@ describe("migration upgrade safety (roadmap #5)", () => {
     expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
   });
 
+  it("2.18.3: backtest-runs migration is expand-only CREATE TABLE + indexes", () => {
+    const name = "20261227120000_trading_backtest_runs";
+    expect(all).toContain(name);
+    const sql = migrationSql(name)
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    expect(sql).toContain('CREATE TABLE "TradingBacktestRun"');
+    expect(sql).toContain('"inputHash" VARCHAR NOT NULL');
+    expect(sql).toContain('"resultHash" VARCHAR NOT NULL');
+    expect(sql).toContain('"metrics" JSONB NOT NULL');
+    expect(sql.match(/CREATE\s+(UNIQUE\s+)?INDEX/g) ?? []).toHaveLength(2);
+    expect(sql).not.toMatch(/\b(ALTER|DROP|UPDATE|DELETE|INSERT|TRUNCATE)\b/i);
+  });
+
   /* ---------------------------------------------------------------------- */
   /* AUD-39 (D-5): concurrent index builds stay OUT of migrations (Prisma  */
   /* wraps them in a transaction, where CONCURRENTLY is illegal); the      */

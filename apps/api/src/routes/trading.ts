@@ -12,7 +12,8 @@ import { DEFAULT_TRADING_PRICE_HISTORY_RANGE, DealStatusSchema, IntelligenceChan
 import { getIntelligenceDashboard } from "../services/tradingIntelligence.js";
 import { collectSaleHistory, getMarketAnomalies, getMarketHeatmap, getMarketLiquidity, getMarketTrends } from "../services/marketIntelligence.js";
 import { getPortfolioIntelligence } from "../services/portfolioIntelligence.js";
-import { CollectSaleHistoryInputSchema, MarketWindowSchema, PortfolioIntelligenceWindowSchema } from "@tornscope/shared";
+import { compareBacktests, createBacktest, getTradingSignals, listBacktests } from "../services/tradingSignals.js";
+import { BacktestCreateInputSchema, BacktestStrategySchema, BacktestWindowSchema, CollectSaleHistoryInputSchema, MarketWindowSchema, PortfolioIntelligenceWindowSchema } from "@tornscope/shared";
 import { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -169,6 +170,32 @@ export function registerTradingRoutes(app: FastifyInstance): void {
     const q = z.object({ window: PortfolioIntelligenceWindowSchema.default("90d") }).safeParse(req.query);
     if (!q.success) throw errors.validation(q.error.flatten());
     return getPortfolioIntelligence(currentUser(req).id, q.data.window);
+  });
+
+  // 2.18.3 Trading Signals & Backtesting: deterministic rule-based signals
+  // and reproducible `asOf` simulations persisted as read-only run history.
+  app.get("/api/trading/signals", async (req) => getTradingSignals(currentUser(req).id));
+  app.post("/api/trading/backtests", async (req, reply) => {
+    const body = BacktestCreateInputSchema.safeParse(req.body);
+    if (!body.success) throw errors.validation(body.error.flatten());
+    return reply.code(201).send(await createBacktest(currentUser(req).id, body.data));
+  });
+  app.get("/api/trading/backtests", async (req) => {
+    const query = z
+      .object({
+        strategy: BacktestStrategySchema.optional(),
+        window: BacktestWindowSchema.optional(),
+        limit: z.coerce.number().int().min(1).max(50).optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    return listBacktests(currentUser(req).id, query.data);
+  });
+  app.get("/api/trading/backtests/compare", async (req) => {
+    const query = z.object({ ids: z.string().min(1).max(600) }).safeParse(req.query);
+    if (!query.success) throw errors.validation(query.error.flatten());
+    const ids = query.data.ids.split(",").map((s) => s.trim()).filter(Boolean);
+    return compareBacktests(currentUser(req).id, ids);
   });
 
   // 2.18.1 Market Intelligence Expansion: window-bounded read endpoints;

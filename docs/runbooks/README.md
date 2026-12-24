@@ -13,6 +13,21 @@ branch state (see [docs/audits/2.16.0-remediation-manifest.md](../audits/2.16.0-
 | [master-key-rotation.md](master-key-rotation.md) | Rotating `API_KEY_ENCRYPTION_KEY` (decrypt-all / re-encrypt) |
 | [prod-rehearsal-check-migration.md](prod-rehearsal-check-migration.md) | Required rehearsal before the DB CHECK-constraints migration (AUD-26) |
 
+## 2.18.3 expand-only migration 45 (`20261227120000_trading_backtest_runs`)
+
+Creates `TradingBacktestRun` plus two indexes (no existing object is touched).
+No CHECK rehearsal needed. Verify afterwards:
+
+```sql
+SELECT count(*) FROM "TradingBacktestRun";
+SELECT count(*) FROM "TradingBacktestRun" WHERE "userId" <> '';
+```
+
+Both rows are written only by explicit `POST /api/trading/backtests`, rate-limited
+to 20 runs/10min/user. Runs contain hashed inputs/results and summary metrics —
+never personal trades, executions or API keys. Rollback is application-only
+(ADR-0001): leave the table in place.
+
 ## 2.18.1 expand-only migration 44 (`20261225120000_market_sale_observations`)
 
 Creates `TornItemSaleObservation` plus three indexes (no existing object is

@@ -171,3 +171,30 @@ bounded to ≤27 per window.
 | `riskFlags` | concentration ≥25% / HHI ≥0.25, <3 observed sale days/30d, unrealized ≤−30%, unknown basis, stale valuation, tied-up capital | informational evidence |
 
 Every response includes `disclosures` stating these definitions and limits.
+
+## 10. Trading Signals & Backtesting (2.18.3)
+
+Additive migration `20261227120000_trading_backtest_runs` (45th) creates
+`TradingBacktestRun` (SHA-256 canonical input/result hashes, summary metrics,
+limit disclosures; **no** personal trades, orders, executions or credentials).
+
+**Signals** (`GET /api/trading/signals`, pure `trading-signals.ts`): seven
+deterministic rules over separate observed series, graded exactly
+`confirmed_observation` (direct Torn facts: sharp 7d move, no-sale streak,
+real circulation change), `statistical_indicator` (30d MAD outlier, 7d/30d CV
+volatility expansion), or `inferred_opportunity` (2.18.0 estimated economics
+with explicit fee assumptions). Requires ≥7 distinct days in 30d and a fresh
+(≤48h) observation; absent evidence yields no signal. Every signal states its
+numeric evidence, sources, severity and evidence class; capped at 100.
+
+**Backtests** (`POST/GET /api/trading/backtests`,
+`GET /api/trading/backtests/compare`, pure `backtest.ts`): `dip_reversion`,
+`momentum_breakout`, `mean_reversion_sale_confirmed`. Strict no-look-ahead —
+at decision timestamp `t` only observations with `obs.t <= t` are visible;
+symmetric flat `feeBps` assumption on both sides (Torn publishes no fee
+schedule or order book); integer fee flooring; max-holding and as-of
+mark-to-market close; equal-weight buy-and-hold benchmark on the same
+candidate set. Results are `evidenceClass: "backtest"` only — never paper,
+actual or personal journal trades, never recommendations. Rate-limited to
+20 runs / 10 min / user; ≤1000 observations per simulation; profile-isolated
+run history and comparison (foreign IDs → 404).

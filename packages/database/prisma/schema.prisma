@@ -955,6 +955,29 @@ model TornItemSaleObservation {
   @@index([observedDay])
 }
 
+/// 2.18.3: reproducible, read-only backtest run history. Stores hashed
+/// inputs, the deterministic result hash and summary metrics — NEVER
+/// personal trades, orders, executions or credentials. `userId` is a loose
+/// String (house precedent for Trading* models) and every query filters by it.
+model TradingBacktestRun {
+  id         String   @id @default(cuid())
+  userId     String
+  strategy   String
+  window     String
+  asOfSec    BigInt
+  /// SHA-256 of the canonical simulation inputs (deterministic replay key).
+  inputHash  String
+  /// SHA-256 of the canonical simulation output (proves reproducibility).
+  resultHash String
+  metrics    Json
+  /// Bounded data/limitations disclosed at run time.
+  limits     Json
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, strategy])
+}
+
 /// A user's saved Deal Finder plan (2.14.2) — a personal note about a
 /// considered trade, stored WITH the inputs and the calculator expectation
 /// at save time. Deliberately separate from TradingTransaction: a SavedDeal

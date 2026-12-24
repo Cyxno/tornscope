@@ -1,0 +1,268 @@
+import { createHash } from "node:crypto";
+import type {
+  BacktestCreateInput,
+  BacktestMetrics,
+  BacktestRunView,
+  BacktestStrategy,
+  BacktestWindow,
+  TradingSignalsResponse,
+} from "@tornscope/shared";
+import {
+  buildIntelligenceForItem,
+  clearDealFinderCaches,
+  loadDealScan,
+} from "./dealFinder.js";
+import { buildTradingSignals, runBacktest, type SignalCatalogItem, type SignalEconomics, type SignalPricePoint } from "@tornscope/analytics";
+import { getPrismaClient } from "@tornscope/database";
+import { errors } from "../errors.js";
+import { checkRateLimit } from "../ratelimit.js";
+
+/**
+ * 2.18.3 Trading Signals & Backtesting — read-only rule-based signals and
+ * deterministic, reproducible `asOf` simulations. All runs are scoped to the
+ * session profile; foreign run IDs are 404. No personal trades or executions.
+ */
+const DAY = 86_400;
+const WINDOW_DAYS: Record<BacktestWindow, number> = { "30d": 30, "90d": 90, "180d": 180 };
+const MAX_OBSERVATIONS = 1000;
+const MAX_COMPARE = 5;
+const LIST_CAP = 50;
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const safeNum = (b: bigint | null | undefined): number | null =>
+  b == null || b > MAX_SAFE_BIG || b < -MAX_SAFE_BIG ? null : Number(b);
+
+function canonical(value: unknown): string {
+  if (value == null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonical(obj[k])}`).join(",")}}`;
+}
+const sha256 = (value: unknown): string => createHash("sha256").update(canonical(value)).digest("hex");
+
+export async function getTradingSignals(userId: string): Promise<TradingSignalsResponse> {
+  void userId; // Global market signals — no user identifiers in the response.
+  const db = getPrismaClient();
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const scan = await loadDealScan(nowMs);
+  const catalogByItem = new Map<number, SignalCatalogItem>();
+  const pointsByItem = new Map<number, SignalPricePoint[]>();
+  for (const [itemId, cat] of scan.catalog) {
+    catalogByItem.set(itemId, {
+      itemId,
+      name: cat.name,
+      category: cat.type,
+      marketPrice: safeNum(cat.marketPrice),
+      circulation: safeNum(cat.circulation),
+    });
+    pointsByItem.set(itemId, scan.pointsByItem.get(itemId) ?? []);
+  }
+
+  const [noSaleRows, circRows] = await Promise.all([
+    db.tornItemSaleObservation.groupBy({
+      by: ["itemId"],
+      where: { salePrice: null, observedAt: { gte: new Date((nowSec - 7 * DAY) * 1000) } },
+      _count: { _all: true },
+    }),
+    db.tornItemSaleObservation.findMany({
+      where: { circulation: { not: null }, observedAt: { gte: new Date((nowSec - 30 * DAY) * 1000) } },
+      orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
+      select: { itemId: true, circulation: true },
+      take: 10_000,
+    }),
+  ]);
+  const noSaleDays7dByItem = new Map(noSaleRows.map((r) => [r.itemId, r._count._all]));
+  const circByItem = new Map<number, { first: number; last: number; count: number }>();
+  for (const r of circRows) {
+    const v = safeNum(r.circulation);
+    if (v == null) continue;
+    const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0 };
+    cur.last = v;
+    cur.count += 1;
+    circByItem.set(r.itemId, cur);
+  }
+
+  // Estimated opportunity economics (2.18.0) for gated items only.
+  const economicsByItem = new Map<number, SignalEconomics>();
+  const { summarizeDealObservations } = await import("@tornscope/analytics");
+  for (const [itemId, cat] of scan.catalog) {
+    const points = scan.pointsByItem.get(itemId) ?? [];
+    const summary = summarizeDealObservations({
+      points,
+      currentPrice: safeNum(cat.marketPrice),
+      nowSec,
+      lastObservedAt: scan.lastByItem.get(itemId) ? Math.floor(scan.lastByItem.get(itemId)!.getTime() / 1000) : null,
+    });
+    if (!summary.gatesPassed || summary.opportunityScore == null) continue;
+    const intel = buildIntelligenceForItem(cat, summary, points, nowSec, { saleDaysByItem: scan.saleDaysByItem });
+    const netProfit = intel.economics?.netProfit;
+    if (netProfit != null && netProfit > 0 && intel.provenance.sources.length > 0) {
+      economicsByItem.set(itemId, {
+        roiPct: intel.economics!.roiPct ?? 0,
+        netProfit,
+        feeAssumptionNote: intel.economics!.feeAssumptionNote,
+      });
+    }
+  }
+
+  return buildTradingSignals({
+    pointsByItem,
+    catalogByItem,
+    noSaleDays7dByItem,
+    circulationChangeByItem: circByItem,
+    economicsByItem,
+    nowSec,
+    generatedAt: nowMs,
+  });
+}
+
+function toRunView(row: {
+  id: string;
+  strategy: string;
+  window: string;
+  asOfSec: bigint;
+  inputHash: string;
+  resultHash: string;
+  metrics: unknown;
+  limits: unknown;
+  createdAt: Date;
+}): BacktestRunView {
+  return {
+    id: row.id,
+    strategy: row.strategy as BacktestStrategy,
+    window: row.window as BacktestWindow,
+    asOfSec: Number(row.asOfSec),
+    inputHash: row.inputHash,
+    resultHash: row.resultHash,
+    metrics: row.metrics as BacktestMetrics,
+    limits: row.limits as BacktestRunView["limits"],
+    createdAt: Math.floor(row.createdAt.getTime() / 1000),
+  };
+}
+
+/** Deterministic, reproducible simulation persisted as a read-only run. */
+export async function createBacktest(userId: string, input: BacktestCreateInput): Promise<BacktestRunView> {
+  const limit = checkRateLimit("trading-backtest-create", userId, 20, 10 * 60_000);
+  if (!limit.ok) throw errors.rateLimited("Too many backtest runs — try again later.", limit.retryAfterSeconds);
+
+  const db = getPrismaClient();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const asOfSec = input.asOfSec ?? nowSec;
+  if (asOfSec > nowSec + 300) throw errors.validation({ asOfSec: ["asOfSec must not be in the future"] });
+  const fromSec = asOfSec - WINDOW_DAYS[input.window] * DAY;
+  clearDealFinderCaches();
+  const scan = await loadDealScan(asOfSec * 1000);
+
+  // Candidate set: explicit user IDs (must be priced catalog items) or the
+  // top 10 priced catalog items with >=7 distinct observation days in 30d.
+  let candidateIds: number[];
+  if (input.itemIds) {
+    const exists = await db.tornItemCatalog.findMany({ where: { itemId: { in: input.itemIds }, marketPrice: { not: null, gt: 0 } }, select: { itemId: true } });
+    const found = new Set(exists.map((r) => r.itemId));
+    if (exists.length !== input.itemIds.length) throw errors.notFound("Item");
+    candidateIds = [...new Set(input.itemIds)].sort((a, b) => a - b);
+    void found;
+  } else {
+    candidateIds = [...scan.catalog.keys()]
+      .filter((id) => new Set((scan.pointsByItem.get(id) ?? []).filter((p) => p.t >= asOfSec - 30 * DAY && p.t <= asOfSec).map((p) => Math.floor(p.t / DAY))).size >= 7)
+      .sort((a, b) => a - b)
+      .slice(0, 10);
+  }
+  if (candidateIds.length === 0) throw errors.validation({ itemIds: ["No priced candidate items with sufficient 30d observations"] });
+
+  const snapRows = await db.tornItemPriceSnapshot.findMany({
+    where: { itemId: { in: candidateIds }, observedAt: { gte: new Date(fromSec * 1000), lte: new Date(asOfSec * 1000) }, price: { gt: 0 } },
+    orderBy: [{ itemId: "asc" }, { observedAt: "asc" }],
+    take: MAX_OBSERVATIONS + 1,
+    select: { itemId: true, observedAt: true, price: true },
+  });
+  if (snapRows.length > MAX_OBSERVATIONS) {
+    throw errors.validation({ observations: [`Simulation exceeds the bounded ${MAX_OBSERVATIONS}-observation budget`] });
+  }
+  const pointsByItem = new Map<number, Array<{ t: number; price: number }>>();
+  for (const r of snapRows) {
+    const list = pointsByItem.get(r.itemId) ?? [];
+    list.push({ t: Math.floor(r.observedAt.getTime() / 1000), price: Number(r.price) });
+    pointsByItem.set(r.itemId, list);
+  }
+  const saleRows = await db.tornItemSaleObservation.groupBy({
+    by: ["itemId"],
+    where: { itemId: { in: candidateIds }, salePrice: { not: null }, observedDay: { gte: new Date((asOfSec - 30 * DAY) * 1000) } },
+    _count: { _all: true },
+  });
+  const saleDaysByItem = new Map(saleRows.map((r) => [r.itemId, r._count._all]));
+
+  const simInput = {
+    strategy: input.strategy,
+    window: input.window,
+    fromSec,
+    toSec: asOfSec,
+    asOfSec,
+    capital: input.capital,
+    sizingPct: input.sizingPct,
+    feeBps: input.feeBps,
+    maxHoldingDays: input.maxHoldingDays,
+    entryDipPct: input.entryDipPct,
+    exitGainPct: input.exitGainPct,
+    breakoutPct: input.breakoutPct,
+    stopLossPct: input.stopLossPct,
+    takeProfitPct: input.takeProfitPct,
+    minSaleDays: input.minSaleDays,
+    pointsByItem,
+    saleDaysByItem,
+  };
+  const metrics = runBacktest(simInput);
+  const inputHash = sha256(simInput);
+  const resultHash = sha256(metrics);
+  const limits = {
+    observations: snapRows.length,
+    strategies: 1,
+    fromSec,
+    toSec: asOfSec,
+    disclosures: metrics.limitations,
+  };
+  const row = await db.tradingBacktestRun.create({
+    data: {
+      userId,
+      strategy: input.strategy,
+      window: input.window,
+      asOfSec: BigInt(asOfSec),
+      inputHash,
+      resultHash,
+      metrics: metrics as unknown as object,
+      limits,
+    },
+  });
+  return toRunView(row);
+}
+
+export async function listBacktests(
+  userId: string,
+  opts: { strategy?: BacktestStrategy; window?: BacktestWindow; limit?: number } = {}
+): Promise<BacktestRunView[]> {
+  const db = getPrismaClient();
+  const rows = await db.tradingBacktestRun.findMany({
+    where: { userId, ...(opts.strategy ? { strategy: opts.strategy } : {}), ...(opts.window ? { window: opts.window } : {}) },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: Math.min(LIST_CAP, Math.max(1, opts.limit ?? LIST_CAP)),
+  });
+  return rows.map(toRunView);
+}
+
+/** Compare 2..5 runs owned by this profile; a foreign ID is 404. */
+export async function compareBacktests(userId: string, ids: readonly string[]): Promise<{
+  runs: BacktestRunView[];
+  disclosures: string[];
+}> {
+  if (ids.length < 2 || ids.length > MAX_COMPARE) throw errors.validation({ ids: [`Provide 2..${MAX_COMPARE} run IDs`] });
+  const db = getPrismaClient();
+  const rows = await db.tradingBacktestRun.findMany({ where: { id: { in: [...ids] }, userId } });
+  if (rows.length !== new Set(ids).size) throw errors.notFound("Backtest run");
+  return {
+    runs: rows.map(toRunView),
+    disclosures: [
+      "Side-by-side simulated `backtest` metrics only — never paper or actual results, never recommendations.",
+      "Compare runs with the same window, capital and fee assumption for a fair descriptive comparison.",
+    ],
+  };
+}

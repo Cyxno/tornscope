@@ -4,6 +4,18 @@ All notable releases. The structured in-app changelog lives in
 `apps/web/src/lib/changelog.ts`; full release notes per version live in
 `docs/RELEASE-NOTES-<version>.md` (release bundles under `docs/releases/`).
 
+## 2.18.3 — Trading Signals & Backtesting
+
+Adds deterministic evidence-graded trading signals and reproducible,
+strict-no-look-ahead backtests with expand-only migration 45
+(`20261227120000_trading_backtest_runs`). Signals distinguish confirmed
+observations, statistical indicators and inferred opportunities with exact
+numeric evidence and sources; simulations are `backtest` only — never paper,
+actual or personal trades, never recommendations. New Signals and Backtesting
+tabs, hashed run history, profile-isolated comparison and full disclosures.
+
+- Docs: [release notes](docs/RELEASE-NOTES-2.18.3.md) · [definitions](docs/TRADING-INTELLIGENCE.md).
+
 ## 2.18.2 — Portfolio Intelligence
 
 Adds a read-only Portfolio Intelligence layer over the authoritative journal

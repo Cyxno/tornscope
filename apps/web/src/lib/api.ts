@@ -73,6 +73,11 @@ import type {
   CollectSaleHistoryResponse,
   PortfolioIntelligenceResponse,
   PortfolioIntelligenceWindow,
+  TradingSignalsResponse,
+  BacktestCreatePayload,
+  BacktestRunView,
+  BacktestStrategy,
+  BacktestWindow,
   MarketOverviewResponse,
   DealItemAnalysis,
   SavedDealView,
@@ -423,6 +428,19 @@ export const endpoints = {
   tradingItemPriceHistory: (itemId: number, range: TradingPriceHistoryRange) =>
     api.get<TradingItemPriceHistory>(`/trading/items/${itemId}/price-history?range=${range}`),
   // ---- 2.18.0 Trading Intelligence ----
+  // ---- 2.18.3 Trading Signals & Backtesting ----
+  tradingSignals: () => api.get<TradingSignalsResponse>("/trading/signals"),
+  tradingRunBacktest: (body: BacktestCreatePayload) => api.post<BacktestRunView>("/trading/backtests", body),
+  tradingListBacktests: (opts: { strategy?: BacktestStrategy; window?: BacktestWindow } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.strategy) params.set("strategy", opts.strategy);
+    if (opts.window) params.set("window", opts.window);
+    const qs = params.toString();
+    return api.get<BacktestRunView[]>(`/trading/backtests${qs ? `?${qs}` : ""}`);
+  },
+  tradingCompareBacktests: (ids: string[]) =>
+    api.get<{ runs: BacktestRunView[]; disclosures: string[] }>(`/trading/backtests/compare?ids=${encodeURIComponent(ids.join(","))}`),
+
   // ---- 2.18.2 Portfolio Intelligence ----
   tradingPortfolioIntelligence: (window: PortfolioIntelligenceWindow = "90d") =>
     api.get<PortfolioIntelligenceResponse>(`/trading/portfolio/intelligence?window=${window}`),
