@@ -204,6 +204,8 @@ const TOKEN_BOUNDARY_BLOCK = /[\p{L}\p{N}\p{M}_\p{S}\p{Pd}]/u;
 const UNICODE_CONTROL = /\p{C}/u;
 const UNICODE_LATIN_LETTER = /^(?=\p{L})(?!\p{Lm})\p{Script=Latin}$/u;
 const UNICODE_MARK = /^\p{M}$/u;
+const UNICODE_NON_DECIMAL_NUMBER = /[\p{Nl}\p{No}]/u;
+const PUNCTUATION_GLUED_TOKENS = new RegExp(`${TOKEN_PLACEHOLDER}\\p{P}+${TOKEN_PLACEHOLDER}`, "u");
 const UNICODE_SPACE_SEPARATOR = /^\p{Zs}$/u;
 const UNICODE_DASH = /^\p{Pd}$/u;
 const EM_DASH = "\u2014";
@@ -331,6 +333,13 @@ function stripAllowedTokensWithProvenance(prose: string, tokens: readonly string
       const before = codePointBefore(normalizedText, grapheme.start);
       const after = codePointAfter(normalizedText, end);
       if (isAllowedTokenBoundary(before) && isAllowedTokenBoundary(after)) {
+        // 2.18.11: NFKC compatibility digits such as superscripts/subscripts
+        // (`$4²⁰`) or compatibility numerics must not be folded into an exact
+        // ASCII value token; fullwidth ASCII forms remain accepted.
+        const containsNonDecimalNumber = graphemes
+          .slice(index, candidate)
+          .some((grapheme) => UNICODE_NON_DECIMAL_NUMBER.test(grapheme.raw));
+        if (containsNonDecimalNumber) continue;
         consumedTo = candidate;
         break;
       }
@@ -386,6 +395,10 @@ function isAllowedResidualCharacter(char: string): boolean {
  * by the normalized residual scan, as are marks after whitespace/symbols.
  */
 function residualProseIsSupported(stream: string, allowDecomposedMarks = false): boolean {
+  // 2.18.11: two consumed fact tokens spliced by punctuation without
+  // whitespace (`420,420`, `$420.90d`, `$420/$420`) form a different numeric
+  // literal. Canonical metadata separates tokens with whitespace (`(src, 90d)`).
+  if (PUNCTUATION_GLUED_TOKENS.test(stream)) return false;
   const chars = Array.from(stream);
   for (let index = 0; index < chars.length; index += 1) {
     const char = chars[index];

@@ -1042,6 +1042,55 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     ).toBe(false);
   });
 
+  it("2.18.11: rejects punctuation-spliced tokens and non-decimal compatibility numerics while keeping NFKC fullwidth values", () => {
+    for (const text of [
+      "Realized P&L: $420.90d",
+      "Realized P&L: $420,420",
+      "Realized P&L: $420:420",
+      "Realized P&L: $420/420",
+      "Realized P&L: $4²⁰",
+      "Realized P&L: $4₂0",
+      "Realized P&L: $4Ⅳ0",
+    ]) {
+      expectRejectedEverywhere(text);
+    }
+
+    const countFact = fact({
+      metric: "trade_count",
+      label: "Trade count",
+      value: 420,
+      numericValue: 420,
+      unit: "count",
+      evidenceClass: "verified_data",
+    });
+    const cashFact = fact({
+      metric: "cash_balance",
+      label: "Journal cash",
+      value: 420,
+      numericValue: 420,
+      evidenceClass: "verified_data",
+    });
+    const countResults: AnalystToolResult[] = [{ tool: "get_portfolio_intelligence", facts: [countFact, cashFact] }];
+    const countCite = { ...cite, metric: "trade_count" };
+    const cashCite = { ...cite, metric: "cash_balance" };
+    const overrides = { citations: [countCite], evidenceClass: "verified_data" as const };
+    expectRejectedEverywhere("Trade count: 420,420", "count comma splice", 420, countResults, overrides);
+    expectRejectedEverywhere("Trade count: 420.420", "count decimal splice", 420, countResults, overrides);
+    expectRejectedEverywhere("Trade count: 420:420", "count colon splice", 420, countResults, overrides);
+    expectRejectedEverywhere("Trade count: 420/420", "count slash splice", 420, countResults, overrides);
+    expectRejectedEverywhere(
+      "Journal cash balance: $420,420",
+      "money/count comma splice across cited facts",
+      420,
+      countResults,
+      { citations: [cashCite, countCite], evidenceClass: "verified_data" as const }
+    );
+
+    // Canonical metadata punctuation is separated by whitespace and remains valid.
+    expectAcceptedEverywhere("Realized P&L: $420 (authoritative_journal, 90d)", "canonical metadata");
+    expectAcceptedEverywhere("Realized P&L: ＄４２０", "fullwidth exact value");
+  });
+
   it("2.18.11: counts adapter-level rejected drafts once, adds one gap claim and a partial disclosure", () => {
     const good = claimFromFact(fact());
     const partial = synthesizeAnalystAnswer({
