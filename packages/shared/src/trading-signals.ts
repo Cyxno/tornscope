@@ -151,7 +151,8 @@ export interface BacktestRunView {
 
 export const BACKTEST_DISCLOSURES = [
   "Simulated `backtest` only — never paper or actual trades, never personal journal entries, never an executable order or a recommendation.",
-  "Entries and exits use observed Torn catalog market_price points at or before each decision timestamp (strict no look-ahead); Torn publishes no executable order book, bid/ask spread, or sales volume.",
+  "Entries and exits use observed Torn catalog market_price points at or before each decision timestamp (strict no look-ahead; latest observation may be up to 48h stale, so equity curves and drawdowns use a bounded stale price fill, never an executable fill price); Torn publishes no executable order book, bid/ask spread, or sales volume.",
+  "Sale-day evidence for the sale-confirmed strategy is evaluated point-in-time per decision day from observations with observedDay <= decisionDay in the trailing 30d window; future-dated observations can never influence an earlier decision, and missing observations remain distinct from explicit no-sale days (salePrice = null).",
   "Fees are a user-chosen flat basis-point assumption on both sides (Torn publishes no fee schedule); a real trade may fill at a different price or not fill at all.",
   "History is forward-only from the first engine snapshot; sparse or stale coverage reduces completenessPct and can legitimately produce zero trades.",
   "The equal-weight buy-and-hold benchmark uses the same candidate item set, initial capital and observation window as a descriptive comparison, not an investable alternative.",

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import type {
-  BacktestCreateInput,
-  BacktestMetrics,
-  BacktestRunView,
-  BacktestStrategy,
-  BacktestWindow,
-  TradingSignalsResponse,
+import {
+  MARKET_SALE_SOURCE,
+  type BacktestCreateInput,
+  type BacktestMetrics,
+  type BacktestRunView,
+  type BacktestStrategy,
+  type BacktestWindow,
+  type TradingSignalsResponse,
 } from "@tornscope/shared";
 import {
   buildIntelligenceForItem,
@@ -25,6 +26,7 @@ import { checkRateLimit } from "../ratelimit.js";
 const DAY = 86_400;
 const WINDOW_DAYS: Record<BacktestWindow, number> = { "30d": 30, "90d": 90, "180d": 180 };
 const MAX_OBSERVATIONS = 1000;
+const MAX_SALE_OBSERVATIONS = 20_000;
 const MAX_COMPARE = 5;
 const LIST_CAP = 50;
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
@@ -58,25 +60,36 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
     pointsByItem.set(itemId, scan.pointsByItem.get(itemId) ?? []);
   }
 
+  // 2.18.5: filter historical sale/circulation evidence by observedDay (the
+  // historical observation date), never observedAt (the collection timestamp).
+  // A single 180-day collection stamped with one observedAt must only contribute
+  // days that actually fall inside the trailing 7d / 30d windows.
+  const todayStartMs = Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate());
+  const dayFloor7 = new Date(todayStartMs - 6 * DAY * 1000);   // 7 UTC calendar days inclusive
+  const dayFloor30 = new Date(todayStartMs - 29 * DAY * 1000); // 30 UTC calendar days inclusive
+  const dayCeiling = new Date(todayStartMs + DAY * 1000);
   const [noSaleRows, circRows] = await Promise.all([
     db.tornItemSaleObservation.groupBy({
       by: ["itemId"],
-      where: { salePrice: null, observedAt: { gte: new Date((nowSec - 7 * DAY) * 1000) } },
+      where: { salePrice: null, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor7, lte: dayCeiling } },
       _count: { _all: true },
     }),
     db.tornItemSaleObservation.findMany({
-      where: { circulation: { not: null }, observedAt: { gte: new Date((nowSec - 30 * DAY) * 1000) } },
+      where: { circulation: { not: null }, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor30, lte: dayCeiling } },
       orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
-      select: { itemId: true, circulation: true },
+      select: { itemId: true, observedDay: true, circulation: true },
       take: 10_000,
     }),
   ]);
   const noSaleDays7dByItem = new Map(noSaleRows.map((r) => [r.itemId, r._count._all]));
-  const circByItem = new Map<number, { first: number; last: number; count: number }>();
+  const circByItem = new Map<number, { first: number; last: number; count: number; days: Set<number> }>();
   for (const r of circRows) {
     const v = safeNum(r.circulation);
     if (v == null) continue;
-    const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0 };
+    const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0, days: new Set<number>() };
+    if (cur.days.has(r.observedDay.getTime())) continue;
+    cur.days.add(r.observedDay.getTime());
+    cur.first = cur.count === 0 ? v : cur.first;
     cur.last = v;
     cur.count += 1;
     circByItem.set(r.itemId, cur);
@@ -185,12 +198,32 @@ export async function createBacktest(userId: string, input: BacktestCreateInput)
     list.push({ t: Math.floor(r.observedAt.getTime() / 1000), price: Number(r.price) });
     pointsByItem.set(r.itemId, list);
   }
-  const saleRows = await db.tornItemSaleObservation.groupBy({
-    by: ["itemId"],
-    where: { itemId: { in: candidateIds }, salePrice: { not: null }, observedDay: { gte: new Date((asOfSec - 30 * DAY) * 1000) } },
-    _count: { _all: true },
+  // 2.18.5 point-in-time sale evidence: load bounded daily observations by
+  // observedDay (NOT observedAt), covering each decision day's trailing 30d
+  // window up to asOfSec. The simulator then applies observedDay <= decisionDay
+  // separately at every decision timestamp — no future knowledge leaks into
+  // historical decisions. Null salePrice stays an explicit no-sale day.
+  const saleRows = await db.tornItemSaleObservation.findMany({
+    where: {
+      itemId: { in: candidateIds },
+      source: MARKET_SALE_SOURCE,
+      observedDay: { gte: new Date((fromSec - 30 * DAY) * 1000), lte: new Date(asOfSec * 1000) },
+    },
+    orderBy: [{ itemId: "asc" }, { observedDay: "asc" }],
+    take: MAX_SALE_OBSERVATIONS + 1,
+    select: { itemId: true, observedDay: true, salePrice: true },
   });
-  const saleDaysByItem = new Map(saleRows.map((r) => [r.itemId, r._count._all]));
+  if (saleRows.length > MAX_SALE_OBSERVATIONS) {
+    throw errors.validation({ observations: [`Sale observation history exceeds the bounded ${MAX_SALE_OBSERVATIONS}-row budget`] });
+  }
+  const saleObservationsByItem = new Map<number, Array<{ day: string; salePrice: number | null }>>();
+  for (const r of saleRows) {
+    const day = r.observedDay.toISOString().slice(0, 10);
+    const list = saleObservationsByItem.get(r.itemId) ?? [];
+    if (list.some((p) => p.day === day)) continue;
+    list.push({ day, salePrice: safeNum(r.salePrice) });
+    saleObservationsByItem.set(r.itemId, list);
+  }
 
   const simInput = {
     strategy: input.strategy,
@@ -209,7 +242,7 @@ export async function createBacktest(userId: string, input: BacktestCreateInput)
     takeProfitPct: input.takeProfitPct,
     minSaleDays: input.minSaleDays,
     pointsByItem,
-    saleDaysByItem,
+    saleObservationsByItem,
   };
   const metrics = runBacktest(simInput);
   const inputHash = sha256(simInput);

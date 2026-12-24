@@ -23,6 +23,16 @@ export interface BacktestObservationPoint {
   price: number;
 }
 
+/**
+ * Point-in-time daily sale observation (2.18.5). `day` is the UTC observation
+ * day (YYYY-MM-DD), NOT the collection timestamp; `salePrice = null` is an
+ * explicit no-sale day, while an absent day in the array is missing evidence.
+ */
+export interface BacktestSaleObservation {
+  day: string;
+  salePrice: number | null;
+}
+
 export interface BacktestInput {
   strategy: BacktestStrategy;
   window: BacktestWindow;
@@ -40,8 +50,8 @@ export interface BacktestInput {
   takeProfitPct: number;
   minSaleDays: number;
   pointsByItem: ReadonlyMap<number, readonly BacktestObservationPoint[]>;
-  /** Real observed sale days in trailing 30d at run time (static as-of evidence). */
-  saleDaysByItem?: ReadonlyMap<number, number>;
+  /** Point-in-time daily sale observations keyed by item (observedDay, not collection time). */
+  saleObservationsByItem?: ReadonlyMap<number, readonly BacktestSaleObservation[]>;
 }
 
 const DAY = 86_400;
@@ -87,6 +97,29 @@ function history7(points: readonly BacktestObservationPoint[], t: number): numbe
   return points.filter((p) => p.t <= t && p.t >= t - 7 * DAY && p.price > 0).map((p) => p.price);
 }
 
+/**
+ * Distinct priced sale days in the trailing 30 UTC calendar days ending at
+ * decision day. Strictly excludes observations dated after `decisionDay`
+ * (no look-ahead). Returns null when there are NO observations in the window
+ * (missing evidence), distinct from 0 explicit no-sale days.
+ */
+export function observedSaleDaysAsOf(
+  observations: readonly BacktestSaleObservation[] | undefined,
+  decisionT: number
+): number | null {
+  if (!observations || observations.length === 0) return null;
+  const decisionDay = dayKey(decisionT);
+  const fromDay = dayKey(decisionT - 30 * DAY);
+  const pricedDays = new Set<string>();
+  let observedDays = 0;
+  for (const obs of observations) {
+    if (obs.day < fromDay || obs.day > decisionDay) continue;
+    observedDays += 1;
+    if (obs.salePrice != null) pricedDays.add(obs.day);
+  }
+  return observedDays > 0 ? pricedDays.size : null;
+}
+
 function shouldEnter(
   input: BacktestInput,
   points: readonly BacktestObservationPoint[],
@@ -113,7 +146,8 @@ function shouldEnter(
   if (median30 == null || median30 <= 0) return false;
   if (price > median30 * (1 - input.entryDipPct / 100)) return false;
   if (input.strategy === "mean_reversion_sale_confirmed") {
-    return (input.saleDaysByItem?.get(itemId) ?? 0) >= input.minSaleDays;
+    const saleDays = observedSaleDaysAsOf(input.saleObservationsByItem?.get(itemId), t);
+    return saleDays != null && saleDays >= input.minSaleDays;
   }
   return true;
 }
@@ -270,8 +304,13 @@ export function runBacktest(input: BacktestInput): BacktestMetrics {
     `Simulated ${totalObservations} observed price point(s) across ${sortedItems.length} item(s); ${observedDays.size}/${windowDays} calendar days with observations (${completenessPct}% completeness).`,
     `Flat ${input.feeBps} bps fee on both sides; max holding ${input.maxHoldingDays}d; position sizing ${input.sizingPct}% of equity.`,
     ...(input.strategy === "mean_reversion_sale_confirmed"
-      ? [`Real sale-day evidence (${input.minSaleDays}+ days in trailing 30d) is a fixed as-of-run gate, never look-ahead.`]
-      : []),
+      ? [
+          `Real sale-day evidence (${input.minSaleDays}+ priced sale days in trailing 30d) is evaluated point-in-time per decision day from observedDay <= decisionDay; future-dated sale observations never influence an earlier decision.`,
+          "Equity curve and drawdown use a bounded 48h stale catalog-price fill (last observed price at or before each decision timestamp), an estimated mark-to-market value rather than an executable fill price.",
+        ]
+      : [
+          "Equity curve and drawdown use a bounded 48h stale catalog-price fill (last observed price at or before each decision timestamp), an estimated mark-to-market value rather than an executable fill price.",
+        ]),
     ...(tradeLog.some((tr) => tr.exitReason === "as_of_close")
       ? ["One or more positions were closed at the as-of observation for accounting completeness; no real exit occurred."]
       : []),

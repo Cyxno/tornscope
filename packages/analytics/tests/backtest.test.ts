@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runBacktest, type BacktestInput, type BacktestObservationPoint } from "../src/backtest.js";
+import { observedSaleDaysAsOf, runBacktest, type BacktestInput, type BacktestObservationPoint, type BacktestSaleObservation } from "../src/backtest.js";
 
 const NOW = Math.floor(Date.parse("2026-06-30T12:00:00.000Z") / 1000);
 const DAY = 86_400;
@@ -80,13 +80,23 @@ describe("runBacktest (2.18.3)", () => {
     if (res.tradeLog.length > 0) expect(res.winRatePct).toBeGreaterThanOrEqual(0);
   });
 
-  it("honors real sale-day evidence gate for mean_reversion_sale_confirmed", () => {
+  it("honors point-in-time sale-day evidence for mean_reversion_sale_confirmed", () => {
     const input = baseInput({ strategy: "mean_reversion_sale_confirmed", minSaleDays: 3 });
-    const noSales = runBacktest({ ...input, saleDaysByItem: new Map() });
-    const withSales = runBacktest({ ...input, saleDaysByItem: new Map([[ITEM, 10], [OTHER, 10]]) });
-    expect(noSales.trades).toBe(0);
+    const noObservations = runBacktest({ ...input, saleObservationsByItem: new Map() });
+    const noSaleDays: BacktestSaleObservation[] = Array.from({ length: 10 }, (_, i) => ({ day: new Date(ago(9 - i) * 1000).toISOString().slice(0, 10), salePrice: null }));
+    const explicitNoSales = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([[ITEM, noSaleDays], [OTHER, noSaleDays]]),
+    });
+    const pricedDays: BacktestSaleObservation[] = noSaleDays.map((d) => ({ ...d, salePrice: 900 }));
+    const withSales = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([[ITEM, pricedDays], [OTHER, pricedDays]]),
+    });
+    expect(noObservations.trades).toBe(0);
+    expect(explicitNoSales.trades).toBe(0);
     expect(withSales.trades).toBeGreaterThan(0);
-    expect(withSales.limitations.join(" ")).toContain("fixed as-of-run gate");
+    expect(withSales.limitations.join(" ")).toContain("point-in-time per decision day");
   });
 
   it("respects maxHoldingDays and produces zero trades on insufficient history", () => {
@@ -118,5 +128,51 @@ describe("runBacktest (2.18.3)", () => {
     }));
     expect(res.trades).toBeGreaterThan(0);
     expect(res.tradeLog.every((tr) => ["take_profit", "stop_loss", "max_holding_days", "as_of_close"].includes(tr.exitReason))).toBe(true);
+  });
+});
+
+describe("2.18.5 point-in-time sale-day evidence (no look-ahead)", () => {
+  const dayKey = (epochSec: number) => new Date(epochSec * 1000).toISOString().slice(0, 10);
+
+  it("counts only observedDay <= decisionDay and distinguishes missing from explicit no-sale days", () => {
+    const decision = ago(10);
+    const priced: BacktestSaleObservation[] = [
+      { day: dayKey(ago(40)), salePrice: 900 },
+      { day: dayKey(ago(30)), salePrice: 900 },
+      { day: dayKey(ago(12)), salePrice: 900 },
+      { day: dayKey(ago(9)), salePrice: 900 },   // strictly AFTER decision
+      { day: dayKey(NOW + DAY), salePrice: 900 }, // future
+    ];
+    expect(observedSaleDaysAsOf(priced, decision)).toBe(3);
+    expect(observedSaleDaysAsOf(undefined, decision)).toBeNull();
+    expect(observedSaleDaysAsOf([{ day: dayKey(ago(9)), salePrice: null }], decision)).toBeNull();
+    expect(observedSaleDaysAsOf([{ day: dayKey(ago(12)), salePrice: null }], decision)).toBe(0);
+  });
+
+  it("future sale observations never change historical trades; in-window observations do", () => {
+    const input = baseInput({ strategy: "mean_reversion_sale_confirmed", minSaleDays: 3, window: "30d" });
+    const pastPriced: BacktestSaleObservation[] = Array.from({ length: 5 }, (_, i) => ({ day: dayKey(ago(25 - i)), salePrice: 900 }));
+    const baseline = runBacktest({ ...input, saleObservationsByItem: new Map([[ITEM, pastPriced], [OTHER, pastPriced]]) });
+    expect(baseline.trades).toBeGreaterThan(0);
+
+    // Add strictly future-dated sale observations (after every decision day).
+    const withFuture = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([
+        [ITEM, [...pastPriced, { day: dayKey(NOW + DAY), salePrice: 900 }, { day: dayKey(NOW + 2 * DAY), salePrice: 900 }]],
+        [OTHER, [...pastPriced, { day: dayKey(NOW + DAY), salePrice: 900 }, { day: dayKey(NOW + 2 * DAY), salePrice: 900 }]],
+      ]),
+    });
+    expect(withFuture).toEqual(baseline);
+
+    // In-window priced sale observations drive the gate.
+    const noSales = runBacktest({
+      ...input,
+      saleObservationsByItem: new Map([
+        [ITEM, pastPriced.map((d) => ({ ...d, salePrice: null }))],
+        [OTHER, pastPriced.map((d) => ({ ...d, salePrice: null }))],
+      ]),
+    });
+    expect(noSales.trades).toBe(0);
   });
 });

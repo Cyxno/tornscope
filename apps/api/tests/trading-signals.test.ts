@@ -163,6 +163,90 @@ suite("2.18.3 Trading Signals & Backtesting", () => {
     await expect(compareBacktests(userB, [r1.id, r2.id])).rejects.toThrow(/Backtest run/);
   });
 
+  it("2.18.5: counts historical observedDay windows, not shared collection timestamps", async () => {
+    const now = new Date();
+    // 180 historical days collected in a SINGLE request, all sharing observedAt=now.
+    await db.tornItemSaleObservation.createMany({
+      data: Array.from({ length: 180 }, (_, i) => {
+        const observedDay = utcDay(new Date(now.getTime() - i * DAY_MS));
+        return {
+          itemId: ITEM_B,
+          observedDay,
+          observedAt: now,
+          salePrice: null,
+          // Circulation rises 1000 -> 5000 inside the historical 30d window;
+          // the 150 older days (outside the window) must not affect the signal.
+          circulation: i < 15 ? 5000n : 1000n,
+          source: "market_itemhistory_daily_average",
+          quality: "observed",
+        };
+      }),
+    });
+    const res = await getTradingSignals(userA);
+    const noSale = res.signals.find((s) => s.itemId === ITEM_B && s.kind === "no_sale_streak");
+    expect(noSale?.observedValue).toBe(7); // exactly the trailing 7 historical days, not 180
+    const circ = res.signals.find((s) => s.itemId === ITEM_B && s.kind === "circulation_change");
+    expect(circ).toBeDefined();
+    expect(circ?.evidence).toContain("across 30 observed day(s)");
+  });
+
+  it("2.18.5: future sale observations never affect a historical backtest", async () => {
+    const now = new Date();
+    const asOfSec = Math.floor(now.getTime() / 1000) - 60;
+    const params = {
+      strategy: "mean_reversion_sale_confirmed" as const,
+      window: "30d" as const,
+      asOfSec,
+      capital: 10_000,
+      sizingPct: 25,
+      feeBps: 500,
+      maxHoldingDays: 14,
+      entryDipPct: 15,
+      exitGainPct: 10,
+      breakoutPct: 10,
+      stopLossPct: 10,
+      takeProfitPct: 20,
+      minSaleDays: 3,
+      itemIds: [ITEM_A, ITEM_B],
+    };
+    const pricedDays = Array.from({ length: 6 }, (_, i) => ({
+      itemId: ITEM_A,
+      observedDay: utcDay(new Date(now.getTime() - (6 - i) * DAY_MS)),
+      observedAt: now,
+      salePrice: 900n,
+      circulation: 5000n,
+      source: "market_itemhistory_daily_average",
+      quality: "observed",
+    }));
+    await db.tornItemSaleObservation.createMany({ data: pricedDays });
+    const baseline = await createBacktest(userA, params);
+    expect(baseline.metrics.limitations.join(" ")).toContain("point-in-time per decision day");
+
+    // Future-dated observations (after asOfSec) must not leak into the simulation.
+    await db.tornItemSaleObservation.createMany({
+      data: [1, 2, 3].map((d) => ({
+        ...pricedDays[0]!,
+        observedDay: utcDay(new Date(now.getTime() + d * DAY_MS)),
+      })),
+    });
+    const withFuture = await createBacktest(userA, params);
+    expect(withFuture.inputHash).toBe(baseline.inputHash);
+    expect(withFuture.resultHash).toBe(baseline.resultHash);
+    expect(withFuture.metrics).toEqual(baseline.metrics);
+
+    // A backtest with asOfSec 5 days ago must not see sale observations dated
+    // within the last 5 days (future relative to that historical as-of).
+    const past = await createBacktest(userA, { ...params, asOfSec: asOfSec - 5 * DAY });
+    const withoutRecentSaleRows = await db.tornItemSaleObservation.deleteMany({
+      where: { itemId: ITEM_A, observedDay: { gt: utcDay(new Date((asOfSec - 5 * DAY) * 1000)) } },
+    });
+    const pastExpected = await createBacktest(userA, { ...params, asOfSec: asOfSec - 5 * DAY });
+    expect(withoutRecentSaleRows.count).toBeGreaterThan(0);
+    expect(past.inputHash).toBe(pastExpected.inputHash);
+    expect(past.resultHash).toBe(pastExpected.resultHash);
+    expect(past.metrics).toEqual(pastExpected.metrics);
+  });
+
   it("rejects future asOfSec, unknown items and invalid HTTP payloads", async () => {
     await expect(
       createBacktest(userA, {
