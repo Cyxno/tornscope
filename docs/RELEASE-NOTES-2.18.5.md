@@ -62,6 +62,11 @@ copy. No push, tag, merge, release or deploy was performed.
 - **Corrected overstatements:** 2.18.2/2.18.3/2.18.4 release notes and
   `docs/roadmap/2.18.x-COMPLETION-REPORT.md` now explicitly flag the earlier
   no-look-ahead, AI grounding, SSRF and test-pass claims that 2.18.5 fixes.
+- **Parallel-safe verification tests:** global market truncation/parity tests
+  read from one repeatable-read transaction with fixed time (net-zero fixture
+  rows, invisible to other suites), and the portfolio replay determinism test
+  freezes `Date.now` for both calls (`1cfc680`, `7fa5355`). Production market
+  getters keep their defaults; optional read deps are used only by tests.
 
 ## Full details
 
