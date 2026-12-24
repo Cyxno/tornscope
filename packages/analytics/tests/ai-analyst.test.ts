@@ -1378,6 +1378,10 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "Realized P&L: $420 — scores/es growth",
       "Realized P&L: $420 — percentile/ranks",
       "Realized P&L: $420 — gross, percentile growth",
+      "Realized P&L: $420 — gross, shares",
+      "Realized P&L: $420 — gross, shares growth",
+      "Realized P&L: $420 — percentile/points",
+      "Realized P&L: $420 — dozens/shares",
     ]) {
       expectRejectedEverywhere(text, `plural/unit-pair context ${JSON.stringify(text)}`);
     }
@@ -1466,6 +1470,14 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
     expectAcceptedEverywhere("Realized P&L: $420 — percentile/rank growth was steady", "percentile slash rank growth in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — scores/rankings improved", "scores slash rankings in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — scores, especially momentum scores, rose", "scores comma especially in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross, trade volume, and fees reconciled", "gross comma trade volume in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross, shares outstanding, and fees", "gross comma shares outstanding in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross, unit economics, and fees improved", "gross comma unit economics in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross, position limits, and margin rules", "gross comma position limits in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — gross, trade count, and fees rose", "gross comma trade count in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — scores, point totals, and ranks improved", "scores comma point totals in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — percentile, point totals, and volatility rose", "percentile comma point totals in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — dozens, share counts, and fees", "dozens comma share counts in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — score of trades", "score of in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — score of the trades", "score of the in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — dozen of trades", "dozen of in prose");

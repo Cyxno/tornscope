@@ -160,8 +160,16 @@ const PARENTHESIZED_COMPOUND_BEFORE_TOKEN = new RegExp(
 // ordinary ambiguous word (`dozen shares`, `gross/percentile`, `scores/es`).
 const ADJACENT_UNIT_NOUNS =
   "shares?|units?|points?|ranks|contracts?|lots?|trades?|positions?|dollars?|euros?|pounds?|yen|cents?|coins?|bitcoins?|satoshis?|sats|usd|eur|gbp|percent(?:s|age|ages)?|pct|bps?";
-const ADJACENT_UNIT_PAIRS = `s|es|growth|gross(?:es)?|myriads?|percentiles?|dozens?|scores?|kilos?|megas?|gigas?|teras?|bucks|${ADJACENT_UNIT_NOUNS}`;
+const ADJACENT_UNIT_PAIR_WORDS =
+  "s|es|growth|gross(?:es)?|myriads?|percentiles?|dozens?|scores?|kilos?|megas?|gigas?|teras?|bucks";
 const ADJACENT_CLAUSE_END = `[.;:!?…'"“”‘’()[\\]{}]`;
+// After a comma/slash, a listed/suffix unit word is always unit context
+// (`gross/percentile`, `percentile/s growth`), while a unit noun is only unit
+// context when it ends the list item (`gross, shares`, `percentile/points`);
+// a multi-word finance phrase (`gross, trade volume, and fees`, `scores,
+// point totals, and ranks`) remains ordinary prose.
+const ADJACENT_UNIT_AFTER_SEPARATOR =
+  `(?:$|${ADJACENT_CLAUSE_END}|(?:${ADJACENT_UNIT_PAIR_WORDS})\\b|(?:${ADJACENT_UNIT_NOUNS})\\b(?=\\s*(?:$|${ADJACENT_CLAUSE_END}|[,/]|growth\\b)))`;
 const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
   `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:` +
     `(?:t|tn|x|pc|large|grand|times|kilos?|megas?|gigas?|teras?|satoshis?|bitcoins?|bucks|grosses)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
@@ -174,13 +182,13 @@ const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
     // clause-final/punctuated, before `growth`, or joined to a listed unit
     // word/suffix (`gross/percentile`, `percentile/s growth`).
     `|(?:gross|myriads?|percentiles?)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
-      `(?=\\s*(?:$|${ADJACENT_CLAUSE_END}|growth\\b|[,/]\\s*(?:$|${ADJACENT_CLAUSE_END}|(?:${ADJACENT_UNIT_PAIRS})\\b)))` +
+      `(?=\\s*(?:$|${ADJACENT_CLAUSE_END}|growth\\b|[,/]\\s*${ADJACENT_UNIT_AFTER_SEPARATOR}))` +
     // Plural `dozens`/`scores` are ordinary quantifiers/plurals before verbs,
     // quantifiers or `of` (`dozens more`, `scores rose`, `scores of trades`),
     // but units when standalone, before `growth`, or before unit nouns/suffixes
     // (`dozens shares`, `scores points`, `dozens/scores growth`).
     `|(?:dozens|scores)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])` +
-      `(?=\\s*(?:$|${ADJACENT_CLAUSE_END}|growth\\b|(?:${ADJACENT_UNIT_NOUNS})\\b|[,/]\\s*(?:$|${ADJACENT_CLAUSE_END}|(?:${ADJACENT_UNIT_PAIRS})\\b)))` +
+      `(?=\\s*(?:$|${ADJACENT_CLAUSE_END}|growth\\b|(?:${ADJACENT_UNIT_NOUNS})\\b|[,/]\\s*${ADJACENT_UNIT_AFTER_SEPARATOR}))` +
   `)`,
   "iu"
 );
