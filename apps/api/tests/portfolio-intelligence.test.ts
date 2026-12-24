@@ -7,16 +7,19 @@ import { getPortfolioIntelligence } from "../src/services/portfolioIntelligence.
 import { createTransaction } from "../src/services/trading.js";
 
 /**
- * 2.18.2 Portfolio Intelligence — DB/service/HTTP contract suite.
- * Reserved catalog ids 990xxx (disjoint from 980xxx, 982xxx, 984000..985500,
- * 986000..986501, 987xxx, 988xxx and 989xxx). All personal journal rows are
- * scoped to this file's own throwaway users.
+ * 2.18.2/2.18.5 Portfolio Intelligence — DB/service/HTTP contract suite.
+ * Reserved catalog ids 992000..992999 (2.18.5 fix: the previous 990xxx block
+ * collided with trading-service.test.ts's 990001/990002 fixtures). Disjoint
+ * from 980xxx, 982xxx, 984000..985500, 986000..986501, 987xxx, 988xxx,
+ * 989xxx, 990001..990002 and 991xxx. All personal journal rows are scoped to
+ * this file's own throwaway users, and all catalog cleanup is bounded to
+ * [BASE, BASE + 1000) so parallel suites never interfere.
  */
 const dbUrl = process.env.TEST_DATABASE_URL ?? "";
 const suite = dbUrl ? describe : describe.skip;
 const db = getPrismaClient();
 const DAY = 86_400;
-const BASE = 990_000;
+const BASE = 992_000;
 const ITEM_A = BASE + 1;
 const ITEM_B = BASE + 2;
 let userA = "";
@@ -60,6 +63,13 @@ beforeAll(async () => {
   });
 });
 
+/** Bounded cleanup: only this suite's reserved catalog block. */
+async function cleanupCatalogFixtures(): Promise<void> {
+  await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
+  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
+  await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
+}
+
 afterAll(async () => {
   if (!dbUrl) return;
   for (const id of [userA, userB]) {
@@ -68,9 +78,7 @@ afterAll(async () => {
     await db.tradingPosition.deleteMany({ where: { userId: id } });
     await db.user.delete({ where: { id } }).catch(() => undefined);
   }
-  await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
-  await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
-  await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: BASE, lt: BASE + 1000 } } }).catch(() => undefined);
+  await cleanupCatalogFixtures();
   await db.$disconnect();
 });
 
@@ -150,6 +158,93 @@ suite("2.18.2 Portfolio Intelligence", () => {
       expect(body.performance.equityCurve.length).toBeGreaterThan(0);
     } finally {
       await app.close();
+    }
+  });
+
+  it("uses a disjoint catalog ID block and bounded cleanup that never touches other suites", async () => {
+    // 2.18.5 regression guard: trading-service.test.ts owns 990001/990002 and
+    // trading-signals.test.ts owns 991xxx; this suite must stay out of both.
+    expect(BASE).toBeGreaterThanOrEqual(992_000);
+    expect(BASE + 1000).toBeLessThanOrEqual(993_000);
+    const sentinelId = BASE + 1000; // just outside this suite's cleanup block
+    await db.tornItemCatalog.upsert({
+      where: { itemId: sentinelId },
+      create: { itemId: sentinelId, name: "Outside Block Sentinel", type: "Plushie", marketPrice: 1n },
+      update: { name: "Outside Block Sentinel", type: "Plushie", marketPrice: 1n },
+    });
+    try {
+      await cleanupCatalogFixtures();
+      expect(await db.tornItemCatalog.findUnique({ where: { itemId: sentinelId } })).not.toBeNull();
+    } finally {
+      await db.tornItemCatalog.deleteMany({ where: { itemId: sentinelId } });
+    }
+  });
+
+  it("retains the NEWEST 2000 transactions on truncation, with deterministic tie ordering", async () => {
+    const bigUser = await db.user.create({ data: { displayName: `pi-big-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    try {
+      const now = NOW();
+      const total = 2040;
+      // 2030 old item deposits (asset conversions, zero cash effect) + 10 recent
+      // $1000 cash deposits. Only the newest 10 cash deposits must contribute;
+      // retaining the oldest 2000 rows instead would yield cashBalance = 0.
+      await db.tradingTransaction.createMany({
+        data: Array.from({ length: total }, (_, i) => ({
+          userId: bigUser.id,
+          type: "deposit",
+          itemId: i < total - 10 ? ITEM_A : null,
+          quantity: i < total - 10 ? 1 : 0,
+          unitPrice: null,
+          fee: 0n,
+          totalValue: i < total - 10 ? null : 1000n,
+          occurredAt: new Date((now - (total - i) * 60) * 1000),
+          createdAt: new Date((now - (total - i) * 60) * 1000),
+          source: "manual",
+        })),
+      });
+      const res = await getPortfolioIntelligence(bigUser.id, "30d");
+      expect(res.allocation.cashBalance).toBe(10_000);
+      expect(res.allocation.cashComplete).toBe(true);
+      expect(res.disclosures.join(" ")).toContain(`newest 2000 entries`);
+      expect(res.disclosures.join(" ")).toContain("historical coverage is incomplete");
+
+      // Identical occurredAt timestamps must replay in deterministic (createdAt, id) order.
+      const sameTs = new Date((now - 120) * 1000);
+      await db.tradingTransaction.createMany({
+        data: [
+          { userId: bigUser.id, type: "deposit", itemId: null, quantity: 0, unitPrice: null, fee: 0n, totalValue: 500n, occurredAt: sameTs, createdAt: sameTs, source: "manual" },
+          { userId: bigUser.id, type: "withdrawal", itemId: null, quantity: 0, unitPrice: null, fee: 0n, totalValue: 200n, occurredAt: sameTs, createdAt: sameTs, source: "manual" },
+        ],
+      });
+      const a = await getPortfolioIntelligence(bigUser.id, "30d");
+      const b = await getPortfolioIntelligence(bigUser.id, "30d");
+      expect(a).toEqual(b);
+      expect(a.allocation.cashBalance).toBe(10_300);
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: bigUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: bigUser.id } });
+      await db.user.delete({ where: { id: bigUser.id } });
+    }
+  });
+
+  it("treats a cash transaction with null totalValue as incomplete, never $0", async () => {
+    const nullUser = await db.user.create({ data: { displayName: `pi-null-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    try {
+      const now = NOW();
+      await db.tradingTransaction.createMany({
+        data: [
+          { userId: nullUser.id, type: "deposit", itemId: null, quantity: 0, unitPrice: null, fee: 0n, totalValue: 5000n, occurredAt: new Date((now - 5 * DAY) * 1000), source: "manual" },
+          { userId: nullUser.id, type: "withdrawal", itemId: null, quantity: 0, unitPrice: null, fee: 0n, totalValue: null, occurredAt: new Date((now - 2 * DAY) * 1000), source: "manual" },
+        ],
+      });
+      const res = await getPortfolioIntelligence(nullUser.id, "30d");
+      expect(res.allocation.cashBalance).toBeNull();
+      expect(res.allocation.cashComplete).toBe(false);
+      expect(res.disclosures.join(" ")).toContain("never $0");
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: nullUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: nullUser.id } });
+      await db.user.delete({ where: { id: nullUser.id } });
     }
   });
 
