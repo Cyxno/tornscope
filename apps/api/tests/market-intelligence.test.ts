@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { randomBytes } from "node:crypto";
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, Prisma } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
 import { clearDealFinderCaches, getOpportunities } from "../src/services/dealFinder.js";
 import {
@@ -304,7 +304,12 @@ suite("2.18.5 deterministic, disclosed market truncation", () => {
       circulation: 1n,
     }));
 
-    try {
+    // Market tables are global (not profile-scoped), so other parallel suites
+    // may insert unrelated catalog/sale/snapshot rows at any moment. Run the
+    // heavy fixtures, reads and cleanup inside ONE repeatable-read transaction:
+    // our rows are invisible to other sessions until commit, the transaction
+    // sees a single stable snapshot for both calls, and cleanup leaves no trace.
+    await db.$transaction(async (tx) => {
       await batchCreate(
         [...fillerCatalog, ...allIds.map((itemId) => ({
           itemId,
@@ -313,13 +318,13 @@ suite("2.18.5 deterministic, disclosed market truncation", () => {
           marketPrice: lowIds.includes(itemId) ? 1n : 1000n,
           circulation: lowIds.includes(itemId) ? 1n : 5000n,
         }))],
-        (chunk) => db.tornItemCatalog.createMany({ data: chunk, skipDuplicates: true })
+        (chunk) => tx.tornItemCatalog.createMany({ data: chunk, skipDuplicates: true })
       );
-      await batchCreate(saleRows, (chunk) => db.tornItemSaleObservation.createMany({ data: chunk, skipDuplicates: true }));
-      await batchCreate(snapRows, (chunk) => db.tornItemPriceSnapshot.createMany({ data: chunk, skipDuplicates: true }));
+      await batchCreate(saleRows, (chunk) => tx.tornItemSaleObservation.createMany({ data: chunk, skipDuplicates: true }));
+      await batchCreate(snapRows, (chunk) => tx.tornItemPriceSnapshot.createMany({ data: chunk, skipDuplicates: true }));
 
-      const a = await loadMarketInputs("180d", nowSec);
-      const b = await loadMarketInputs("180d", nowSec);
+      const a = await loadMarketInputs("180d", nowSec, tx);
+      const b = await loadMarketInputs("180d", nowSec, tx);
       expect(a.truncation).toEqual(b.truncation);
       expect(a.truncation?.truncated).toBe(true);
       expect(a.truncation?.catalog).toMatchObject({ limit: 2000, returned: 2000, truncated: true });
@@ -340,10 +345,10 @@ suite("2.18.5 deterministic, disclosed market truncation", () => {
       expect(a.catalogPricesByItem.has(HIGH_START)).toBe(true);
 
       const [heatmap, trends, liquidity, anomalies] = await Promise.all([
-        getMarketHeatmap("180d"),
-        getMarketTrends("180d"),
-        getMarketLiquidity("180d"),
-        getMarketAnomalies("180d"),
+        getMarketHeatmap("180d", { db: tx, nowSec }),
+        getMarketTrends("180d", { db: tx, nowSec }),
+        getMarketLiquidity("180d", 50, { db: tx, nowSec }),
+        getMarketAnomalies("180d", { db: tx, nowSec }),
       ]);
       for (const res of [heatmap, trends, liquidity, anomalies]) {
         const notes = res.disclosures.join(" ");
@@ -352,19 +357,24 @@ suite("2.18.5 deterministic, disclosed market truncation", () => {
         expect(notes).toContain(`newest ${MAX_SNAPSHOT_ROWS} rows`);
         expect(notes).toContain("newest observedDay first");
       }
-      const heatmap2 = await getMarketHeatmap("180d");
+      const heatmap2 = await getMarketHeatmap("180d", { db: tx, nowSec });
       expect(heatmap2.disclosures).toEqual(heatmap.disclosures);
       expect(heatmap2.coverage).toEqual(heatmap.coverage);
-    } finally {
-      await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
-      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
-      await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
-      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
-      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: FILLER_BASE, lt: FILLER_BASE + FILLER_COUNT } } });
-      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
-      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
-    }
-  }, 60_000);
+
+      // Net-zero inside the transaction: other suites never observe these rows.
+      await tx.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await tx.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await tx.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+      await tx.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+      await tx.tornItemCatalog.deleteMany({ where: { itemId: { gte: FILLER_BASE, lt: FILLER_BASE + FILLER_COUNT } } });
+      await tx.tornItemCatalog.deleteMany({ where: { itemId: { gte: LOW_START, lt: LOW_START + LOW_COUNT } } });
+      await tx.tornItemCatalog.deleteMany({ where: { itemId: { gte: HIGH_START, lt: HIGH_START + HIGH_COUNT } } });
+    }, {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: 80_000,
+      maxWait: 15_000,
+    });
+  }, 90_000);
 });
 
 suite("2.18.5 single-snapshot market expansion", () => {
@@ -375,32 +385,56 @@ suite("2.18.5 single-snapshot market expansion", () => {
     const catalogSpy = vi.spyOn(db.tornItemCatalog, "findMany").mockImplementation((args) => catalogFind(args));
     const saleSpy = vi.spyOn(db.tornItemSaleObservation, "findMany").mockImplementation((args) => saleFind(args));
     const snapSpy = vi.spyOn(db.tornItemPriceSnapshot, "findMany").mockImplementation((args) => snapFind(args));
+    const fixedNowSec = Math.floor(Date.now() / 1000);
     try {
-      const expansion = await getMarketExpansion("30d");
+      // 1) Query-count probe: the number of reads depends only on the code path,
+      // never on global market row contents.
+      await getMarketExpansion("30d", 50, { nowSec: fixedNowSec });
       const combinedReads = catalogSpy.mock.calls.length + saleSpy.mock.calls.length + snapSpy.mock.calls.length;
       expect([catalogSpy.mock.calls.length, saleSpy.mock.calls.length, snapSpy.mock.calls.length]).toEqual([1, 1, 1]);
 
       catalogSpy.mockClear();
       saleSpy.mockClear();
       snapSpy.mockClear();
-      const [heatmap, trends, liquidity, anomalies] = await Promise.all([
-        getMarketHeatmap("30d"),
-        getMarketTrends("30d"),
-        getMarketLiquidity("30d"),
-        getMarketAnomalies("30d"),
+      await Promise.all([
+        getMarketHeatmap("30d", { nowSec: fixedNowSec }),
+        getMarketTrends("30d", { nowSec: fixedNowSec }),
+        getMarketLiquidity("30d", 50, { nowSec: fixedNowSec }),
+        getMarketAnomalies("30d", { nowSec: fixedNowSec }),
       ]);
       const separateReads = catalogSpy.mock.calls.length + saleSpy.mock.calls.length + snapSpy.mock.calls.length;
       expect([catalogSpy.mock.calls.length, saleSpy.mock.calls.length, snapSpy.mock.calls.length]).toEqual([4, 4, 4]);
 
       expect(combinedReads).toBe(3);
       expect(separateReads).toBe(12);
-      expect(expansion.heatmap.generatedAt).toBe(expansion.trends.generatedAt);
-      expect(expansion.heatmap.generatedAt).toBe(expansion.liquidity.generatedAt);
-      expect(expansion.heatmap.generatedAt).toBe(expansion.anomalies.generatedAt);
-      expect(expansion.heatmap).toEqual(heatmap);
-      expect(expansion.trends).toEqual(trends);
-      expect(expansion.liquidity).toEqual(liquidity);
-      expect(expansion.anomalies).toEqual(anomalies);
+      catalogSpy.mockClear();
+      saleSpy.mockClear();
+      snapSpy.mockClear();
+
+      // 2) Payload parity: read both paths from ONE repeatable-read snapshot at
+      // a fixed clock so unrelated parallel suites cannot change market rows or
+      // cross a generatedAt second boundary between the two paths.
+      await db.$transaction(async (tx) => {
+        const deps = { db: tx, nowSec: fixedNowSec };
+        const expansion = await getMarketExpansion("30d", 50, deps);
+        const [heatmap, trends, liquidity, anomalies] = await Promise.all([
+          getMarketHeatmap("30d", deps),
+          getMarketTrends("30d", deps),
+          getMarketLiquidity("30d", 50, deps),
+          getMarketAnomalies("30d", deps),
+        ]);
+        expect(expansion.heatmap.generatedAt).toBe(expansion.trends.generatedAt);
+        expect(expansion.heatmap.generatedAt).toBe(expansion.liquidity.generatedAt);
+        expect(expansion.heatmap.generatedAt).toBe(expansion.anomalies.generatedAt);
+        expect(expansion.heatmap).toEqual(heatmap);
+        expect(expansion.trends).toEqual(trends);
+        expect(expansion.liquidity).toEqual(liquidity);
+        expect(expansion.anomalies).toEqual(anomalies);
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: 30_000,
+        maxWait: 15_000,
+      });
     } finally {
       // Prisma's delegate proxy does not support clean spy restoration; leave
       // the pass-through spy in place (cleared) so every later test behaves

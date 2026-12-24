@@ -23,7 +23,7 @@ import {
   type MarketCatalogItem,
   type SalePointsByItem,
 } from "@tornscope/analytics";
-import { getPrismaClient } from "@tornscope/database";
+import { getPrismaClient, type Prisma } from "@tornscope/database";
 import { getApiContext } from "../context.js";
 import { errors } from "../errors.js";
 import { checkRateLimit } from "../ratelimit.js";
@@ -43,6 +43,19 @@ const COLLECT_CACHE_MS = 24 * 60 * 60_000;
 export const MAX_OBSERVATION_ROWS = 20_000;
 export const MAX_CATALOG_ITEMS = 2_000;
 export const MAX_SNAPSHOT_ROWS = 40_000;
+
+/** Read client: the shared Prisma client or an interactive transaction. */
+type MarketDb = ReturnType<typeof getPrismaClient> | Prisma.TransactionClient;
+
+/**
+ * Optional read dependencies (tests use a repeatable-read transaction and a
+ * fixed `nowSec` so global market tables are observed as one consistent,
+ * deterministic snapshot even while other suites write to the shared DB).
+ */
+export interface MarketQueryDeps {
+  db?: MarketDb;
+  nowSec?: number;
+}
 
 /** Per-item single-flight so concurrent requests never double-fetch one item. */
 const inFlight = new Map<number, Promise<void>>();
@@ -66,8 +79,11 @@ const safeNullableInt = (v: unknown): number | null =>
  * Each query takes LIMIT+1 so truncation is detected exactly (no count(*), no
  * unbounded memory) and reported in `truncation` + response disclosures.
  */
-export async function loadMarketInputs(window: MarketWindow, nowSec: number): Promise<MarketAnalyticsInputs> {
-  const db = getPrismaClient();
+export async function loadMarketInputs(
+  window: MarketWindow,
+  nowSec: number,
+  db: MarketDb = getPrismaClient()
+): Promise<MarketAnalyticsInputs> {
   const since = new Date((nowSec - MARKET_WINDOW_DAYS[window] * 86_400 - 86_400) * 1000);
   const [catalogRows, saleRowsDesc, snapRowsDesc] = await Promise.all([
     db.tornItemCatalog.findMany({
@@ -155,24 +171,24 @@ export async function loadMarketInputs(window: MarketWindow, nowSec: number): Pr
   return { salesByItem, catalogByItem, catalogPricesByItem, window, nowSec, generatedAt: nowSec * 1000, truncation };
 }
 
-export async function getMarketHeatmap(window: MarketWindow): Promise<MarketHeatmapResponse> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  return buildCategoryHeatmap(await loadMarketInputs(window, nowSec));
+export async function getMarketHeatmap(window: MarketWindow, deps: MarketQueryDeps = {}): Promise<MarketHeatmapResponse> {
+  const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
+  return buildCategoryHeatmap(await loadMarketInputs(window, nowSec, deps.db));
 }
 
-export async function getMarketTrends(window: MarketWindow): Promise<MarketTrendsResponse> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  return buildMarketTrends(await loadMarketInputs(window, nowSec));
+export async function getMarketTrends(window: MarketWindow, deps: MarketQueryDeps = {}): Promise<MarketTrendsResponse> {
+  const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
+  return buildMarketTrends(await loadMarketInputs(window, nowSec, deps.db));
 }
 
-export async function getMarketLiquidity(window: MarketWindow, items = 50): Promise<MarketLiquidityResponse> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  return buildMarketLiquidity(await loadMarketInputs(window, nowSec), items);
+export async function getMarketLiquidity(window: MarketWindow, items = 50, deps: MarketQueryDeps = {}): Promise<MarketLiquidityResponse> {
+  const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
+  return buildMarketLiquidity(await loadMarketInputs(window, nowSec, deps.db), items);
 }
 
-export async function getMarketAnomalies(window: MarketWindow): Promise<MarketAnomaliesResponse> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  return buildMarketAnomalies(await loadMarketInputs(window, nowSec));
+export async function getMarketAnomalies(window: MarketWindow, deps: MarketQueryDeps = {}): Promise<MarketAnomaliesResponse> {
+  const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
+  return buildMarketAnomalies(await loadMarketInputs(window, nowSec, deps.db));
 }
 
 export interface MarketExpansionResponse {
@@ -189,9 +205,9 @@ export interface MarketExpansionResponse {
  * costs 3 DB reads, preserves the exact individual endpoint payloads and keeps
  * generatedAt consistent across all four views.
  */
-export async function getMarketExpansion(window: MarketWindow, items = 50): Promise<MarketExpansionResponse> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const inputs = await loadMarketInputs(window, nowSec);
+export async function getMarketExpansion(window: MarketWindow, items = 50, deps: MarketQueryDeps = {}): Promise<MarketExpansionResponse> {
+  const nowSec = deps.nowSec ?? Math.floor(Date.now() / 1000);
+  const inputs = await loadMarketInputs(window, nowSec, deps.db);
   return {
     heatmap: buildCategoryHeatmap(inputs),
     trends: buildMarketTrends(inputs),
