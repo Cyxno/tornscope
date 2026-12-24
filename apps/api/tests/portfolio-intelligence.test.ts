@@ -488,6 +488,158 @@ suite("2.18.2 Portfolio Intelligence", () => {
     }
   }, 120_000);
 
+  it("2.18.9: prices closed and partially sold positions in historical replay while excluding ghost/short snapshots from the budget", async () => {
+    const replayUser = await db.user.create({ data: { displayName: `pi-replay-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const FULLY_SOLD = 996_001;
+    const PARTIAL = 996_002;
+    const OPEN = 996_003;
+    const SHORT = 996_004;
+    const GHOST_BASE = 996_100;
+    const GHOST_COUNT = 230;
+    const DAY_MS = 86_400_000;
+    const now = NOW();
+    const todayStartMs = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    try {
+      await createTransaction(replayUser.id, { type: "deposit", amount: 10_000, occurredAt: now - 100 * DAY });
+      await createTransaction(replayUser.id, { type: "buy", itemId: FULLY_SOLD, quantity: 10, unitPrice: 100, occurredAt: now - 60 * DAY });
+      await createTransaction(replayUser.id, { type: "sell", itemId: FULLY_SOLD, quantity: 10, unitPrice: 150, occurredAt: now - 10 * DAY });
+      await createTransaction(replayUser.id, { type: "buy", itemId: PARTIAL, quantity: 10, unitPrice: 100, occurredAt: now - 60 * DAY });
+      await createTransaction(replayUser.id, { type: "sell", itemId: PARTIAL, quantity: 4, unitPrice: 130, occurredAt: now - 10 * DAY });
+      await createTransaction(replayUser.id, { type: "buy", itemId: OPEN, quantity: 1, unitPrice: 100, occurredAt: now - 60 * DAY });
+      await db.tradingPosition.create({
+        data: { userId: replayUser.id, itemId: SHORT, quantity: -5, totalCostBasis: 0n, costBasisKnown: true, realizedPnl: 0n, realizedPnlComplete: true, quantitySource: "manual" },
+      });
+      await db.tradingPosition.createMany({
+        data: Array.from({ length: GHOST_COUNT }, (_, i) => ({
+          userId: replayUser.id,
+          itemId: GHOST_BASE + i,
+          quantity: 0,
+          totalCostBasis: 0n,
+          costBasisKnown: true,
+          realizedPnl: 0n,
+          realizedPnlComplete: true,
+          quantitySource: "manual",
+        })),
+      });
+
+      const snapshots: Array<{
+        itemId: number; price: bigint; observedAt: Date; observedDay: Date; source: string; quality: string;
+      }> = [];
+      const addSeries = (itemId: number, price: bigint) => {
+        for (let d = 0; d < 181; d += 1) {
+          const dayStart = todayStartMs - d * DAY_MS;
+          const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+          snapshots.push({ itemId, price, observedAt, observedDay: utcDay(observedAt), source: "torn_items_market_price", quality: "observed" });
+        }
+      };
+      addSeries(FULLY_SOLD, 150n);
+      addSeries(PARTIAL, 130n);
+      addSeries(OPEN, 100n);
+      addSeries(SHORT, 999n);
+      for (let i = 0; i < GHOST_COUNT; i += 1) addSeries(GHOST_BASE + i, 555n);
+      for (let i = 0; i < snapshots.length; i += 5_000) {
+        await db.tornItemPriceSnapshot.createMany({ data: snapshots.slice(i, i + 5_000) });
+      }
+
+      const res = await getPortfolioIntelligence(replayUser.id, "180d");
+      // Only the three transaction-backed positions are relevant; 230 ghost
+      // series above the global cap plus one short series must not dilute.
+      expect(res.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 181,
+        maxPerItemLimit: 181,
+        returned: 543,
+        truncated: false,
+      });
+      expect(res.disclosures.join(" ")).not.toContain("Market price snapshot history was truncated");
+      expect(res.performance.realizedPnl).toBe(620);
+      expect(res.performance.realizedPnlComplete).toBe(true);
+
+      const saleDay = utcDay(new Date((now - 10 * DAY) * 1000)).toISOString().slice(0, 10);
+      const buyDay = utcDay(new Date((now - 60 * DAY) * 1000)).toISOString().slice(0, 10);
+      const preSale = res.performance.equityCurve.filter((p) => p.day >= buyDay && p.day < saleDay);
+      const postSale = res.performance.equityCurve.filter((p) => p.day >= saleDay);
+      expect(preSale.length).toBeGreaterThan(0);
+      expect(postSale.length).toBeGreaterThan(0);
+      for (const point of preSale) {
+        expect(point.coveragePct).toBe(100);
+        expect(point.marketValue).toBe(2900); // 10×150 + 10×130 + 1×100
+        expect(point.totalEquity).toBe(10_800);
+      }
+      for (const point of postSale) {
+        expect(point.coveragePct).toBe(100);
+        expect(point.marketValue).toBe(880); // 6×130 + 1×100; sold item history retained
+        expect(point.totalEquity).toBe(10_800);
+      }
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: replayUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: replayUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { gte: 996_000, lt: 996_400 } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { gte: 996_000, lt: 996_400 } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: replayUser.id } }).catch(() => undefined);
+    }
+  }, 120_000);
+
+  it("2.18.9: a fully sold only position keeps pre-sale historical pricing with no current open positions", async () => {
+    const soldUser = await db.user.create({ data: { displayName: `pi-sold-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
+    const SOLD = 996_501;
+    const GHOST = 996_502;
+    const DAY_MS = 86_400_000;
+    const now = NOW();
+    const todayStartMs = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    try {
+      await createTransaction(soldUser.id, { type: "deposit", amount: 10_000, occurredAt: now - 100 * DAY });
+      await createTransaction(soldUser.id, { type: "buy", itemId: SOLD, quantity: 10, unitPrice: 100, occurredAt: now - 60 * DAY });
+      await createTransaction(soldUser.id, { type: "sell", itemId: SOLD, quantity: 10, unitPrice: 150, occurredAt: now - 10 * DAY });
+      await db.tradingPosition.create({
+        data: { userId: soldUser.id, itemId: GHOST, quantity: 0, totalCostBasis: 0n, costBasisKnown: true, realizedPnl: 0n, realizedPnlComplete: true, quantitySource: "manual" },
+      });
+      const snapshots: Array<{
+        itemId: number; price: bigint; observedAt: Date; observedDay: Date; source: string; quality: string;
+      }> = [];
+      for (let d = 0; d < 85; d += 1) {
+        const dayStart = todayStartMs - d * DAY_MS;
+        const observedAt = new Date(d === 0 ? dayStart : dayStart + 60_000);
+        for (const itemId of [SOLD, GHOST]) {
+          snapshots.push({ itemId, price: itemId === SOLD ? 150n : 999n, observedAt, observedDay: utcDay(observedAt), source: "torn_items_market_price", quality: "observed" });
+        }
+      }
+      await db.tornItemPriceSnapshot.createMany({ data: snapshots });
+
+      const res = await getPortfolioIntelligence(soldUser.id, "90d");
+      expect(res.truncation?.priceSnapshots).toMatchObject({
+        limit: 40_000,
+        perItemLimit: 85,
+        maxPerItemLimit: 85,
+        returned: 85,
+        truncated: false,
+      });
+      const saleDay = utcDay(new Date((now - 10 * DAY) * 1000)).toISOString().slice(0, 10);
+      const buyDay = utcDay(new Date((now - 60 * DAY) * 1000)).toISOString().slice(0, 10);
+      const preSale = res.performance.equityCurve.filter((p) => p.day >= buyDay && p.day < saleDay);
+      const postSale = res.performance.equityCurve.filter((p) => p.day >= saleDay);
+      expect(preSale.length).toBeGreaterThan(0);
+      expect(postSale.length).toBeGreaterThan(0);
+      for (const point of preSale) {
+        expect(point.coveragePct).toBe(100);
+        expect(point.marketValue).toBe(1500);
+        expect(point.totalEquity).toBe(10_500);
+      }
+      for (const point of postSale) {
+        expect(point.coveragePct).toBe(100);
+        expect(point.cashBalance).toBe(10_500);
+      }
+      expect(res.performance.realizedPnl).toBe(500);
+      expect(res.performance.realizedPnlComplete).toBe(true);
+    } finally {
+      await db.tradingTransaction.deleteMany({ where: { userId: soldUser.id } });
+      await db.tradingPosition.deleteMany({ where: { userId: soldUser.id } });
+      await db.tornItemPriceSnapshot.deleteMany({ where: { itemId: { in: [SOLD, GHOST] } } }).catch(() => undefined);
+      await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [SOLD, GHOST] } } }).catch(() => undefined);
+      await db.user.delete({ where: { id: soldUser.id } }).catch(() => undefined);
+    }
+  }, 120_000);
+
   it("2.18.8: closed ghost positions never dilute the snapshot budget or coverage of an open position", async () => {
     const ghostUser = await db.user.create({ data: { displayName: `pi-ghost-${randomBytes(6).toString("hex")}`, role: "user" }, select: { id: true } });
     const OPEN_ID = 997_001;

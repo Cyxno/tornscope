@@ -45,6 +45,68 @@ function canonical(value: unknown): string {
 }
 const sha256 = (value: unknown): string => createHash("sha256").update(canonical(value)).digest("hex");
 
+export interface CirculationEvidence {
+  circByItem: Map<number, { first: number; last: number; count: number }>;
+  truncation: {
+    limit: number;
+    returned: number;
+    truncated: boolean;
+    order: string;
+  };
+}
+
+/**
+ * 2.18.9: load the bounded newest-10,000 circulation evidence and replay it
+ * per item chronologically. Exported so the DB selection contract (including
+ * high-id newest rows) can be tested without depending on the global signal
+ * cap or unrelated parallel fixture signals.
+ */
+export async function loadCirculationEvidence(nowMs: number): Promise<CirculationEvidence> {
+  const db = getPrismaClient();
+  const now = new Date(nowMs);
+  const todayStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const dayFloor30 = new Date(todayStartMs - 29 * DAY * 1000); // 30 UTC calendar days inclusive
+  const dayCeiling = new Date(todayStartMs);
+  const circRows = await db.tornItemSaleObservation.findMany({
+    where: { circulation: { not: null }, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor30, lte: dayCeiling } },
+    // 2.18.6: newest-first relevance ordering + LIMIT+1 exact truncation
+    // detection. Ascending itemId/observedDay silently favored low item IDs
+    // and returned older rows without disclosing the 10,000-row cap.
+    orderBy: [{ observedDay: "desc" }, { itemId: "asc" }, { id: "asc" }],
+    select: { id: true, itemId: true, observedDay: true, circulation: true },
+    take: MAX_CIRCULATION_ROWS + 1,
+  });
+  const circulationTruncated = circRows.length > MAX_CIRCULATION_ROWS;
+  const retainedCircRows = circRows.slice(0, MAX_CIRCULATION_ROWS);
+  // Replay retained rows chronologically/deterministically per item after
+  // newest-first selection (same-day sources tie-break by row id).
+  retainedCircRows.sort(
+    (a, b) =>
+      a.itemId - b.itemId ||
+      a.observedDay.getTime() - b.observedDay.getTime() ||
+      a.id.localeCompare(b.id)
+  );
+  const circByItem = new Map<number, { first: number; last: number; count: number }>();
+  for (const r of retainedCircRows) {
+    const v = safeNum(r.circulation);
+    if (v == null) continue;
+    const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0 };
+    cur.first = cur.count === 0 ? v : cur.first;
+    cur.last = v;
+    cur.count += 1;
+    circByItem.set(r.itemId, cur);
+  }
+  return {
+    circByItem,
+    truncation: {
+      limit: MAX_CIRCULATION_ROWS,
+      returned: retainedCircRows.length,
+      truncated: circulationTruncated,
+      order: CIRCULATION_ORDER,
+    },
+  };
+}
+
 export async function getTradingSignals(userId: string): Promise<TradingSignalsResponse> {
   void userId; // Global market signals — no user identifiers in the response.
   const db = getPrismaClient();
@@ -70,49 +132,19 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
   // days that actually fall inside the trailing 7d / 30d windows.
   const todayStartMs = Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate());
   const dayFloor7 = new Date(todayStartMs - 6 * DAY * 1000);   // 7 UTC calendar days inclusive
-  const dayFloor30 = new Date(todayStartMs - 29 * DAY * 1000); // 30 UTC calendar days inclusive
   // Upper bound is TODAY's UTC date (inclusive), never tomorrow: a forward-
   // dated observation day must not enter a trailing window.
   const dayCeiling = new Date(todayStartMs);
-  const [noSaleRows, circRows] = await Promise.all([
+  const [noSaleRows, circulation] = await Promise.all([
     db.tornItemSaleObservation.groupBy({
       by: ["itemId"],
       where: { salePrice: null, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor7, lte: dayCeiling } },
       _count: { _all: true },
     }),
-    db.tornItemSaleObservation.findMany({
-      where: { circulation: { not: null }, source: MARKET_SALE_SOURCE, observedDay: { gte: dayFloor30, lte: dayCeiling } },
-      // 2.18.6: newest-first relevance ordering + LIMIT+1 exact truncation
-      // detection. Ascending itemId/observedDay silently favored low item IDs
-      // and returned older rows without disclosing the 10,000-row cap.
-      orderBy: [{ observedDay: "desc" }, { itemId: "asc" }, { id: "asc" }],
-      select: { id: true, itemId: true, observedDay: true, circulation: true },
-      take: MAX_CIRCULATION_ROWS + 1,
-    }),
+    loadCirculationEvidence(nowMs),
   ]);
-  const circulationTruncated = circRows.length > MAX_CIRCULATION_ROWS;
-  const retainedCircRows = circRows.slice(0, MAX_CIRCULATION_ROWS);
-  // Replay retained rows chronologically/deterministically per item after
-  // newest-first selection (same-day sources tie-break by row id).
-  retainedCircRows.sort(
-    (a, b) =>
-      a.itemId - b.itemId ||
-      a.observedDay.getTime() - b.observedDay.getTime() ||
-      a.id.localeCompare(b.id)
-  );
   const noSaleDays7dByItem = new Map(noSaleRows.map((r) => [r.itemId, r._count._all]));
-  const circByItem = new Map<number, { first: number; last: number; count: number; days: Set<number> }>();
-  for (const r of retainedCircRows) {
-    const v = safeNum(r.circulation);
-    if (v == null) continue;
-    const cur = circByItem.get(r.itemId) ?? { first: v, last: v, count: 0, days: new Set<number>() };
-    if (cur.days.has(r.observedDay.getTime())) continue;
-    cur.days.add(r.observedDay.getTime());
-    cur.first = cur.count === 0 ? v : cur.first;
-    cur.last = v;
-    cur.count += 1;
-    circByItem.set(r.itemId, cur);
-  }
+  const circByItem = circulation.circByItem;
 
   // Estimated opportunity economics (2.18.0) for gated items only.
   const economicsByItem = new Map<number, SignalEconomics>();
@@ -144,12 +176,7 @@ export async function getTradingSignals(userId: string): Promise<TradingSignalsR
     circulationChangeByItem: circByItem,
     economicsByItem,
     truncation: {
-      circulation: {
-        limit: MAX_CIRCULATION_ROWS,
-        returned: retainedCircRows.length,
-        truncated: circulationTruncated,
-        order: CIRCULATION_ORDER,
-      },
+      circulation: circulation.truncation,
     },
     nowSec,
     generatedAt: nowMs,

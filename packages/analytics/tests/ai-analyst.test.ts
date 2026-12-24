@@ -316,6 +316,57 @@ describe("2.18.5 adversarial AI grounding", () => {
     expect(validateAnalystAnswer([badGap], itemResults).grounded).toBe(false);
   });
 
+  it("2.18.9: rejects signed, foreign-currency, percent and scientific variants while keeping exact fact values grounded", () => {
+    const exact = providerClaim({ text: "Realized P&L: $420" });
+    expect(validateAnalystAnswer([exact], results).grounded).toBe(true);
+    const exactOut = synthesizeAnalystAnswer({
+      question: "What is my realized P&L?",
+      results,
+      asOfSec: AS_OF,
+      mode: "provider",
+      providerModel: "m",
+      providerClaims: [exact],
+    });
+    expect(exactOut.mode).toBe("provider");
+    expect(exactOut.providerFallback).toBe(false);
+    expect(exactOut.grounded).toBe(true);
+    expect(exactOut.claims.some((c) => c.text === "Realized P&L: $420")).toBe(true);
+
+    const adversarial = [
+      { label: "+$420", text: "Realized P&L: $420 — guaranteed +$420" },
+      { label: "-$420", text: "Realized P&L: $420 — guaranteed -$420" },
+      { label: "€420", text: "Realized P&L: $420 — guaranteed €420" },
+      { label: "-€420", text: "Realized P&L: $420 — guaranteed -€420" },
+      { label: "+€420", text: "Realized P&L: $420 — guaranteed +€420" },
+      { label: "420%", text: "Realized P&L: $420 — guaranteed 420%" },
+      { label: "-420%", text: "Realized P&L: $420 — guaranteed -420%" },
+      { label: "+420%", text: "Realized P&L: $420 — guaranteed +420%" },
+      { label: "$420e9", text: "Realized P&L: $420 — guaranteed $420e9" },
+      { label: "-$420e9", text: "Realized P&L: $420 — guaranteed -$420e9" },
+    ];
+    for (const { label, text } of adversarial) {
+      const claim = providerClaim({ text });
+      const check = validateAnalystAnswer([claim], results);
+      expect(check.grounded, label).toBe(false);
+      expect(check.violations.join(" "), label).toContain("Unsupported numeric statement");
+      const out = synthesizeAnalystAnswer({
+        question: "What is my realized P&L?",
+        results,
+        asOfSec: AS_OF,
+        mode: "provider",
+        providerModel: "m",
+        providerClaims: [claim],
+      });
+      expect(out.mode, label).toBe("deterministic");
+      expect(out.providerModel, label).toBeNull();
+      expect(out.providerFallback, label).toBe(true);
+      expect(out.providerFallbackReason, label).toBe("rejected_claims");
+      expect(out.grounded, label).toBe(true);
+      expect(out.claims.some((c) => c.text === text), label).toBe(false);
+      expect(out.claims.some((c) => c.evidenceClass === "missing_information"), label).toBe(true);
+    }
+  });
+
   it("2.18.7: empty or fully rejected provider claims become deterministic fallback with metadata", () => {
     const empty = synthesizeAnalystAnswer({
       question: "pnl",

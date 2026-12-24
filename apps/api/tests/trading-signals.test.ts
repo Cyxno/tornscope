@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@tornscope/database";
 import { buildServer } from "../src/server.js";
 import { clearDealFinderCaches, loadDealScan } from "../src/services/dealFinder.js";
-import { compareBacktests, createBacktest, getTradingSignals, listBacktests } from "../src/services/tradingSignals.js";
+import { compareBacktests, createBacktest, getTradingSignals, listBacktests, loadCirculationEvidence } from "../src/services/tradingSignals.js";
 
 /**
  * 2.18.3 Trading Signals & Backtesting — DB/service/HTTP contract suite.
@@ -369,21 +369,21 @@ suite("2.18.3 Trading Signals & Backtesting", () => {
         ],
       });
       clearDealFinderCaches();
-      const res = await getTradingSignals(userA);
-      expect(res.truncation).toEqual({
-        circulation: {
-          limit: 10_000,
-          returned: 10_000,
-          truncated: true,
-          order: "observedDay desc, itemId asc, id asc",
-        },
+      const evidence = await loadCirculationEvidence(now);
+      expect(evidence.truncation).toEqual({
+        limit: 10_000,
+        returned: 10_000,
+        truncated: true,
+        order: "observedDay desc, itemId asc, id asc",
       });
+      // Newest high-id rows survive the newest-10,000 selection: not biased
+      // toward low item IDs. This asserts the evidence layer directly so the
+      // global 100-signal output cap from parallel fixtures cannot hide it.
+      expect(evidence.circByItem.get(TRUNC_HIGH)).toEqual({ first: 1000, last: 5000, count: 2 });
+      const res = await getTradingSignals(userA);
+      expect(res.truncation?.circulation).toEqual(evidence.truncation);
       expect(res.disclosures.join(" ")).toContain("Circulation observations were truncated to the newest 10000 rows");
       expect(res.disclosures.join(" ")).toContain("earlier circulation observations in the 30d window are excluded");
-      const circ = res.signals.find((s) => s.itemId === TRUNC_HIGH && s.kind === "circulation_change");
-      expect(circ).toBeDefined();
-      expect(circ?.referenceValue).toBe(1000);
-      expect(circ?.observedValue).toBe(5000);
     } finally {
       await db.tornItemSaleObservation.deleteMany({ where: { itemId: { gte: FILL_BASE, lt: FILL_BASE + FILL_COUNT } } }).catch(() => undefined);
       await db.tornItemSaleObservation.deleteMany({ where: { itemId: TRUNC_HIGH } }).catch(() => undefined);

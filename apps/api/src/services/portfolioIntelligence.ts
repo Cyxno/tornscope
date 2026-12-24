@@ -6,6 +6,8 @@ import type {
 import {
   buildPortfolioIntelligence,
   marketMedian,
+  portfolioCheckpoints,
+  replayItemTransactions,
   type PortfolioCatalogPricePoint,
   type PortfolioIntelligencePosition,
   type PortfolioIntelligenceTx,
@@ -136,29 +138,50 @@ export async function getPortfolioIntelligence(
     };
   });
 
-  // 2.18.8: only open long positions (quantity > 0) may influence the
-  // snapshot/sale/catalog reads or consume the fair snapshot budget. Closed
-  // ghost rows and shorts stay in `portfolio.positions` for realized P&L and
-  // historical analytics, but never dilute the 40,000-row price-history budget.
+  // 2.18.9: historical replay needs price history for currently open items
+  // AND for currently closed items that are held at any replay checkpoint.
+  // Ghost rows without activity and shorts never consume the fair snapshot
+  // budget; the full position list still feeds realized P&L.
   const openItemIds = [
     ...new Set(portfolio.positions.filter((p) => p.quantity > 0).map((p) => p.itemId)),
   ].sort((a, b) => a - b);
-  // 2.18.7/2.18.8: fair per-item snapshot selection under the global
-  // PRICE_ROW_CAP. First count each open item's qualifying observations, then
-  // water-fill unused budget to items with more history; selection remains
-  // deterministic newest-first per item and every cap is probed with +1 row.
-  // Bounds are inclusive `observedAt <= asOfSec` so future-dated rows never
-  // enter or displace historical evidence.
+  const checkpoints = portfolioCheckpoints(window, nowSec);
+  const txsByItem = new Map<number, PortfolioIntelligenceTx[]>();
+  for (const tx of txs) {
+    if (tx.itemId == null) continue;
+    const list = txsByItem.get(tx.itemId) ?? [];
+    list.push(tx);
+    txsByItem.set(tx.itemId, list);
+  }
+  const historicallyHeldItemIds = new Set<number>();
+  for (const [itemId, itemTxs] of txsByItem) {
+    for (const checkpoint of checkpoints) {
+      const upToCheckpoint = itemTxs.filter((tx) => tx.occurredAt <= checkpoint);
+      if (upToCheckpoint.length > 0 && replayItemTransactions(upToCheckpoint).quantity > 0) {
+        historicallyHeldItemIds.add(itemId);
+        break;
+      }
+    }
+  }
+  const relevantItemIds = [...new Set([...openItemIds, ...historicallyHeldItemIds])].sort(
+    (a, b) => a - b
+  );
+  // 2.18.7/2.18.8/2.18.9: fair per-item snapshot selection under the global
+  // PRICE_ROW_CAP. First count each relevant item's qualifying observations,
+  // then water-fill unused budget to items with more history; selection
+  // remains deterministic newest-first per item and every cap is probed with
+  // +1 row. Bounds are inclusive `observedAt <= asOfSec` so future-dated rows
+  // never enter or displace historical evidence.
   const asOfDate = new Date(nowSec * 1000);
   const sinceWall = utcWallTimestamp(since);
   const asOfWall = utcWallTimestamp(asOfDate);
   const snapshotCountRows =
-    openItemIds.length > 0
+    relevantItemIds.length > 0
       ? await db.$queryRaw<Array<{ itemId: number; count: number }>>(
           Prisma.sql`
             SELECT "itemId", COUNT(*)::int AS "count"
             FROM "TornItemPriceSnapshot"
-            WHERE "itemId" IN (${Prisma.join(openItemIds)})
+            WHERE "itemId" IN (${Prisma.join(relevantItemIds)})
               AND "observedAt" >= ${sinceWall}::timestamp
               AND "observedAt" <= ${asOfWall}::timestamp
               AND "price" > 0
@@ -206,19 +229,19 @@ export async function getPortfolioIntelligence(
         )
       : [];
   const [saleDayGroups, circRows, opps] = await Promise.all([
-    openItemIds.length > 0
+    relevantItemIds.length > 0
       ? db.tornItemSaleObservation.groupBy({
           by: ["itemId"],
           where: {
-            itemId: { in: openItemIds },
+            itemId: { in: relevantItemIds },
             salePrice: { not: null },
             observedDay: { gte: new Date((nowSec - 30 * 86_400) * 1000) },
           },
           _count: { _all: true },
         })
       : Promise.resolve([]),
-    openItemIds.length > 0
-      ? db.tornItemCatalog.findMany({ where: { itemId: { in: openItemIds } }, select: { itemId: true, circulation: true } })
+    relevantItemIds.length > 0
+      ? db.tornItemCatalog.findMany({ where: { itemId: { in: relevantItemIds } }, select: { itemId: true, circulation: true } })
       : Promise.resolve([]),
     getOpportunities(userId, { limit: 100 }),
   ]);

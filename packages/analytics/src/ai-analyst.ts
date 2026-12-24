@@ -88,6 +88,11 @@ export function missingInformationClaim(reason: string, asOfSec: number, tool = 
 // scientific notation (`$420e9`), and magnitude-scaled values (`$420 million`)
 // regardless of token boundary or Unicode digit system.
 const NUMERIC_MARKER = /[$%€£¥\p{Nd}]/u;
+// 2.18.9: after an exact cited token is stripped, an adjacent sign can remain
+// (`-$420` / `+$420` -> `-` / `+`). Reject standalone signs so a positive fact
+// cannot legitimize a negated or otherwise signed claim; hyphens inside words
+// (e.g. `non-cash`) and ordinary em/en-dash punctuation remain untouched.
+const STANDALONE_SIGN = /(?<![\p{L}\p{N}_])[+\-\u2212\uFF0B\uFF0D](?![\p{L}\p{N}_])/u;
 const MAGNITUDE_OR_UNIT = /\b(?:(?:thousand|million|billion|trillion|hundred)s?|bn|mn|k|m|b|usd|eur|gbp|coins?|dollars?|percent|pct)\b/iu;
 
 function escapeRegExp(value: string): string {
@@ -120,11 +125,13 @@ function stripAllowedFactTokens(prose: string, fact: AnalystFact): string {
 }
 
 function hasUnsupportedNumericStatement(prose: string): boolean {
-  // 2.18.6/2.18.8: catches signed/compound currency, percentages, bare
-  // numeric statements, scientific notation, Unicode digits and scale/unit
-  // suffixes. A stripped grounded value followed by a scale word (e.g.
-  // `$420 million`) leaves that word behind and is rejected here.
+  // 2.18.6/2.18.8/2.18.9: catches signed/compound currency, percentages, bare
+  // numeric statements, scientific notation, Unicode digits, standalone signs
+  // left after token stripping and scale/unit suffixes. A stripped grounded
+  // value followed by a scale word (e.g. `$420 million`) leaves that word
+  // behind and is rejected here.
   if (MAGNITUDE_OR_UNIT.test(prose)) return true;
+  if (STANDALONE_SIGN.test(prose)) return true;
   return NUMERIC_MARKER.test(prose);
 }
 
