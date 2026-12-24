@@ -929,7 +929,6 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "Realized P&L: $420\u00A0—\u00A0non-cash",
       "Realized P&L: $420, non-cash",
       "Realized P&L: “$420” — non-cash",
-      "Realized P&L: $420—$420",
       "Realized P&L: $420 — don’t panic; it’s “non-cash” (not a loss).",
       "Realized P&L: $420 — café-style",
       "Realized P&L: $420 — cafe\u0301-style",
@@ -974,6 +973,9 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "Realized P&L: $420 — guaranteed $420—",
       "Realized P&L: $420—",
       "—$420",
+      "$420—$420",
+      "$420—$420—$420",
+      "$420—$420—non-cash",
       "$420–$420",
       "$420-$420",
       "profit–$420",
@@ -1240,6 +1242,14 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "per\u200Bcent",
       "per-cent",
       "per\u2014cent",
+      "mil_lion",
+      "mil__lion",
+      "per_cent",
+      "per__cent",
+      "basis_points",
+      "US_D",
+      "million_fold",
+      "per_mille",
     ];
     for (const unit of brokenUnits) {
       expectRejectedEverywhere(
@@ -1253,6 +1263,11 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       "euros", "pounds", "yen", "cents", "grand", "large", "mil", "mio",
       "mrd", "miljoen", "miljard", "percentage", "percentages", "percents",
       "per cent", "pc", "procent", "pourcent", "Prozent", "porcentaje",
+      "millionfold", "billionfold", "trillionfold", "hundredfold",
+      "quadrillion", "quintillion", "sextillion", "septillion", "octillion",
+      "nonillion", "decillion", "milliard", "billiard", "lakh", "lakhs",
+      "crore", "crores", "dozen", "score", "millionth", "ppt", "ppm", "ppb",
+      "per mille", "permille",
     ];
     for (const unit of units) {
       expectRejectedEverywhere(
@@ -1267,11 +1282,29 @@ describe("2.18.11 Unicode residual contract, punctuation correctness and partial
       }
     }
 
+    // Ambiguous short/ordinary unit words are rejected when they follow a
+    // consumed token even across allowed punctuation, parentheses or a slash.
+    const ambiguousUnits = ["t", "tn", "x", "pc", "large", "grand", "times"];
+    for (const word of ambiguousUnits) {
+      for (const separator of [" ", " (", " [", " {", "/", "_", ", ", ": ", "; ", " — ", "…", "'"]) {
+        const suffix = separator.includes("(") ? ")" : separator.includes("[") ? "]" : separator.includes("{") ? "}" : separator === "'" ? "'" : "";
+        expectRejectedEverywhere(
+          `Realized P&L: $420${separator}${word}${suffix}`,
+          `ambiguous unit ${word} after separator ${JSON.stringify(separator)}`
+        );
+      }
+      expectRejectedEverywhere(`Realized P&L: $420 — (${word})`, `parenthesized ambiguous unit ${word}`);
+      expectRejectedEverywhere(`Realized P&L: $420/${word}`, `slash ambiguous unit ${word}`);
+    }
+
     // Benign words that merely resemble short/ordinary unit tokens stay valid
     // unless they directly follow a consumed fact token.
     expectAcceptedEverywhere("Realized P&L: $420 — improved many times this week", "times in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — this is a large move", "large in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — a grand total", "grand in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — x-ray notes", "x-ray in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — large-cap stock", "large-cap in prose");
+    expectAcceptedEverywhere("Realized P&L: $420 — grand-opening note", "grand-opening in prose");
     expectAcceptedEverywhere("Realized P&L: $420 — café-style", "accented Latin prose");
     expectAcceptedEverywhere("Realized P&L: $420 — cafe\u0301-style", "decomposed accent prose");
   });

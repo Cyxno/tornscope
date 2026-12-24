@@ -120,12 +120,13 @@ const NUMERIC_MARKER = /[\p{N}\p{Sc}%‰‱]/u;
 // letters were able to break the magnitude/unit word scan or masquerade as
 // operators. Exact cited tokens still accept their own NFKC-compatible forms.
 const MAGNITUDE_OR_UNIT =
-  /\b(?:(?:thousand|thousandfold|million|billion|trillion|hundred)s?|bn|mn|mm|mmm|k|m|b|mil|mio|mrd|miljoen|miljard|usd|eur|gbp|euros?|pounds?|yen|cents?|coins?|dollars?|percent(?:s|age|ages)?|pct|bps?|basis\s+points?|per\s+cent|procent|pourcent|prozent|porcentaje)\b/iu;
-// Ambiguous short/ordinary words are treated as units only immediately after
-// a consumed fact token (`$420 x`, `$420 T`, `$420 times`, ...), never anywhere
-// in harmless prose such as "at times" or "don't".
+  /\b(?:(?:thousand|million|billion|trillion|quadrillion|quintillion|sextillion|septillion|octillion|nonillion|decillion|hundred)(?:s|fold|folds|th|ths)?|(?:milliard|billiard)s?|bn|mn|mm|mmm|k|m|b|mil|mio|mrd|miljoen|miljard|usd|eur|gbp|euros?|pounds?|yen|cents?|coins?|dollars?|percent(?:s|age|ages)?|pct|bps?|basis\s+points?|per\s+cent|per\s+mille|permille|ppm|ppb|ppt|procent|pourcent|prozent|porcentaje|lakhs?|crores?|dozens?|scores?)\b/iu;
+// Ambiguous short/ordinary words are treated as units only when they follow a
+// consumed fact token with no intervening letters/digits (`$420 x`,
+// `$420 (grand)`, `$420/x`, `$420 — times`), never in harmless prose such as
+// "at times", "a large move", "x-ray" or "large-cap".
 const ADJACENT_AMBIGUOUS_UNIT = new RegExp(
-  `${TOKEN_PLACEHOLDER}(?:\\s*[\\p{Pd}\\p{S}]\\s*|\\s+)(?:t|tn|x|pc|large|grand|times)\\b`,
+  `${TOKEN_PLACEHOLDER}(?:(?!${TOKEN_PLACEHOLDER})[^\\p{L}\\p{N}])*?(?:t|tn|x|pc|large|grand|times)(?![\\p{L}\\p{N}\\p{M}_\\p{Pd}])`,
   "iu"
 );
 const WORD_INTERNAL_DASH = /(?<=\p{L})\p{Pd}(?=\p{L})/gu;
@@ -377,7 +378,6 @@ function residualProseIsSupported(stream: string, allowDecomposedMarks = false):
     if (
       char === EM_DASH &&
       ((previousLetter && (next === TOKEN_PLACEHOLDER || isUnicodeLetter(next))) ||
-        (previous === TOKEN_PLACEHOLDER && next === TOKEN_PLACEHOLDER) ||
         (previous === TOKEN_PLACEHOLDER && isUnicodeLetter(next)))
     ) {
       continue;
@@ -389,10 +389,20 @@ function residualProseIsSupported(stream: string, allowDecomposedMarks = false):
     }
     return false;
   }
-  // Word-internal dashes (`mil-lion`, `per—cent`) are prose-hyphens, but they
-  // must not break recognition of a magnitude/unit word during this scan.
-  const unitScanStream = stream.replace(WORD_INTERNAL_DASH, "");
-  if (MAGNITUDE_OR_UNIT.test(unitScanStream) || ADJACENT_AMBIGUOUS_UNIT.test(unitScanStream)) return false;
+  // Word-internal dashes (`mil-lion`, `per—cent`) and underscores
+  // (`mil_lion`, `per_cent`, `US_D`, `basis_points`) are prose separators, but
+  // they must not break recognition of a magnitude/unit word during this scan.
+  // Scan both separator-to-space and separator-removed forms so compound units
+  // cannot hide behind either normalization.
+  const dashCollapsed = stream.replace(WORD_INTERNAL_DASH, "");
+  const unitScanStreams = [dashCollapsed.replace(/_/g, " "), dashCollapsed.replace(/_/g, "")];
+  if (
+    unitScanStreams.some(
+      (scan) => MAGNITUDE_OR_UNIT.test(scan) || ADJACENT_AMBIGUOUS_UNIT.test(scan)
+    )
+  ) {
+    return false;
+  }
   return !NUMERIC_MARKER.test(stream);
 }
 
