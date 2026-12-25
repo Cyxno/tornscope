@@ -19,6 +19,9 @@ const suite = dbUrl ? describe : describe.skip;
 
 const db = getPrismaClient();
 const now = Math.floor(Date.now() / 1000);
+// Isolated catalog fixture IDs in this suite's own reserved 993xxx block.
+const KIT_ITEM_ID = 993_067;
+const WALLET_ITEM_ID = 993_079;
 let userId: string;
 
 function activity(partial: Partial<ActivityEventInput> & { sourceRef: string; occurredAt: Date }): ActivityEventInput {
@@ -64,7 +67,7 @@ beforeAll(async () => {
     activity({
       sourceRef: "act-t:wallet:1", occurredAt: t(1_800), domain: "openable", activityType: "openable-1079", activityLabel: "Item #1079",
       subtype: "opened", outcome: "opened", cashReward: 130n, valuation: "exact",
-      metadata: { item: 1079, items: [{ id: 67, qty: 3 }, { id: 1084, qty: 2 }], money: 130 },
+      metadata: { item: WALLET_ITEM_ID, items: [{ id: KIT_ITEM_ID, qty: 3 }, { id: 1084, qty: 2 }], money: 130 },
     }),
     // Points-only pack: unpriced, never zero.
     activity({
@@ -83,14 +86,15 @@ beforeAll(async () => {
     ],
   });
 
-  // Catalog prices for valuation (67 priced, 1084 unpriced, 1079 input priced).
+  // Catalog prices for valuation (KIT priced, 1084 unpriced, WALLET input priced).
   await upsertCatalogEntries(db, [
-    { itemId: 67, name: "First Aid Kit", type: "Medical", marketPrice: 400n },
-    { itemId: 1079, name: "Wallet", type: "Other", marketPrice: 1_000n },
+    { itemId: KIT_ITEM_ID, name: "First Aid Kit", type: "Medical", marketPrice: 400n },
+    { itemId: WALLET_ITEM_ID, name: "Wallet", type: "Other", marketPrice: 1_000n },
   ]);
 });
 
 afterAll(async () => {
+  await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [KIT_ITEM_ID, WALLET_ITEM_ID] } } }).catch(() => undefined);
   if (userId) await db.user.delete({ where: { id: userId } }).catch(() => undefined);
   if (dbUrl) await db.$disconnect();
 });
@@ -157,7 +161,7 @@ suite("rewards analytics service", () => {
     // Reward items: 3 × First Aid Kit @400 = 1200; 2 × unpriced → visible.
     expect(res.itemValueEstimate.provenance).toBe("estimated");
     expect(res.itemValueEstimate.value).toBe(1_200);
-    const kit = res.topItemRewards.find((i) => i.itemId === 67)!;
+    const kit = res.topItemRewards.find((i) => i.itemId === KIT_ITEM_ID)!;
     expect(kit.qty).toBe(3);
     expect(kit.unitPriceEstimate).toBe(400);
     expect(kit.valueEstimate).toBe(1_200);

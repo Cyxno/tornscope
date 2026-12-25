@@ -30,10 +30,9 @@ const suite = dbUrl ? describe : describe.skip;
 
 const db = getPrismaClient();
 const createdUsers: string[] = [];
-// Whether THIS suite created the shared Teddy catalog row (438) itself —
-// parallel suites (daily-summary, economy) also seed it; only the creator
-// may remove it (2.5.4: no cross-worker mutation of shared catalog rows).
-let goldenCreatedTeddyRow = false;
+// Isolated catalog fixture (994xxx; disjoint from every other suite's
+// ranges) so this suite never creates/deletes a row another file owns.
+const TEDDY_ITEM_ID = 994_440;
 const DAY = 86_400;
 const nowSec = Math.floor(Date.now() / 1000);
 
@@ -95,7 +94,7 @@ afterAll(async () => {
     }
     await db.user.deleteMany({ where: { id } }).catch(() => undefined);
   }
-  if (goldenCreatedTeddyRow) await db.tornItemCatalog.deleteMany({ where: { itemId: 438 } }).catch(() => undefined);
+  if (dbUrl) await db.tornItemCatalog.deleteMany({ where: { itemId: TEDDY_ITEM_ID } }).catch(() => undefined);
 });
 
 /* ------------------------------------------------------------------ */
@@ -374,7 +373,7 @@ suite("travel golden", () => {
     await db.travelItemEvent.create({
       data: {
         userId, travelEventId: trip.id, occurredAt: new Date((departed + 60) * 1000),
-        destination: "Mexico", category: "plushie", itemId: 438, itemName: "Teddy",
+        destination: "Mexico", category: "plushie", itemId: TEDDY_ITEM_ID, itemName: "Teddy",
         quantity: 10, unitCost: 6_500n, totalCost: 65_000n,
         estimatedUnitValue: 10_000n, estimatedTotalValue: 100_000n,
         source: "test", sourceRef: `gold-titem-${userId}`,
@@ -382,10 +381,9 @@ suite("travel golden", () => {
     });
     // The valuation authority is the item CATALOG (current market price),
     // deliberately not the per-row stored estimate.
-    goldenCreatedTeddyRow = (await db.tornItemCatalog.findUnique({ where: { itemId: 438 } })) === null;
     await db.tornItemCatalog.upsert({
-      where: { itemId: 438 },
-      create: { itemId: 438, name: "Teddy", type: "Plushie", marketPrice: 10_000n },
+      where: { itemId: TEDDY_ITEM_ID },
+      create: { itemId: TEDDY_ITEM_ID, name: "Teddy", type: "Plushie", marketPrice: 10_000n },
       update: { marketPrice: 10_000n },
     });
     const [travel, daily] = await Promise.all([

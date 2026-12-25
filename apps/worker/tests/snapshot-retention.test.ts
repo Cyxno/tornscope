@@ -37,9 +37,9 @@ describe("snapshot retention policy (pure)", () => {
 const dbUrl = process.env.TEST_DATABASE_URL ?? "";
 const suite = dbUrl ? describe : describe.skip;
 const db = getPrismaClient();
-const ITEM_A = 989_001;
-const ITEM_B = 989_002;
-const UNRELATED_ITEM = 989_003;
+const ITEM_A = 993_001;
+const ITEM_B = 993_002;
+const UNRELATED_ITEM = 993_003;
 const now = new Date();
 const daysAgo = (d: number) => new Date(now.getTime() - d * DAY_MS);
 const dayOf = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -90,30 +90,26 @@ suite("snapshot retention cleanup (DB)", () => {
   it("cleans up old snapshot_ensure claim rows, keeps recent ones", async () => {
     const oldKey = "snapshot_ensure:2099-01-01";
     const freshKey = "snapshot_ensure:2099-06-01";
-    // 2.18.6: snapshot-trigger-db now cleans only its own fixed 2088 claim
-    // key, so it cannot delete these 2099 fixtures; this small retry loop
-    // remains harmless insurance against any other shared-DB race.
-    let cleaned = false;
-    for (let attempt = 0; attempt < 25 && !cleaned; attempt += 1) {
-      for (const key of [oldKey, freshKey]) {
-        await db.appSetting.upsert({
-          where: { userId_key: { userId: "", key } },
-          create: { userId: "", key, value: { state: "done", attemptId: "x", updatedAt: now.toISOString() } },
-          update: { value: { state: "done", attemptId: "x", updatedAt: now.toISOString() } },
-        });
-      }
-      // Backdate the old claim well beyond the 90d claim retention.
-      await db.$executeRaw`UPDATE "AppSetting" SET "updatedAt" = ${daysAgo(200)} WHERE "userId" = '' AND "key" = ${oldKey}`;
-      const result = await cleanupSnapshotRetention(db, {
-        retentionDays: 90,
-        nowMs: now.getTime(),
-        snapshotItemIds: [],
-        claimKeys: [oldKey, freshKey],
+    // snapshot-trigger-db owns only its fixed 2088 claim key; these 2099
+    // fixtures are exclusive to this test (no shared-key retry loop).
+    for (const key of [oldKey, freshKey]) {
+      await db.appSetting.upsert({
+        where: { userId_key: { userId: "", key } },
+        create: { userId: "", key, value: { state: "done", attemptId: "x", updatedAt: now.toISOString() } },
+        update: { value: { state: "done", attemptId: "x", updatedAt: now.toISOString() } },
       });
-      const freshSurvives = (await db.appSetting.findUnique({ where: { userId_key: { userId: "", key: freshKey } } })) !== null;
-      cleaned = result.claimsDeleted >= 1 && freshSurvives;
     }
-    expect(cleaned).toBe(true);
+    // Backdate the old claim well beyond the 90d claim retention.
+    await db.$executeRaw`UPDATE "AppSetting" SET "updatedAt" = ${daysAgo(200)} WHERE "userId" = '' AND "key" = ${oldKey}`;
+    const result = await cleanupSnapshotRetention(db, {
+      retentionDays: 90,
+      nowMs: now.getTime(),
+      snapshotItemIds: [],
+      claimKeys: [oldKey, freshKey],
+    });
+    expect(result.claimsDeleted).toBeGreaterThanOrEqual(1);
+    const freshSurvives = (await db.appSetting.findUnique({ where: { userId_key: { userId: "", key: freshKey } } })) !== null;
+    expect(freshSurvives).toBe(true);
     expect(await db.appSetting.findUnique({ where: { userId_key: { userId: "", key: oldKey } } })).toBeNull();
   });
 });

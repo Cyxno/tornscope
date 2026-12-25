@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { getPrismaClient, upsertCatalogEntries } from "../src/index.js";
 
 /**
@@ -20,6 +20,13 @@ const TZ_ITEM = 9_999_002;
 beforeAll(async () => {
   // Start from a known price.
   await upsertCatalogEntries(db, [{ itemId: TEST_ITEM, name: "Valuation Test Item", type: "Other", marketPrice: BigInt(850_000) }]);
+});
+
+afterAll(async () => {
+  if (dbUrl) {
+    await db.tornItemCatalog.deleteMany({ where: { itemId: { in: [TEST_ITEM, TZ_ITEM] } } }).catch(() => undefined);
+    await db.$disconnect();
+  }
 });
 
 suite("catalog price integrity", () => {
