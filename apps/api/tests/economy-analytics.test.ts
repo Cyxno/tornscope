@@ -34,6 +34,9 @@ const nowSec = Math.floor(Date.now() / 1000);
 const dayStart = Math.floor(nowSec / DAY) * DAY - DAY; // UTC midnight, yesterday
 const range = { preset: "custom" as const, from: dayStart, to: dayStart + DAY };
 const cleanupIds: string[] = [];
+// This suite's own reserved catalog fixture (994xxx; disjoint from every
+// other suite's cleanup ranges) so no parallel file can create/delete it.
+const TEDDY_ITEM_ID = 994_439;
 
 function sig(hour: number, minute = 0): Date {
   return new Date((dayStart + hour * 3600 + minute * 60) * 1000);
@@ -297,14 +300,11 @@ suite("economy analytics — semantic lenses", () => {
     await caughtUpStates(p.id);
     await seedEconomyDay(p.id, false);
     // The travel revenue side values from the CURRENT catalog (estimated);
-    // seed a price for the trip item so the estimate is computable, then
-    // remove it again — TornItemCatalog is a global table. Only remove it
-    // when THIS test created it: parallel suites (daily-summary, golden-data)
-    // may have seeded the same row, and only its creator cleans up (2.5.4).
-    const ecoCreatedTeddyRow = (await db.tornItemCatalog.findUnique({ where: { itemId: 438 } })) === null;
+    // seed a price for this suite's own isolated trip-item fixture, then
+    // remove only that owned row.
     await db.tornItemCatalog.upsert({
-      where: { itemId: 438 },
-      create: { itemId: 438, name: "Teddy", type: "Plushie", marketPrice: 10_000n },
+      where: { itemId: TEDDY_ITEM_ID },
+      create: { itemId: TEDDY_ITEM_ID, name: "Teddy", type: "Plushie", marketPrice: 10_000n },
       update: { marketPrice: 10_000n },
     });
     try {
@@ -312,7 +312,7 @@ suite("economy analytics — semantic lenses", () => {
         data: { userId: p.id, destination: "Mexico", departedAt: sig(3), arrivedAt: sig(8), returnedAt: sig(12), durationSeconds: 9 * 3600, status: "returned", source: "test", sourceRef: `eco:trip:${p.id}` },
       });
       await db.travelItemEvent.create({
-        data: { userId: p.id, travelEventId: trip.id, occurredAt: sig(6), destination: "Mexico", category: "plushie", itemId: 438, itemName: "Teddy", quantity: 10, unitCost: 6_500n, totalCost: 65_000n, estimatedUnitValue: 10_000n, estimatedTotalValue: 100_000n, source: "test", sourceRef: `eco:titem:${p.id}` },
+        data: { userId: p.id, travelEventId: trip.id, occurredAt: sig(6), destination: "Mexico", category: "plushie", itemId: TEDDY_ITEM_ID, itemName: "Teddy", quantity: 10, unitCost: 6_500n, totalCost: 65_000n, estimatedUnitValue: 10_000n, estimatedTotalValue: 100_000n, source: "test", sourceRef: `eco:titem:${p.id}` },
       });
       await db.consumptionEvent.create({
         data: { userId: p.id, occurredAt: sig(10), itemId: 206, itemName: "Xanax", category: "drug", quantity: 1, unitValue: 45_000n, totalValue: 45_000n, valuationMethod: "catalog_market_price", source: "test", sourceRef: `eco:cons:${p.id}` },
@@ -326,7 +326,7 @@ suite("economy analytics — semantic lenses", () => {
       // Economic effect contains neither figure.
       expect(s.economicEffect.income.value).toBe(365_000 + 21_000);
     } finally {
-      if (ecoCreatedTeddyRow) await db.tornItemCatalog.deleteMany({ where: { itemId: 438 } });
+      await db.tornItemCatalog.deleteMany({ where: { itemId: TEDDY_ITEM_ID } });
     }
   });
 

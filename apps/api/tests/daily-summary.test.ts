@@ -5,6 +5,7 @@ import { getDailySummary } from "../src/services/dailySummary.js";
 import { AppError } from "../src/errors.js";
 import { deleteProfile } from "../src/services/me.js";
 import { resolveDayRange } from "@tornscope/shared";
+import { acquireSharedFixtureLock } from "./helpers/fixture-lock.js";
 
 /**
  * Daily Summary acceptance matrix (v0.2 roadmap item #2).
@@ -101,14 +102,14 @@ async function caughtUpStates(userId: string): Promise<void> {
   });
 }
 
-// Teddy uses an isolated fixture ID (989xxx range, like deal-finder
-// fixtures): real catalog ID 438 is created+deleted by parallel suites
-// (economy/golden-data), which intermittently nulls this suite's travel
-// estimate. Xanax stays on the real ID 206: the summary resolves the
-// Xanax catalog item BY NAME, and the demo-seed sponsored matching keys
-// on 206 — a fixture-named duplicate row would hijack that lookup.
+// Teddy uses an isolated fixture ID in this suite's own reserved 993xxx
+// block: real catalog ID 438 is also used by parallel economy/golden-data
+// suites, and the old 989xxx fixture collided with deal-finder's 989xxx
+// cleanup range. Xanax stays on the real ID 206 because the summary resolves
+// the Xanax catalog item BY NAME and the demo-seed sponsored matching keys on
+// 206 — access to that single shared row is serialized with the fixture lock.
 const XANAX_ITEM_ID = 206;
-const TEDDY_ITEM_ID = 989_438;
+const TEDDY_ITEM_ID = 993_438;
 
 /** A coherent day: flows, conversions, a trip, sponsored Xanax, rehab. */
 async function seedSignatureDay(profile: { id: string; tornId: number }, opts: { rehabCostKnown: boolean } = { rehabCostKnown: true }): Promise<void> {
@@ -184,12 +185,15 @@ async function summaryFor(profile: { id: string; timezone?: string }, date?: str
 let mainProfile: { id: string; tornId: number };
 
 let dailyCreatedXanaxRow = false;
+let releaseXanaxLock: (() => Promise<void>) | null = null;
 
 beforeAll(async () => {
+  if (dbUrl) releaseXanaxLock = await acquireSharedFixtureLock(`catalog:${XANAX_ITEM_ID}`);
   // The Xanax ledger and travel valuation resolve through the catalog —
   // tests that add catalog rows clean them up again in afterAll. The 206
-  // row is SHARED (economy/golden/privacy suites use it too): only delete
-  // it in afterAll when this suite created it, never a neighbour's row.
+  // row is SHARED (privacy-rehab-regressions sets other Xanax prices), so
+  // both files serialize access via the fixture lock; only delete it in
+  // afterAll when this suite created it, never a neighbour's row.
   dailyCreatedXanaxRow = (await db.tornItemCatalog.findUnique({ where: { itemId: XANAX_ITEM_ID } })) === null;
   await db.tornItemCatalog.createMany({
     data: [
@@ -204,11 +208,16 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db.tornItemCatalog.deleteMany({ where: { itemId: TEDDY_ITEM_ID, name: "Teddy bear" } });
-  if (dailyCreatedXanaxRow) {
-    await db.tornItemCatalog.deleteMany({ where: { itemId: XANAX_ITEM_ID, name: "Xanax" } });
+  try {
+    await db.tornItemCatalog.deleteMany({ where: { itemId: TEDDY_ITEM_ID, name: "Teddy bear" } });
+    if (dailyCreatedXanaxRow) {
+      await db.tornItemCatalog.deleteMany({ where: { itemId: XANAX_ITEM_ID, name: "Xanax" } });
+    }
+    for (const id of cleanupIds.splice(0)) await deleteProfile(id);
+  } finally {
+    await releaseXanaxLock?.();
+    releaseXanaxLock = null;
   }
-  for (const id of cleanupIds.splice(0)) await deleteProfile(id);
 });
 
 suite("daily summary — happy paths", () => {

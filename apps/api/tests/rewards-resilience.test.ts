@@ -16,6 +16,8 @@ const suite = dbUrl ? describe : describe.skip;
 
 const db = getPrismaClient();
 const now = Math.floor(Date.now() / 1000);
+// Isolated catalog fixture ID in this suite's own reserved 994xxx block.
+const KIT_ITEM_ID = 994_067;
 let userId: string;
 const range = { preset: "custom" as const, from: now - 86_400, to: now + 60 };
 
@@ -54,30 +56,33 @@ beforeAll(async () => {
   const t = (s: number) => new Date((now - s) * 1000);
   await insertActivityEvents(db, userId, [
     // Healthy: priced reward item + exact cash.
-    openable("rw:ok:1", { item: 555001, items: [{ id: 67, qty: 2 }], money: 500 }, 500n),
+    openable("rw:ok:1", { item: 555001, items: [{ id: KIT_ITEM_ID, qty: 2 }], money: 500 }, 500n),
     // Healthy: priced input (wallet id priced in catalog seed) — see beforeAll catalog.
-    openable("rw:ok:2", { item: 555001, items: [{ id: 67, qty: 1 }] }),
+    openable("rw:ok:2", { item: 555001, items: [{ id: KIT_ITEM_ID, qty: 1 }] }),
     // Malformed shapes — must survive every one of these:
     openable("rw:bad:1", { item: 555001, items: 5 }), // items not an array
     openable("rw:bad:2", { item: 555001, items: "give me stuff" }), // items string
     openable("rw:bad:3", { item: 555001, items: [{ id: "abc", qty: 2 }] }), // id not numeric
     openable("rw:bad:4", { item: 555001, items: [{ id: 1.5, qty: 2 }] }), // id non-integer
-    openable("rw:bad:5", { item: 555001, items: [{ id: 67, qty: "many" }] }), // qty string
+    openable("rw:bad:5", { item: 555001, items: [{ id: KIT_ITEM_ID, qty: "many" }] }), // qty string
     openable("rw:bad:6", { item: 555001, item2: "x" }), // item2 string
-    openable("rw:bad:7", { item: "wallet", items: [{ id: 67, qty: 1 }] }), // input item non-numeric
+    openable("rw:bad:7", { item: "wallet", items: [{ id: KIT_ITEM_ID, qty: 1 }] }), // input item non-numeric
   ]);
 
-  // Catalog: item 67 priced; 1079 (wallet input) NOT priced → unpriced input qty.
+  // Catalog: this fixture item priced; 1079 (wallet input) absent → unpriced input qty.
   await db.$executeRawUnsafe(`
     INSERT INTO "TornItemCatalog" ("itemId", "name", "type", "marketPrice", "updatedAt")
-    VALUES (67, 'First Aid Kit', 'Medical', 400, now())
+    VALUES (${KIT_ITEM_ID}, 'First Aid Kit', 'Medical', 400, now())
     ON CONFLICT ("itemId") DO UPDATE SET "marketPrice" = 400, "updatedAt" = now()
   `);
 });
 
 afterAll(async () => {
   if (userId) await db.user.delete({ where: { id: userId } }).catch(() => undefined);
-  if (dbUrl) await db.$disconnect();
+  if (dbUrl) {
+    await db.tornItemCatalog.deleteMany({ where: { itemId: KIT_ITEM_ID } }).catch(() => undefined);
+    await db.$disconnect();
+  }
 });
 
 suite("rewards resilience (2.5.1)", () => {
@@ -93,7 +98,7 @@ suite("rewards resilience (2.5.1)", () => {
 
   it("partial valuation is labeled partial — unpriced inputs stay visible", async () => {
     const res = await getRewardsSummary(userId, range);
-    // Item 67 priced, wallet input (1079) unpriced → partial, not complete.
+    // Catalog fixture priced, wallet input (1079) unpriced → partial, not complete.
     expect(res.valuationCoverage).toBe("partial");
     expect(res.unpricedItemQty).toBeGreaterThanOrEqual(2); // 2 wallet openings
     expect(res.estimatedNet.provenance).toBe("partial-estimate");
@@ -102,7 +107,7 @@ suite("rewards resilience (2.5.1)", () => {
   it("exact-zero cash is distinguishable from no cash", async () => {
     // Credits-only style opening: money key present with 0.
     await insertActivityEvents(db, userId, [
-      openable("rw:zero:1", { item: 555001, items: [{ id: 67, qty: 1 }], money: 0 }, 0n),
+      openable("rw:zero:1", { item: 555001, items: [{ id: KIT_ITEM_ID, qty: 1 }], money: 0 }, 0n),
     ]);
     const res = await getRewardsSummary(userId, range);
     // 0 is an exact payload zero — included in the sum (not treated as

@@ -5,6 +5,7 @@ import { getMe, saveApiKey, validateApiKey } from "../src/services/me.js";
 import { getSyncHealth } from "../src/services/syncStatus.js";
 import { getDrugsSummary } from "../src/services/drugs.js";
 import type { SessionUser } from "../src/auth.js";
+import { acquireSharedFixtureLock } from "./helpers/fixture-lock.js";
 
 /**
  * Privacy + rehab-semantics regression suite:
@@ -59,16 +60,53 @@ function installTornStub(): void {
 
 let user: SessionUser;
 const cleanupIds: string[] = [];
+let originalXanaxRow: {
+  itemId: number;
+  name: string;
+  type: string;
+  marketPrice: bigint | null;
+  circulation: bigint | null;
+} | null = null;
+let releaseXanaxLock: (() => Promise<void>) | null = null;
 
 beforeAll(async () => {
+  if (dbUrl) {
+    // The Xanax tests below mutate the globally name-resolved catalog row
+    // 206 while daily-summary asserts its 45k fixture price. Serialize both
+    // suites on that single shared row and restore whatever we found.
+    releaseXanaxLock = await acquireSharedFixtureLock("catalog:206");
+    originalXanaxRow = await db.tornItemCatalog.findUnique({
+      where: { itemId: 206 },
+      select: { itemId: true, name: true, type: true, marketPrice: true, circulation: true },
+    });
+  }
   installTornStub();
   user = await db.user.create({ data: { displayName: "Privacy-A", role: "user" } });
   cleanupIds.push(user.id);
 });
 
 afterAll(async () => {
-  await db.user.deleteMany({ where: { id: { in: cleanupIds } } });
-  delete process.env.OWNER_BIND_TOKEN_TEST;
+  try {
+    await db.user.deleteMany({ where: { id: { in: cleanupIds } } });
+    if (originalXanaxRow) {
+      await db.tornItemCatalog.upsert({
+        where: { itemId: originalXanaxRow.itemId },
+        create: originalXanaxRow,
+        update: {
+          name: originalXanaxRow.name,
+          type: originalXanaxRow.type,
+          marketPrice: originalXanaxRow.marketPrice,
+          circulation: originalXanaxRow.circulation,
+        },
+      });
+    } else {
+      await db.tornItemCatalog.deleteMany({ where: { itemId: 206 } });
+    }
+    delete process.env.OWNER_BIND_TOKEN_TEST;
+  } finally {
+    await releaseXanaxLock?.();
+    releaseXanaxLock = null;
+  }
 });
 
 suite("infrastructure privacy in API payloads", () => {

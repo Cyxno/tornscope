@@ -23,7 +23,9 @@ if (process.env.TEST_DATABASE_URL) {
   process.env.TORN_API_MIN_REQUEST_INTERVAL_MS ??= "0";
   // Queue traffic isolated from any live Redis by default (DB 15): FORCED,
   // not defaulted — an inherited prod REDIS_URL would receive test traffic.
-  process.env.REDIS_URL = "redis://127.0.0.1:6379/15";
+  // An explicit TEST_REDIS_URL (hermetic CI/rehearsal test Redis) wins so a
+  // dedicated test Redis can be used instead of the host default.
+  process.env.REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://127.0.0.1:6379/15";
   // Web-push credentials are production secrets with no test consumer.
   delete process.env.VAPID_PUBLIC_KEY;
   delete process.env.VAPID_PRIVATE_KEY;
