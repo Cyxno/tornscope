@@ -31,7 +31,7 @@
     "audit:data-utilization": "tsx src/audit/data-utilization.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.19.3",
+    "@prisma/client": "^7.10.1",
     "@tornscope/analytics": "workspace:*",
     "@tornscope/shared": "workspace:*",
     "@tornscope/torn-api": "workspace:*"
